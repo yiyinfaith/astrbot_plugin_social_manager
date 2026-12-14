@@ -23,7 +23,7 @@ class JoinService:
         self.app = app
         # 未通过次数只防短期反复申请，重启清零即可
         self._fails: dict[tuple[str, str, str], int] = {}
-        self._seen: dict[tuple[str, str, str], float] = {}
+        self._seen: dict[tuple[str, str, str], tuple[float, str, str]] = {}
 
     def handlers(self) -> dict[str, Any]:
         return {
@@ -70,11 +70,13 @@ class JoinService:
     async def on_request(self, ops: BaseOps, event: GroupEvent) -> None:
         ctx, store = event.ctx, self.app.store
         now = time.monotonic()
-        self._seen = {k: t for k, t in self._seen.items() if now - t < DEDUP_SECONDS}
+        self._seen = {k: v for k, v in self._seen.items() if now - v[0] < DEDUP_SECONDS}
         key = (ctx.platform_id, ctx.group_id, event.user_id)
-        if key in self._seen:
-            return
-        self._seen[key] = now
+        if seen := self._seen.get(key):
+            # 群里其他机器人收到的同一条，或协议端重复上报；被驳回后马上重新申请的不算
+            if seen[1] != ctx.self_id or seen[2] == event.flag:
+                return
+        self._seen[key] = (now, ctx.self_id, event.flag)
         request = {
             **event.extra,
             "user_id": event.user_id,
@@ -120,6 +122,11 @@ class JoinService:
             except OpError as exc:
                 logger.warning("[群管] 自动%s失败：%s", verb, exc)
                 lines.append(f"自动{verb}失败（{reason}）：{exc}")
+                # 留给人工处理，否则这条申请在群里就再也处理不了
+                await store.save_request(
+                    ctx.platform_id, event.flag, ctx.group_id, request
+                )
+                lines.append("引用本条发送「批准」或「驳回 理由」")
         await self._notify(ops, ctx, data, lines)
 
     async def _notify(
@@ -149,7 +156,10 @@ class JoinService:
         text = call.quote.text or "".join(
             str(getattr(seg, "text", "")) for seg in call.quote.chain
         )
-        match = re.search(r"(?:账号|QQ)[:：]\s*(\S+)", text)
+        # 优先按行首匹配：昵称由申请人自己填，里面可能写着别人的「账号：」
+        match = re.search(r"^账号[:：]\s*(\S+)", text, re.M) or re.search(
+            r"账号[:：]\s*(\S+)", text
+        )
         if not match or NOTICE_HEAD not in text:
             raise OpError("引用的不是进群申请通知")
         return next((r for r in rows if str(r["user_id"]) == match.group(1)), None)

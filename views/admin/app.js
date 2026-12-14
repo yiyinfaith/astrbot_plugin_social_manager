@@ -313,7 +313,9 @@ function renderGroups() {
                 if (!(await confirm("全部跟随默认？", "这个群单独设置的内容会被清除，黑名单和宵禁保留。", "恢复"))) return;
                 await act("group/reset", "已恢复为跟随默认", () => {
                   info.own = [];
-                  show(id);
+                  // 等待期间可能已经切到别的群
+                  if (state.group === id) show(id);
+                  else drawList();
                 });
               },
             })
@@ -328,7 +330,7 @@ function renderGroups() {
                 if (!(await confirm("删除这个群的数据？", "设置、黑名单和宵禁都会删除，不能恢复。", "删除", true))) return;
                 await act("group/delete", "已删除", () => {
                   state.groups = state.groups.filter((g) => g.id !== id);
-                  state.group = "";
+                  if (state.group === id) state.group = "";
                   drawMetrics();
                   drawList();
                   drawDetail();

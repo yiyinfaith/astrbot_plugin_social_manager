@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import io
 import re
@@ -24,6 +25,7 @@ from .base import (
 
 _MENTION = re.compile(r"<@!?(\d+)>")
 TIMEOUT_MAX = 28 * 86400
+AUDIT_DELAY = 1.5  # 审核日志常比成员离开事件晚一点写入
 
 
 class DiscordOps(BaseOps):
@@ -155,6 +157,7 @@ class DiscordOps(BaseOps):
         if member.id == self.client.user.id:
             self.emit(GroupEvent("bot_left", ctx, str(member.id)))
             return
+        await asyncio.sleep(AUDIT_DELAY)
         operator = await self._kicked_by(member)
         self.emit(
             GroupEvent(
@@ -266,22 +269,24 @@ class DiscordOps(BaseOps):
         """改服务器的 @everyone 发言权限；频道单独允许发言的身份组不受影响。"""
         role = self._guild(ctx.group_id).default_role
         perms = role.permissions
+        saved = self.store.group(ctx.platform_id, ctx.group_id).get("everyone") or {}
         if enable:
             if not perms.send_messages:
-                return
-            await self.store.touch_group(
-                ctx.platform_id,
-                ctx.group_id,
-                everyone={"threads": perms.send_messages_in_threads},
-            )
+                if saved:
+                    return
+                # 服务器自己关的，不能当成是机器人关的，否则宵禁结束时会把它打开
+                raise OpError("服务器本来就没有给 @everyone 发言权限")
+            saved = {"threads": perms.send_messages_in_threads}
             perms.update(send_messages=False, send_messages_in_threads=False)
         else:
-            saved = self.store.group(ctx.platform_id, ctx.group_id).get("everyone", {})
             perms.update(
                 send_messages=True,
                 send_messages_in_threads=saved.get("threads", True),
             )
         await self._call(role.edit(permissions=perms))
+        await self.store.touch_group(
+            ctx.platform_id, ctx.group_id, everyone=saved if enable else {}
+        )
 
     async def kick(self, ctx: Ctx, uid: str, block: bool = False) -> None:
         member = await self._member(ctx.group_id, uid)

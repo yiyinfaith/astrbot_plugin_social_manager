@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 from astrbot.api.message_components import Image, Plain
-from astrbot.api.util import SessionController, session_waiter
+from astrbot.api.util import SessionController, SessionFilter, session_waiter
 
 from ..platforms.base import Member, OpError
 
@@ -34,6 +34,13 @@ th{background:#e8f3fa;font-weight:500}
 <table><tr>{% for h in heads %}<th>{{ h }}</th>{% endfor %}</tr>
 {% for row in rows %}<tr>{% for c in row %}<td>{{ c }}</td>{% endfor %}</tr>
 {% endfor %}</table>"""
+
+
+class SenderFilter(SessionFilter):
+    """只拦截发起人自己的消息；默认的过滤器会在等待期间吞掉整个群的消息。"""
+
+    def filter(self, event: Any) -> str:
+        return f"group_admin:{event.unified_msg_origin}:{event.get_sender_id()}"
 
 
 def day(timestamp: int | None) -> str:
@@ -120,7 +127,7 @@ class MemberService:
 
     async def cmd_clean(self, call: Call) -> str | None:
         numbers = call.args.split()
-        if len(numbers) > 2 or not all(x.isdigit() for x in numbers):
+        if len(numbers) > 2 or not all(x.isdecimal() for x in numbers):
             return "用法：清理群友 [未发言天数] [群等级]，默认 30 天、10 级"
         days = int(numbers[0]) if numbers else 30
         level = int(numbers[1]) if len(numbers) > 1 else 10
@@ -146,14 +153,9 @@ class MemberService:
             )
         )
         await call.event.send(call.event.chain_result(chain))
-        sender, group = str(call.event.get_sender_id()), call.ctx.group_id
 
         @session_waiter(timeout=CONFIRM_SECONDS)
         async def confirm(controller: SessionController, event: Any) -> None:
-            if str(event.get_sender_id()) != sender:
-                return
-            if call.ops.context(event).group_id != group:
-                return
             text = event.message_str.strip()
             if text == "取消清理":
                 await event.send(event.plain_result("已取消"))
@@ -164,7 +166,7 @@ class MemberService:
                 await event.send(event.plain_result(await self._kick(call, batch)))
 
         try:
-            await confirm(call.event)
+            await confirm(call.event, SenderFilter())
         except TimeoutError:
             return "没有收到确认，已取消清理"
         return None

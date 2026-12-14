@@ -61,7 +61,7 @@ def ops_class(name: str) -> type[BaseOps]:
         return BaseOps
     try:
         return getattr(import_module(f".{entry[0]}", __package__), entry[1])
-    except ImportError as exc:
+    except Exception as exc:
         logger.warning("[群管] 无法加载 %s 的管理接口：%s", name, exc)
         return BaseOps
 

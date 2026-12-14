@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote, urlsplit
 
 from astrbot.api.message_components import File, Image, Record, Video
 
-from ..platforms.base import OpError, ensure_public, is_http, to_int
+from ..platforms.base import OpError, fetch_public, is_http, to_int
 
 if TYPE_CHECKING:
     from ..app import App, Call
@@ -44,7 +45,7 @@ class FileService:
         folders: list[dict], files: list[dict], text: str
     ) -> tuple[dict | None, dict | None]:
         """按列表里显示的序号查找：文件夹在前，文件在后。"""
-        if not text.isdigit() or int(text) < 1:
+        if not text.isdecimal() or int(text) < 1:
             return None, None
         index = int(text) - 1
         if index < len(folders):
@@ -189,8 +190,5 @@ class FileService:
 
     async def tool_upload(self, call: Call, url: str, path: str) -> str:
         """供大模型调用：只接受公网链接，不能读取服务器上的文件。"""
-        if not is_http(url):
-            return "只支持 http(s) 链接"
-        await ensure_public(url)
-        name = url.split("?")[0].rstrip("/").rsplit("/", 1)[-1][:80]
-        return await self.upload(call, path, url, name)
+        name = unquote(urlsplit(url).path).rstrip("/").rsplit("/", 1)[-1][-80:]
+        return await self.upload(call, path, await fetch_public(url), name)

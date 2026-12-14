@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import aiohttp
+from astrbot.api import logger
 from astrbot.api.event import MessageChain
 from astrbot.api.message_components import At, Image, Plain, Reply
 from astrbot.core.platform.astr_message_event import MessageSesion
@@ -297,6 +298,18 @@ class BaseOps:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    def tap(self, observer: Callable[[Any], None], original: Any) -> Any:
+        """在适配器的事件函数前插入观察者，观察者出错不影响适配器。"""
+
+        async def wrapped(data: Any) -> Any:
+            try:
+                observer(data)
+            except Exception:
+                logger.exception("[群管] 解析 %s 的成员事件出错", self.name)
+            return await original(data)
+
+        return wrapped
+
     def inline_event(self, event: Any) -> GroupEvent | None:
         """从普通事件流里解析群事件，没有则返回 None。"""
         return None
@@ -474,6 +487,12 @@ async def download(url: str, limit: int = MAX_DOWNLOAD, public: bool = False) ->
                         raise OpError("文件过大")
                 return bytes(data)
     raise OpError("下载失败：重定向次数过多")
+
+
+async def fetch_public(url: str) -> str:
+    """下载模型给出的链接并转成 base64；必须在这里下完，之后再按链接读取会绕过校验。"""
+    data = await download(url, public=True)
+    return f"base64://{base64.b64encode(data).decode()}"
 
 
 async def read_media(source: str, public: bool = False) -> bytes:

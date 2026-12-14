@@ -340,7 +340,9 @@ class Store:
     def stored_group_ids(self, pid: str) -> set[str]:
         """有任何已存数据的群，用来在机器人离线时仍能列出它们。"""
         ids = {g for p, g, _ in self._sections if p == pid and g}
-        ids |= {g for p, g in self._blacklist if p == pid and g}
+        ids |= {
+            g for (p, g), rows in self._blacklist.items() if p == pid and g and rows
+        }
         ids |= {g for p, g in self._curfews if p == pid}
         ids |= {g for p, g in self._groups if p == pid}
         return ids
@@ -350,6 +352,7 @@ class Store:
             {k[0] for k in self._sections}
             | {k[0] for k in self._groups}
             | {k[0] for k in self._curfews}
+            | {k[0] for k, entries in self._blacklist.items() if entries}
         )
 
     # ---------- 进群申请 ----------

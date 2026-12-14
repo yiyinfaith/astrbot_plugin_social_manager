@@ -21,15 +21,9 @@ class LineOps(BaseOps):
         super().attach(emit)
         if self._patched:
             return
-        original = self.inst.handle_webhook_event
-
-        async def wrapped(payload: dict[str, Any]) -> None:
-            try:
-                self._on_payload(payload)
-            finally:
-                await original(payload)
-
-        self.inst.handle_webhook_event = wrapped
+        self.inst.handle_webhook_event = self.tap(
+            self._on_payload, self.inst.handle_webhook_event
+        )
         self._patched = True
 
     def detach(self) -> None:

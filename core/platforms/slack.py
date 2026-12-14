@@ -6,6 +6,7 @@ import re
 from datetime import datetime
 from typing import Any
 
+import aiohttp
 from slack_sdk.errors import SlackApiError
 
 from .base import (
@@ -44,6 +45,8 @@ class SlackOps(BaseOps):
         except SlackApiError as exc:
             code = str(exc.response.get("error") or "")
             raise OpError(_HINTS.get(code, f"Slack 返回错误：{code}")) from exc
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise OpError(f"连接 Slack 失败（{type(exc).__name__}）") from exc
         return resp.data if hasattr(resp, "data") else resp
 
     async def _pages(self, method: str, key: str, **params: Any) -> list[Any]:
@@ -163,6 +166,20 @@ class SlackOps(BaseOps):
 
     async def recall(self, ctx: Ctx, message_id: str) -> None:
         await self._call("chat_delete", channel=ctx.group_id, ts=message_id)
+
+    async def history(self, ctx: Ctx, limit: int) -> list[tuple[str, str]] | None:
+        # 适配器不上报机器人自己的消息，只能从接口查
+        try:
+            data = await self._call(
+                "conversations_history", channel=ctx.group_id, limit=min(limit, 200)
+            )
+        except OpError:
+            return None
+        return [
+            (str(m["ts"]), str(m.get("user") or ""))
+            for m in data.get("messages") or []
+            if m.get("ts")
+        ]
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         await self._call(

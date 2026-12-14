@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -38,6 +39,7 @@ class CurfewService:
     def __init__(self, app: App) -> None:
         self.app = app
         self._warned: set[tuple[str, str]] = set()
+        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
 
     def handlers(self) -> dict[str, Any]:
         return {"curfew_on": self.cmd_on, "curfew_off": self.cmd_off}
@@ -50,12 +52,20 @@ class CurfewService:
             tz = None
         return datetime.now(tz).strftime("%H:%M")
 
+    def _lock(self, pid: str, gid: str) -> asyncio.Lock:
+        """同一个群的宵禁操作排队，否则取消时正在执行的开启会把记录写回来。"""
+        return self._locks.setdefault((pid, gid), asyncio.Lock())
+
     async def tick(self) -> None:
         now = self.now()
-        for pid, gid, data in self.app.store.curfews():
-            wanted = in_window(now, data["start"], data["end"])
-            if wanted != data["active"]:
-                await self._switch(pid, gid, data, wanted)
+        for pid, gid, _ in self.app.store.curfews():
+            async with self._lock(pid, gid):
+                data = self.app.store.curfew(pid, gid)
+                if data is None:
+                    continue
+                wanted = in_window(now, data["start"], data["end"])
+                if wanted != data["active"]:
+                    await self._switch(pid, gid, data, wanted)
 
     async def _switch(
         self, pid: str, gid: str, data: dict[str, Any], enable: bool
@@ -89,31 +99,35 @@ class CurfewService:
             logger.warning("[群管] 群 %s 宵禁通知发送失败", gid, exc_info=True)
         return True
 
-    async def set(self, pid: str, gid: str, start: str, end: str) -> None:
+    async def set(self, pid: str, gid: str, start: str, end: str) -> bool:
+        """保存时段并立即应用；返回 False 表示已保存但暂时没能切换。"""
         start, end = parse_clock(start), parse_clock(end)
         if start == end:
             raise OpError("开始时间和结束时间不能相同")
-        old = self.app.store.curfew(pid, gid)
-        active = bool(old and old["active"])
-        await self.app.store.save_curfew(pid, gid, start, end, active)
-        self._warned.discard((pid, gid))
-        wanted = in_window(self.now(), start, end)
-        if wanted != active:
+        async with self._lock(pid, gid):
+            old = self.app.store.curfew(pid, gid)
+            active = bool(old and old["active"])
+            await self.app.store.save_curfew(pid, gid, start, end, active)
+            self._warned.discard((pid, gid))
+            wanted = in_window(self.now(), start, end)
+            if wanted == active:
+                return True
             data = {"start": start, "end": end}
-            await self._switch(pid, gid, data, wanted)
+            return await self._switch(pid, gid, data, wanted)
 
     async def clear(self, pid: str, gid: str) -> bool:
         """取消宵禁；正在宵禁时先解除全体禁言，解除失败则保留记录并报错。"""
-        data = self.app.store.curfew(pid, gid)
-        if data is None:
-            return False
-        if data["active"]:
-            ops = self.app.ops.get(pid)
-            if ops is None:
-                raise OpError("机器人不在线，暂时无法解除全体禁言")
-            await ops.whole_mute(ops.stored_context(gid), False)
-        await self.app.store.delete_curfew(pid, gid)
-        return True
+        async with self._lock(pid, gid):
+            data = self.app.store.curfew(pid, gid)
+            if data is None:
+                return False
+            if data["active"]:
+                ops = self.app.ops.get(pid)
+                if ops is None:
+                    raise OpError("机器人不在线，暂时无法解除全体禁言")
+                await ops.whole_mute(ops.stored_context(gid), False)
+            await self.app.store.delete_curfew(pid, gid)
+            return True
 
     async def cmd_on(self, call: Call) -> str:
         times = re.findall(r"\d{1,2}[:：]\d{1,2}", call.args)
@@ -122,9 +136,10 @@ class CurfewService:
             if current and not call.args:
                 return f"本群宵禁时段：{current['start']}～{current['end']}"
             return "用法：开启宵禁 HH:MM HH:MM，如 开启宵禁 23:00 06:00"
-        await self.set(call.ctx.platform_id, call.ctx.group_id, *times)
-        data = self.app.store.curfew(call.ctx.platform_id, call.ctx.group_id) or {}
-        return f"本群宵禁已设置：每天 {data['start']}～{data['end']} 全体禁言"
+        applied = await self.set(call.ctx.platform_id, call.ctx.group_id, *times)
+        start, end = map(parse_clock, times)
+        text = f"本群宵禁已设置：每天 {start}～{end} 全体禁言"
+        return text if applied else f"{text}\n全体禁言暂时没有切换成功，会自动重试"
 
     async def cmd_off(self, call: Call) -> str:
         if await self.clear(call.ctx.platform_id, call.ctx.group_id):

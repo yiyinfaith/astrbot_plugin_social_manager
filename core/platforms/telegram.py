@@ -252,6 +252,9 @@ class TelegramOps(BaseOps):
                 await self.store.touch_group(
                     ctx.platform_id, ctx.group_id, **{key: current.to_dict()}
                 )
+            elif current is not None and not info.get(key):
+                # 群主自己关的，不能当成是机器人关的，否则宵禁结束时会替群主打开
+                raise OpError("群里本来就不允许成员发言")
             permissions = ChatPermissions.no_permissions()
         else:
             saved = info.get(key)
@@ -273,13 +276,21 @@ class TelegramOps(BaseOps):
                 )
             )
         await self._call(self.bot.set_chat_permissions(ctx.group_id, permissions))
+        if not enable:
+            await self.store.touch_group(ctx.platform_id, ctx.group_id, **{key: {}})
 
     async def kick(self, ctx: Ctx, uid: str, block: bool = False) -> None:
         await self._call(self.bot.ban_chat_member(ctx.group_id, int(uid)))
-        if not block:
-            await self._call(
-                self.bot.unban_chat_member(ctx.group_id, int(uid), only_if_banned=True)
+        if block:
+            return
+        try:
+            await self.bot.unban_chat_member(
+                ctx.group_id, int(uid), only_if_banned=True
             )
+        except TelegramError as exc:
+            # 普通群没有封禁列表，移出就已经完成了
+            if "supergroup" not in str(exc).lower():
+                raise OpError("已移出，但没能解除封禁，对方暂时无法再次加入") from exc
 
     async def unblock(self, ctx: Ctx, uid: str) -> None:
         await self._call(

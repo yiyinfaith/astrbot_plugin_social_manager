@@ -63,6 +63,9 @@ class VoteService:
             await poll.call.ops.mute(poll.call.ctx, poll.target.user_id, poll.seconds)
         except OpError as exc:
             return f"投票通过，但禁言 {name} 失败：{exc}"
+        except Exception:
+            logger.exception("[群管] 执行投票禁言出错")
+            return f"投票通过，但禁言 {name} 失败，详情见日志"
         return f"投票通过，已禁言 {name} {args.format_duration(poll.seconds)}"
 
     async def cmd_start(self, call: Call) -> str:

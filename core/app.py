@@ -20,6 +20,7 @@ from .commands import COMMANDS, Command, available
 from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
 from .platforms.base import Quote
+from .schema import ConfigError
 from .services.curfew import CurfewService
 from .services.files import FileService
 from .services.greet import GreetService
@@ -242,9 +243,12 @@ class App:
                 return f"我不是{need.label}，没法执行「{command.name}」"
         if command.check == "none":
             return None
+        superusers = self.superusers(event.unified_msg_origin)
         for target in targets:
             if target.user_id == ops.bot_id(ctx):
                 return "不能对我自己执行这个操作"
+            if level is not Level.SUPERUSER and target.user_id in superusers:
+                return f"{target.name or target.user_id}是超管，你不能对其执行这个操作"
             role = member_level(
                 await ops.member(ctx, target.user_id), self.threshold(ctx)
             )
@@ -331,6 +335,8 @@ class App:
         self, command: Command, ops: BaseOps, event: Any, quote: Quote | None
     ) -> list[Target]:
         targets: list[Target] = []
+        if not command.takes_users:
+            return targets
         for uid, name in await ops.mentions(event):
             if not uid:
                 raise OpError(f"还不认识 {name}，请引用 TA 的消息再发一次")
@@ -346,7 +352,7 @@ class App:
         command = COMMANDS[key]
         try:
             return await self._run(command, event)
-        except OpError as exc:
+        except (OpError, ConfigError) as exc:
             return str(exc)
         except Exception as exc:
             logger.exception("[群管] 执行「%s」出错", command.name)
@@ -445,10 +451,9 @@ class App:
             self.recent.setdefault(key, deque(maxlen=200)).append((mid, uid))
         if uid == ctx.self_id or not event.get_messages():
             return None
-        if key := self.missed_command(event):
-            return key
-        await self.guard.inspect(ops, ctx, event, self.active_command(event))
-        return None
+        key = self.missed_command(event)
+        await self.guard.inspect(ops, ctx, event, key or self.active_command(event))
+        return None if event.is_stopped() else key
 
     async def on_group_event(self, event: GroupEvent) -> None:
         """平台无关的群事件入口，任何异常都不能影响平台自身的消息循环。"""

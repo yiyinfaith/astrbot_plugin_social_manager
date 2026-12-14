@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import aiohttp
@@ -61,8 +62,8 @@ class SatoriOps(BaseOps):
                     raise OpError("Satori 协议端没有实现这个操作")
                 if resp.status >= 400:
                     raise OpError(brief(text or f"HTTP {resp.status}", 120))
-                return await resp.json(content_type=None) if text.strip() else {}
-        except (aiohttp.ClientError, ValueError) as exc:
+                return (json.loads(text) if text.strip() else None) or {}
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise OpError(f"连接 Satori 失败（{type(exc).__name__}）") from exc
 
     def context(self, event: Any) -> Ctx:
@@ -80,15 +81,7 @@ class SatoriOps(BaseOps):
         super().attach(emit)
         if self._patched:
             return
-        original = self.inst.handle_event
-
-        async def wrapped(data: dict[str, Any]) -> None:
-            try:
-                self._on_event(data)
-            finally:
-                await original(data)
-
-        self.inst.handle_event = wrapped
+        self.inst.handle_event = self.tap(self._on_event, self.inst.handle_event)
         self._patched = True
 
     def detach(self) -> None:

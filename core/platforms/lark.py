@@ -108,19 +108,15 @@ class LarkOps(BaseOps):
         server = getattr(self.inst, "webhook_server", None)
         if server is None or self._webhook_patched:
             return
-        original = self.inst.handle_webhook_event
 
-        async def wrapped(data: dict[str, Any]) -> None:
-            try:
-                key = f"p2.{(data.get('header') or {}).get('event_type', '')}"
-                if key in _EVENTS:
-                    processor, kind = _EVENTS[key]
-                    handler = processor(self._callback(kind))
-                    handler.do(handler.type()(data))
-            finally:
-                await original(data)
+        def observe(data: dict[str, Any]) -> None:
+            key = f"p2.{(data.get('header') or {}).get('event_type', '')}"
+            if key in _EVENTS:
+                processor, kind = _EVENTS[key]
+                handler = processor(self._callback(kind))
+                handler.do(handler.type()(data))
 
-        server.set_callback(wrapped)
+        server.set_callback(self.tap(observe, self.inst.handle_webhook_event))
         self._webhook_patched = True
 
     def detach(self) -> None:
@@ -267,11 +263,15 @@ class LarkOps(BaseOps):
             )
         except OpError:
             return None
-        return [
-            (str(r["message_id"]), str((r.get("sender") or {}).get("id") or ""))
-            for r in rows
-            if not r.get("deleted")
-        ][:limit]
+        # 机器人自己的消息，发送者写的是应用 ID 而不是 open_id
+        mine = str(getattr(self.inst, "appid", "") or "")
+        result = []
+        for row in rows:
+            uid = str((row.get("sender") or {}).get("id") or "")
+            if not row.get("deleted"):
+                uid = self.bot_id(ctx) if uid and uid == mine else uid
+                result.append((str(row["message_id"]), uid))
+        return result[:limit]
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         if enable:

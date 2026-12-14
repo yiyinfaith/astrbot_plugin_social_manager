@@ -80,7 +80,7 @@ class SettingService:
         if not call.args:
             value = store.section(ctx.platform_id, ctx.group_id, section)[key]
             return f"本群{label}：{value or f'0（{off}）'}"
-        if not call.args.isdigit():
+        if not call.args.isdecimal():
             return f"用法：{call.command.name} <数字>，0 表示{off}"
         value = await store.set_field(
             ctx.platform_id, ctx.group_id, section, key, int(call.args)
@@ -258,10 +258,12 @@ class SettingService:
 
     async def cmd_config(self, call: Call) -> str:
         pid, gid, text = call.ctx.platform_id, call.ctx.group_id, call.args
-        match = re.match(r"(-?\d{5,})(?:\s+|$)", text)
-        if match:
-            gid = self._scope(call, match.group(1))
-            text = text[match.end() :]
+        head = (text.split(maxsplit=1) or [""])[0]
+        if re.fullmatch(r"-?\d{5,}", head) or head in self.app.store.stored_group_ids(
+            pid
+        ):
+            gid = self._scope(call, head)
+            text = text[len(head) :]
         if not text.strip():
             return f"【群管配置】{gid}\n{self.export(pid, gid)}"
         try:

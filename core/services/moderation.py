@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api.message_components import Image
 
 from .. import args
-from ..platforms.base import OpError, ensure_public, is_http
+from ..platforms.base import OpError, fetch_public
 from ..schema import BAN_TIME_MAX, parse_range
 
 if TYPE_CHECKING:
@@ -57,11 +57,12 @@ class ModerationService:
             return f"用法：{call.command.name} {call.command.usage}"
         lines = []
         for target in call.targets:
+            # 不能用 format：昵称、头衔里可能带花括号
             try:
                 await action(target)
-                lines.append(done.format(target.label))
+                lines.append(done.replace("{}", target.label, 1))
             except OpError as exc:
-                lines.append(f"{failed.format(target.label)}：{exc}")
+                lines.append(f"{failed.replace('{}', target.label, 1)}：{exc}")
         return "\n".join(lines)
 
     @staticmethod
@@ -210,10 +211,15 @@ class ModerationService:
             return None
         count = RECALL_DEFAULT
         if call.args:
-            if not call.args.isdigit() or int(call.args) < 1:
+            if not call.args.isdecimal() or int(call.args) < 1:
                 return f"用法：撤回 {call.command.usage}"
             count = min(int(call.args), RECALL_MAX)
-        wanted = {t.user_id for t in call.targets} or {call.ops.bot_id(call.ctx)}
+        wanted = {t.user_id for t in call.targets}
+        if not wanted and call.quote:
+            if not call.quote.user_id:
+                return "认不出引用的消息是谁发的，请改为 @ 对方"
+            wanted = {call.quote.user_id}
+        wanted = wanted or {call.ops.bot_id(call.ctx)}
         rows = await call.ops.history(call.ctx, 300)
         if rows is None:
             key = (call.ctx.platform_id, call.ctx.target)
@@ -267,21 +273,11 @@ class ModerationService:
 
     # ---------- 群资料 ----------
 
-    @staticmethod
-    async def _require_public(url: str) -> None:
-        """模型给出的图片只接受公网链接，避免读到服务器上的文件或内网服务。"""
-        if not is_http(url):
-            raise OpError("图片只支持 http(s) 链接")
-        await ensure_public(url)
-
     async def tool_portrait(self, call: Call, url: str) -> str:
-        await self._require_public(url)
-        return await self.portrait(call, url)
+        return await self.portrait(call, await fetch_public(url))
 
     async def tool_notice(self, call: Call, text: str, url: str) -> str:
-        if url:
-            await self._require_public(url)
-        return await self.notice(call, text, url)
+        return await self.notice(call, text, await fetch_public(url) if url else "")
 
     async def notice(self, call: Call, text: str, image: str) -> str:
         if not text.strip():

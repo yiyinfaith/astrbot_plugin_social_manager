@@ -42,7 +42,7 @@ _UNITS = {
 }
 _UNIT_RE = "|".join(sorted(_UNITS, key=len, reverse=True))
 _DURATION_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*({_UNIT_RE})", re.I)
-_DURATION_FULL_RE = re.compile(rf"(?:\d+(?:\.\d+)?(?:{_UNIT_RE}))+", re.I)
+_DURATION_FULL_RE = re.compile(rf"(?:\d+(?:\.\d+)?\s*(?:{_UNIT_RE})\s*)+", re.I)
 
 
 def parse_switch(text: str) -> bool | None:
@@ -57,8 +57,8 @@ def parse_switch(text: str) -> bool | None:
 
 def parse_duration(text: str) -> int | None:
     """`60`、`10分钟`、`1h30m`、`2天` → 秒数；不是时长返回 None。"""
-    value = re.sub(r"\s+", "", text).lower()
-    if value.isdigit():
+    value = text.strip().lower()
+    if value.isdecimal():
         return int(value)
     if not _DURATION_FULL_RE.fullmatch(value):
         return None
@@ -76,9 +76,9 @@ def find_duration(text: str) -> int | None:
         return whole
     tokens = text.split()
     for index, token in enumerate(tokens):
-        if token.isdigit() and index + 1 < len(tokens):
-            pair = parse_duration(token + tokens[index + 1])
-            if pair is not None and not tokens[index + 1].isdigit():
+        if token.isdecimal() and index + 1 < len(tokens):
+            pair = parse_duration(f"{token} {tokens[index + 1]}")
+            if pair is not None:
                 return pair
         value = parse_duration(token)
         if value is not None:

@@ -45,13 +45,14 @@ class GreetService:
         if key in self._seen:
             return False
         self._seen[key] = now
+        # 退了又进（或进了又退）是新的事件，不能被上一轮的记录挡掉
+        self._seen.pop((*key[:3], "leave" if kind == "join" else "join"), None)
         return True
 
     async def on_join(self, ops: BaseOps, event: GroupEvent) -> None:
-        more = event.extra.get("more") or []
-        for uid, name in more:
-            await self.on_join(
-                ops,
+        for uid, name in event.extra.get("more") or []:
+            # 一次拉进来多个人时各自处理，一个人失败不影响其他人
+            ops.emit(
                 GroupEvent(
                     "join",
                     event.ctx,
@@ -59,7 +60,7 @@ class GreetService:
                     name,
                     event.operator_id,
                     event.operator_name,
-                ),
+                )
             )
         if not self._first(event):
             return

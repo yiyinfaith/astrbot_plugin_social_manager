@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import sys
 from datetime import UTC, datetime
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, MagicMock
@@ -212,6 +213,7 @@ async def test_discord_kick_detection(store):
     client.user.id = 42
     ops = make(store, "discord", client=client)
     events = collect(ops)
+    sys.modules[type(ops).__module__].AUDIT_DELAY = 0
     now = importlib.import_module("discord").utils.utcnow()
 
     def removed(entries):

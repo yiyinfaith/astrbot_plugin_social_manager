@@ -26,6 +26,11 @@ class Command:
     # 参数中的「@群友」可以用引用消息代替
     quote: bool = False
 
+    @property
+    def takes_users(self) -> bool:
+        """参数里是否有群友；其他指令里的 @ 只是普通文字，不需要去识别。"""
+        return "@群友" in self.usage or self.key == "join_block"
+
 
 _C = Command
 

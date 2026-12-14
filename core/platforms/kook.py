@@ -41,7 +41,7 @@ class KookOps(BaseOps):
                 if resp.status != 200:
                     raise OpError(f"KOOK 返回 HTTP {resp.status}")
                 payload = await resp.json()
-        except (aiohttp.ClientError, ValueError, RuntimeError) as exc:
+        except (aiohttp.ClientError, TimeoutError, ValueError, RuntimeError) as exc:
             raise OpError(f"连接 KOOK 失败（{type(exc).__name__}）") from exc
         if payload.get("code") != 0:
             raise OpError(brief(payload.get("message") or "KOOK 拒绝了这个操作", 120))
@@ -73,16 +73,9 @@ class KookOps(BaseOps):
         client = self.inst.client
         if self._wrapped is not None and client.event_callback is self._wrapped:
             return
-        original = client.event_callback
-
-        async def wrapped(event: Any) -> None:
-            try:
-                self._on_event(event)
-            finally:
-                await original(event)
-
-        self._original, self._wrapped = original, wrapped
-        client.event_callback = wrapped
+        self._original = client.event_callback
+        self._wrapped = self.tap(self._on_event, self._original)
+        client.event_callback = self._wrapped
 
     def detach(self) -> None:
         client = self.inst.client

@@ -12,6 +12,7 @@ from astrbot.api.star import Context, Star
 from astrbot.api.util import get_astrbot_plugin_data_path
 
 from .core.app import App
+from .core.args import parse_duration, parse_switch
 from .core.commands import COMMANDS, available
 from .core.platforms.base import OpError
 from .core.schema import PLUGIN_NAME
@@ -43,6 +44,25 @@ def command(key: str) -> Any:
     """按指令表注册；处理函数必须命名为 cmd_<key>。"""
     item = COMMANDS[key]
     return filter.command(item.name, alias=set(item.aliases))
+
+
+def flag(value: Any) -> bool:
+    """有的模型会把布尔参数写成字符串，"false" 不能当成真。"""
+    if isinstance(value, str):
+        return parse_switch(value) is not False
+    return bool(value)
+
+
+def seconds(value: Any) -> int | None:
+    """模型给的时长，可能是数字、数字字符串或「10分钟」。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and (parsed := parse_duration(value)) is not None:
+        return parsed
+    try:
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        raise OpError("禁言时长应为秒数") from None
 
 
 class GroupAdminPlugin(Star):
@@ -436,9 +456,7 @@ class GroupAdminPlugin(Star):
         return await self._tool(
             "ban",
             event,
-            lambda call: self.app.moderation.ban(
-                call, None if duration is None else int(duration)
-            ),
+            lambda call: self.app.moderation.ban(call, seconds(duration)),
             uid=user_id,
             auth=need_auth,
         )
@@ -505,7 +523,7 @@ class GroupAdminPlugin(Star):
         return await self._tool(
             "whole_ban",
             event,
-            lambda call: self.app.moderation.whole_ban(call, bool(enable)),
+            lambda call: self.app.moderation.whole_ban(call, flag(enable)),
             auth=need_auth,
         )
 
@@ -564,7 +582,7 @@ class GroupAdminPlugin(Star):
             "essence_on",
             event,
             lambda call: self.app.moderation.essence(
-                call, str(message_id), bool(enable)
+                call, str(message_id), flag(enable)
             ),
             auth=need_auth,
         )

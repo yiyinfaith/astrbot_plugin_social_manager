@@ -41,7 +41,7 @@ class MattermostOps(BaseOps):
                 method, url, headers=client._headers(), json=body
             ) as resp:
                 data = await resp.json(content_type=None)
-        except (aiohttp.ClientError, ValueError) as exc:
+        except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
             raise OpError(f"连接 Mattermost 失败（{type(exc).__name__}）") from exc
         if resp.status >= 400:
             message = data.get("message") if isinstance(data, dict) else ""
@@ -79,15 +79,9 @@ class MattermostOps(BaseOps):
         super().attach(emit)
         if self._patched:
             return
-        original = self.inst._handle_ws_event
-
-        async def wrapped(payload: dict[str, Any]) -> None:
-            try:
-                self._on_event(payload)
-            finally:
-                await original(payload)
-
-        self.inst._handle_ws_event = wrapped
+        self.inst._handle_ws_event = self.tap(
+            self._on_event, self.inst._handle_ws_event
+        )
         self._patched = True
 
     def detach(self) -> None:

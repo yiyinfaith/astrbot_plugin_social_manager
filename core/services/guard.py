@@ -78,12 +78,18 @@ class GuardService:
             and self._is_spam(ctx, uid, data["spamming_ban_time"])
         )
         text = args.plain_text(event, ops.strip_mentions).lower()
-        word = self._match(data, text) if command != "ban_words" else None
+        word = self._match(data, text)
         if not spam and not word:
             return
         # 管理员和群主不受限制；放在命中之后查，平时不产生接口请求
-        if await self.app.cached_level(ops, ctx, event, uid) <= Level.ADMIN:
+        level = await self.app.cached_level(ops, ctx, event, uid)
+        if level <= Level.ADMIN:
             return
+        if command == "ban_words" and level <= self.app.required(ctx, "word_ban"):
+            # 有权设置禁词的人，指令里必然会写到这些词
+            word = None
+            if not spam:
+                return
         if word:
             await self._punish_word(ops, ctx, event, uid, data, word)
         if spam:
