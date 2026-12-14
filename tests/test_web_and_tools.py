@@ -1,0 +1,219 @@
+"""插件页面接口、图片管理与大模型工具。"""
+
+from __future__ import annotations
+
+import io
+import json
+
+import pytest
+from astrbot.api.web import PluginRequest, bind_request_context
+from conftest import ADMIN, GROUP, MEMBER, OTHER, main
+from PIL import Image
+from starlette.requests import Request
+
+PREFIX = "/astrbot_plugin_group_admin/"
+
+
+def make_request(body: bytes, content_type: str) -> PluginRequest:
+    async def receive():
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": "/",
+        "query_string": b"",
+        "headers": [(b"content-type", content_type.encode())],
+        "client": ("127.0.0.1", 1),
+        "server": ("127.0.0.1", 80),
+        "scheme": "http",
+    }
+    return PluginRequest(Request(scope, receive))
+
+
+async def post(bot, path, **body):
+    req = make_request(json.dumps(body).encode(), "application/json")
+    with bind_request_context(req):
+        response = await bot.routes[PREFIX + path]()
+    return json.loads(response.body)
+
+
+async def upload(bot, data: bytes):
+    body = (
+        b'--x\r\nContent-Disposition: form-data; name="file"; filename="a.png"\r\n'
+        b"Content-Type: image/png\r\n\r\n" + data + b"\r\n--x--\r\n"
+    )
+    req = make_request(body, "multipart/form-data; boundary=x")
+    with bind_request_context(req):
+        response = await bot.routes[PREFIX + "images/upload"]()
+    return json.loads(response.body)
+
+
+def picture() -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+SCOPE = {"platform_id": "qq", "group_id": GROUP}
+
+
+async def test_bootstrap_groups_and_detail(bot):
+    meta = await post(bot, "bootstrap")
+    assert [p["id"] for p in meta["platforms"]] == ["qq"]
+    assert len(meta["platforms"][0]["caps"]) == len(meta["caps"])
+    assert all(p["category"] for p in meta["perms"])
+    groups = await post(bot, "groups", platform_id="qq")
+    assert groups["listed"]
+    assert groups["groups"][0]["name"] == "测试群"
+    detail = await post(bot, "group", **SCOPE)
+    assert set(detail["sections"]) == set(meta["sections"])
+    assert not any(s["own"] for s in detail["sections"].values())
+    assert (await post(bot, "group", platform_id="没有"))["status"] == "error"
+
+
+async def test_save_follow_and_reset(bot):
+    config = (await post(bot, "group", **SCOPE))["sections"]["guard"]["config"]
+    config["custom_ban_words"] = ["坏话"]
+    saved = await post(bot, "group/section", **SCOPE, section="guard", config=config)
+    assert saved["own"]
+    assert saved["config"]["custom_ban_words"] == ["坏话"]
+    # SDK 会拆开名为 data 的字段，响应里不能出现
+    assert "data" not in saved
+    saved = await post(bot, "group/section", **SCOPE, section="guard", config=None)
+    assert not saved["own"]
+    assert saved["config"]["custom_ban_words"] == []
+    bad = {**config, "word_ban_time": -5}
+    result = await post(bot, "group/section", **SCOPE, section="guard", config=bad)
+    assert result["status"] == "error"
+    assert not bot.app.store.own_sections("qq", GROUP)
+    await post(bot, "group/section", **SCOPE, section="guard", config=config)
+    await post(bot, "group/reset", **SCOPE)
+    assert not bot.app.store.own_sections("qq", GROUP)
+
+
+async def test_upload_preview_and_test_message(bot):
+    result = await upload(bot, picture())
+    assert result["url"].startswith("data:image/png;base64,")
+    ref = result["ref"]
+    assert (await post(bot, "image", ref=ref))["url"] == result["url"]
+    config = {"enabled": False, "at": True, "text": "hi {nickname}", "images": [ref]}
+    bot.qq.calls.clear()
+    result = await post(bot, "test", **SCOPE, section="welcome", config=config)
+    assert result == {"ok": True}
+    assert bot.group_texts()[0].endswith("hi 测试用户[图片]")
+    for section in ("leave", "kick"):
+        config = {"text": "{nickname} {operator_name}", "images": []}
+        assert (await post(bot, "test", **SCOPE, section=section, config=config))["ok"]
+    result = await post(
+        bot, "test", **SCOPE, section="leave", config={"text": "", "images": []}
+    )
+    assert "空" in result["message"]
+
+
+@pytest.mark.parametrize("data", [b"", b"<svg></svg>", b"GIF89a"])
+async def test_upload_rejects_non_images(bot, data):
+    assert (await upload(bot, data))["status"] == "error"
+
+
+@pytest.mark.parametrize("ref", ["local:../../a.png", "local:none.png", "file:///a"])
+async def test_bad_image_refs(bot, ref):
+    assert (await post(bot, "image", ref=ref))["status"] == "error"
+    result = await post(
+        bot, "group/section", **SCOPE, section="welcome", config={"images": [ref]}
+    )
+    assert result["status"] == "error"
+
+
+async def test_unused_images_are_collected(bot, monkeypatch):
+    used = await bot.app.images.save(picture())
+    buffer = io.BytesIO()
+    Image.new("RGB", (9, 9)).save(buffer, "PNG")
+    unused = await bot.app.images.save(buffer.getvalue())
+    await bot.app.store.save_section("qq", "", "welcome", {"images": [used]})
+    assert await bot.app.images.collect_garbage() == 0
+    monkeypatch.setitem(
+        bot.app.images.collect_garbage.__func__.__globals__, "_GRACE", -10
+    )
+    assert await bot.app.images.collect_garbage() == 1
+    assert bot.app.images.path(used)
+    assert not bot.app.images.path(unused)
+
+
+async def test_blacklist_curfew_and_delete(bot, monkeypatch):
+    monkeypatch.setattr(bot.app.curfew, "now", lambda: "12:00")
+    result = await post(bot, "blacklist", **SCOPE, users=["55", "66", "55"])
+    assert [x["id"] for x in result["blacklist"]] == ["55", "66"]
+    result = await post(bot, "curfew", **SCOPE, enable=True, start="23:00", end="6:00")
+    assert result["curfew"]["end"] == "06:00"
+    result = await post(bot, "curfew", **SCOPE, enable=True, start="25:00", end="6:00")
+    assert result["status"] == "error"
+    assert (await post(bot, "curfew", **SCOPE, enable=False))["curfew"] is None
+    await post(bot, "group/delete", **SCOPE)
+    assert not bot.app.store.blacklist("qq", GROUP)
+
+
+async def test_default_blacklist_covers_groups(bot):
+    await post(bot, "blacklist", platform_id="qq", group_id="", users=["55"])
+    await bot.request("55")
+    assert bot.qq.named("set_group_add_request")[0]["approve"] is False
+
+
+async def test_settings(bot):
+    body = {
+        "llm_enable": True,
+        "llm_autonomous": False,
+        "spam_count": 8,
+        "spam_interval": 1.5,
+        "welcome_delay": 2,
+    }
+    assert (await post(bot, "settings", **body))["settings"] == body
+    assert bot.config.saved == 1
+    body["spam_count"] = 1
+    assert (await post(bot, "settings", **body))["status"] == "error"
+    assert bot.config.saved == 1
+
+
+async def member_event(bot, uid):
+    event = await bot.event(bot._payload(uid, ["帮我"], GROUP, 1))
+    bot.qq.calls.clear()
+    return event
+
+
+async def test_llm_tools_respect_permission(bot):
+    tool = bot.plugin.llm_set_group_ban
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, True)
+    assert "权限" in text
+    assert not bot.qq.named("set_group_ban")
+    text = await tool(await member_event(bot, ADMIN), OTHER, 60, True)
+    assert "已将" in text
+    # 机器人自主决定：允许时放行，关闭后按发言人权限判断
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
+    assert "已将" in text
+    bot.config["llm_tools"]["autonomous"] = False
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
+    assert "权限" in text
+
+
+async def test_llm_tools_hidden_when_disabled(bot):
+    removed = []
+
+    class Tools:
+        def remove_tool(self, name):
+            removed.append(name)
+
+    request = type("Req", (), {"func_tool": Tools()})()
+    event = await member_event(bot, MEMBER)
+    await bot.plugin.on_llm_request(event, request)
+    assert removed == []
+    bot.config["llm_tools"]["enable"] = False
+    await bot.plugin.on_llm_request(event, request)
+    assert set(removed) == set(main.TOOL_COMMANDS)
+
+
+async def test_llm_upload_rejects_private_address(bot):
+    event = await member_event(bot, ADMIN)
+    text = await bot.plugin.llm_upload_group_file(event, "http://127.0.0.1/a", "a.txt")
+    assert "已上传" not in str(text)
+    text = await bot.plugin.llm_upload_group_file(event, "/etc/passwd", "a.txt")
+    assert "http" in str(text)

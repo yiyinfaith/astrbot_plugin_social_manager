@@ -1,0 +1,480 @@
+"""插件核心：平台实例管理、指令调度、权限检查和后台任务。"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from astrbot.api import logger
+from astrbot.core.star.filter.command import CommandFilter
+from astrbot.core.star.filter.permission import PermissionTypeFilter
+from astrbot.core.star.star_handler import star_handlers_registry
+
+from . import args
+from .commands import COMMANDS, Command, available
+from .permission import BOT_LEVELS, Level, from_label, member_level
+from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
+from .platforms.base import Quote
+from .services.curfew import CurfewService
+from .services.files import FileService
+from .services.greet import GreetService
+from .services.guard import GuardService
+from .services.images import ImageService
+from .services.join import JoinService
+from .services.members import MemberService
+from .services.moderation import ModerationService
+from .services.setting import SettingService
+from .services.vote import VoteService
+from .store import Store
+
+TICK_SECONDS = 20
+COMMAND_PREFIX = "cmd_"
+MAX_TARGETS = 20
+
+
+@dataclass
+class Target:
+    user_id: str
+    name: str = ""
+
+    @property
+    def label(self) -> str:
+        if self.name and self.name != self.user_id:
+            return f"{self.name}（{self.user_id}）"
+        return self.user_id
+
+
+@dataclass
+class Call:
+    """一次指令调用的全部输入。"""
+
+    command: Command
+    event: Any
+    ops: BaseOps
+    ctx: Ctx
+    args: str = ""
+    targets: list[Target] = field(default_factory=list)
+    quote: Quote | None = None
+    level: Level = Level.UNKNOWN
+
+
+class App:
+    def __init__(
+        self,
+        context: Any,
+        config: Any,
+        data_dir: Path,
+        plugin_dir: Path,
+        render: Callable[..., Any],
+        module: str,
+    ) -> None:
+        self.context = context
+        self.config = config
+        self.data_dir = data_dir
+        self.plugin_dir = plugin_dir
+        self.render = render
+        self.module = module
+        self.store = Store(data_dir / "group_admin.db")
+        self.ops: dict[str, BaseOps] = {}
+        self.recent: dict[tuple[str, str], deque[tuple[str, str]]] = {}
+        self._task: asyncio.Task | None = None
+        self._levels: dict[tuple[str, str, str], tuple[float, Level]] = {}
+
+        self.images = ImageService(self)
+        self.greet = GreetService(self)
+        self.join = JoinService(self)
+        self.guard = GuardService(self)
+        self.vote = VoteService(self)
+        self.curfew = CurfewService(self)
+        self.moderation = ModerationService(self)
+        self.files = FileService(self)
+        self.members = MemberService(self)
+        self.setting = SettingService(self)
+        self._handlers: dict[str, Callable[[Call], Any]] = {}
+        for service in (
+            self.setting,
+            self.moderation,
+            self.files,
+            self.members,
+            self.guard,
+            self.vote,
+            self.curfew,
+            self.join,
+            self.greet,
+        ):
+            self._handlers.update(service.handlers())
+
+    # ---------- 生命周期 ----------
+
+    async def start(self) -> None:
+        await self.store.open()
+        self.refresh_ops()
+        self._task = asyncio.create_task(self._loop())
+
+    async def stop(self) -> None:
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+        self.vote.close()
+        for ops in self.ops.values():
+            self._safely(ops.detach)
+        self.ops.clear()
+        await self.store.close()
+
+    @staticmethod
+    def _safely(func: Callable[..., Any], *params: Any) -> None:
+        try:
+            func(*params)
+        except Exception:
+            logger.warning("[群管] 平台事件挂接处理失败", exc_info=True)
+
+    async def _loop(self) -> None:
+        while True:
+            try:
+                self.refresh_ops()
+                await self.curfew.tick()
+                self.guard.prune()
+            except Exception:
+                logger.exception("[群管] 后台任务出错")
+            await asyncio.sleep(TICK_SECONDS)
+
+    def refresh_ops(self) -> None:
+        """同步平台实例；用户在面板里增删或重启平台后会自动跟上。"""
+        alive: dict[str, Any] = {
+            str(inst.meta().id): inst
+            for inst in self.context.platform_manager.platform_insts
+            if inst.meta().name != "webchat"
+        }
+        for pid in list(self.ops):
+            if alive.get(pid) is not self.ops[pid].inst:
+                self._safely(self.ops.pop(pid).detach)
+        for pid, inst in alive.items():
+            if pid not in self.ops:
+                self.ops[pid] = make_ops(inst, self.store)
+            self._safely(self.ops[pid].attach, self.on_group_event)
+
+    def ops_for(self, event: Any) -> BaseOps | None:
+        pid = event.get_platform_id()
+        if pid not in self.ops:
+            self.refresh_ops()
+        return self.ops.get(pid)
+
+    def option(self, *path: str, default: Any = None) -> Any:
+        value: Any = self.config
+        for key in path:
+            value = value.get(key) if hasattr(value, "get") else None
+            if value is None:
+                return default
+        return value
+
+    # ---------- 身份 ----------
+
+    def is_superuser(self, event: Any, uid: str | None = None) -> bool:
+        if uid is None or uid == str(event.get_sender_id()):
+            return event.is_admin()
+        return uid in self.superusers(event.unified_msg_origin)
+
+    def superusers(self, umo: str | None = None) -> list[str]:
+        conf = self.context.get_config(umo=umo) if umo else self.context.get_config()
+        return [str(x) for x in conf.get("admins_id", []) if str(x).strip()]
+
+    def threshold(self, ctx: Ctx) -> int:
+        data = self.store.peek(ctx.platform_id, ctx.group_id, "perms")
+        return int(data["level_threshold"])
+
+    async def level(self, ops: BaseOps, ctx: Ctx, event: Any, uid: str) -> Level:
+        if self.is_superuser(event, uid):
+            return Level.SUPERUSER
+        level = member_level(await ops.member(ctx, uid), self.threshold(ctx))
+        if level is Level.UNKNOWN and uid == str(event.get_sender_id()):
+            # 能在群里发言就至少是成员
+            return Level.MEMBER
+        return level
+
+    async def cached_level(self, ops: BaseOps, ctx: Ctx, event: Any, uid: str) -> Level:
+        """监听器用的身份查询，缓存一分钟避免频繁请求接口。"""
+        key = (ctx.platform_id, ctx.group_id, uid)
+        hit = self._levels.get(key)
+        if hit and time.monotonic() - hit[0] < 60:
+            return hit[1]
+        level = await self.level(ops, ctx, event, uid)
+        if len(self._levels) > 2000:
+            self._levels.clear()
+        self._levels[key] = (time.monotonic(), level)
+        return level
+
+    async def name_of(self, ops: BaseOps, ctx: Ctx, uid: str, known: str = "") -> str:
+        if known:
+            return known
+        member = await ops.member(ctx, uid)
+        return member.name if member else uid
+
+    def required(self, ctx: Ctx, perm: str) -> Level:
+        items = self.store.peek(ctx.platform_id, ctx.group_id, "perms")["items"]
+        return from_label(items.get(perm, "管理员"))
+
+    async def check(
+        self,
+        command: Command,
+        ops: BaseOps,
+        ctx: Ctx,
+        event: Any,
+        targets: list[Target],
+        level: Level,
+    ) -> str | None:
+        """返回拒绝原因；None 表示可以执行。"""
+        if command.perm:
+            required = self.required(ctx, command.perm)
+            if level > required:
+                return f"「{command.name}」需要{required.label}权限"
+        bot_level: Level | None = None
+        need = BOT_LEVELS[ops.bot_levels.get(command.key, command.bot)]
+        if ops.strict_bot_role and (need < Level.MEMBER or command.check != "none"):
+            member = await ops.member(ctx, ops.bot_id(ctx))
+            bot_level = member_level(member, 0)
+            if bot_level is not Level.UNKNOWN and bot_level > need:
+                return f"我不是{need.label}，没法执行「{command.name}」"
+        if command.check == "none":
+            return None
+        for target in targets:
+            if target.user_id == ops.bot_id(ctx):
+                return "不能对我自己执行这个操作"
+            role = member_level(
+                await ops.member(ctx, target.user_id), self.threshold(ctx)
+            )
+            if (
+                bot_level not in (None, Level.UNKNOWN)
+                and role <= Level.ADMIN
+                and bot_level >= role
+                and target.user_id != str(event.get_sender_id())
+            ):
+                return f"{target.name or target.user_id}是{role.label}，我管不了"
+            if command.check == "both" and level > role and role <= Level.ADMIN:
+                return f"{target.name or target.user_id}是{role.label}，你不能对其执行这个操作"
+        return None
+
+    # ---------- 指令 ----------
+
+    def command_names(self, event: Any | None = None) -> dict[str, list[str]]:
+        """每条指令当前生效的名称，包含用户在面板里改过的名字和别名。"""
+        result: dict[str, list[str]] = {}
+        for handler in star_handlers_registry:
+            if handler.handler_module_path != self.module or not handler.enabled:
+                continue
+            key = handler.handler_name.removeprefix(COMMAND_PREFIX)
+            if key == handler.handler_name or key not in COMMANDS:
+                continue
+            names: list[str] = []
+            allowed = True
+            for flt in handler.event_filters:
+                if isinstance(flt, CommandFilter):
+                    names = list(flt.get_complete_command_names())
+                elif isinstance(flt, PermissionTypeFilter) and event is not None:
+                    conf = self.context.get_config(umo=event.unified_msg_origin)
+                    allowed = flt.filter(event, conf)
+            if names and allowed:
+                result[key] = names
+        return result
+
+    def active_command(self, event: Any) -> str | None:
+        """宿主已经匹配到的本插件指令。"""
+        for handler in event.get_extra("activated_handlers") or []:
+            if handler.handler_module_path == self.module:
+                key = handler.handler_name.removeprefix(COMMAND_PREFIX)
+                if key != handler.handler_name and key in COMMANDS:
+                    return key
+        return None
+
+    def prefixes(self, event: Any) -> list[str]:
+        conf = self.context.get_config(umo=event.unified_msg_origin)
+        return [str(x) for x in conf.get("wake_prefix", [])]
+
+    def missed_command(self, event: Any) -> str | None:
+        """找出宿主没识别的指令。
+
+        在 QQ 里引用消息时会自动带上 @被引用者，宿主把「开头 @ 别人」的消息视为
+        没有唤醒，导致「引用 + 指令」用不了；部分平台的回复也会插入多余的 @。
+        """
+        ops = self.ops_for(event)
+        if ops is None or self.active_command(event):
+            return None
+        text = args.plain_text(event, ops.strip_mentions)
+        prefixes = [p for p in self.prefixes(event) if p]
+        if not event.is_at_or_wake_command and not any(
+            text.startswith(p) for p in prefixes
+        ):
+            return None
+        for key, names in self.command_names(event).items():
+            if args.split_command(text, names, prefixes):
+                return key
+        return None
+
+    def _arguments(self, key: str, event: Any, ops: BaseOps) -> str:
+        text = args.plain_text(event, ops.strip_mentions)
+        names = self.command_names().get(key) or [COMMANDS[key].name]
+        found = args.split_command(text, names, self.prefixes(event))
+        if found:
+            return found[1]
+        # 斜杠指令等场景消息组件里没有指令名，退回宿主处理过的文本
+        found = args.split_command(
+            ops.strip_mentions(event.message_str), names, self.prefixes(event)
+        )
+        return found[1] if found else ""
+
+    async def _targets(
+        self, command: Command, ops: BaseOps, event: Any, quote: Quote | None
+    ) -> list[Target]:
+        targets: list[Target] = []
+        for uid, name in await ops.mentions(event):
+            if not uid:
+                raise OpError(f"还不认识 {name}，请引用 TA 的消息再发一次")
+            if all(t.user_id != uid for t in targets):
+                targets.append(Target(uid, name))
+        if not targets and command.quote and quote and quote.user_id:
+            if quote.user_id not in (str(event.get_self_id()), "0"):
+                targets.append(Target(quote.user_id, quote.name))
+        return targets[:MAX_TARGETS]
+
+    async def run(self, key: str, event: Any) -> str | list[Any] | None:
+        """执行指令，返回要回复的文本或消息组件。"""
+        command = COMMANDS[key]
+        try:
+            return await self._run(command, event)
+        except OpError as exc:
+            return str(exc)
+        except Exception as exc:
+            logger.exception("[群管] 执行「%s」出错", command.name)
+            return f"执行失败（{type(exc).__name__}），详情见日志"
+
+    async def _run(self, command: Command, event: Any) -> str | list[Any] | None:
+        ops = self.ops_for(event)
+        if ops is None:
+            return None
+        private = event.is_private_chat() or not event.get_group_id()
+        if private and not (command.private and event.is_admin()):
+            return f"「{command.name}」只能在群里使用"
+        ctx = ops.context(event)
+        caps = ops.caps if private else ops.caps_for(ctx)
+        if not available(command, caps):
+            raise Unsupported(f"「{command.name}」")
+        quote = ops.quoted(event)
+        call = Call(
+            command,
+            event,
+            ops,
+            ctx,
+            self._arguments(command.key, event, ops),
+            await self._targets(command, ops, event, quote),
+            quote,
+        )
+        if private:
+            call.level = Level.SUPERUSER
+        else:
+            if command.perm:
+                call.level = await self.level(
+                    ops, ctx, event, str(event.get_sender_id())
+                )
+            for target in call.targets:
+                if not target.name:
+                    target.name = await self.name_of(ops, ctx, target.user_id)
+            if reason := await self.check(
+                command, ops, ctx, event, call.targets, call.level
+            ):
+                return reason
+        return await self._handlers[command.key](call)
+
+    async def run_tool(
+        self, key: str, event: Any, uid: str = "", auth: bool = True
+    ) -> tuple[Call | None, str]:
+        """LLM 工具的前置检查，返回 (调用对象, 错误)。"""
+        command = COMMANDS[key]
+        if not self.option("llm_tools", "enable", default=True):
+            return None, "管理员关闭了群管工具"
+        ops = self.ops_for(event)
+        if ops is None or event.is_private_chat() or not event.get_group_id():
+            return None, "该工具只能在群聊中使用"
+        ctx = ops.context(event)
+        if not available(command, ops.caps_for(ctx)):
+            return None, f"当前平台不支持「{command.name}」"
+        targets = []
+        if uid:
+            targets = [Target(uid, await self.name_of(ops, ctx, uid))]
+        if not self.option("llm_tools", "autonomous", default=True):
+            auth = True
+        sender = str(event.get_sender_id())
+        level = await self.level(ops, ctx, event, sender)
+        if not auth:
+            # 机器人自主操作不看发言者身份，但机器人管不动的人依然管不动
+            level = Level.SUPERUSER
+        call = Call(command, event, ops, ctx, "", targets, None, level)
+        reason = await self.check(command, ops, ctx, event, targets, level)
+        return (None, reason) if reason else (call, "")
+
+    # ---------- 事件 ----------
+
+    async def on_message(self, event: Any) -> str | None:
+        """处理群消息，返回需要补执行的指令。"""
+        ops = self.ops_for(event)
+        if ops is None:
+            return None
+        if ops.inline_events and (found := ops.inline_event(event)):
+            # 欢迎有延迟，放到后台，不占着其他插件的处理时间
+            ops.emit(found)
+            return None
+        ctx = ops.context(event)
+        if not ctx.group_id:
+            return None
+        await ops.observe(event)
+        group = event.message_obj.group
+        await self.store.touch_group(
+            ctx.platform_id,
+            ctx.group_id,
+            name=(group.group_name if group else "") if not ops.has_channels else "",
+            channel_id=ctx.channel_id,
+            self_id=ctx.self_id,
+        )
+        uid, mid = str(event.get_sender_id() or ""), ops.message_id(event)
+        if uid and mid:
+            key = (ctx.platform_id, ctx.target)
+            self.recent.setdefault(key, deque(maxlen=200)).append((mid, uid))
+        if uid == ctx.self_id or not event.get_messages():
+            return None
+        if key := self.missed_command(event):
+            return key
+        await self.guard.inspect(ops, ctx, event, self.active_command(event))
+        return None
+
+    async def on_group_event(self, event: GroupEvent) -> None:
+        """平台无关的群事件入口，任何异常都不能影响平台自身的消息循环。"""
+        ops = self.ops.get(event.ctx.platform_id)
+        if ops is None:
+            return
+        try:
+            if event.kind == "bot_left":
+                return
+            if name := event.extra.get("group_name"):
+                await self.store.touch_group(
+                    event.ctx.platform_id, event.ctx.group_id, name=name
+                )
+            if event.kind == "request":
+                await self.join.on_request(ops, event)
+            elif event.kind == "join":
+                await self.greet.on_join(ops, event)
+            else:
+                await self.greet.on_leave(ops, event)
+        except OpError as exc:
+            logger.warning(
+                "[群管] 处理 %s 群 %s 的%s事件失败：%s",
+                event.ctx.platform_id,
+                event.ctx.group_id,
+                event.kind,
+                exc,
+            )
+        except Exception:
+            logger.exception("[群管] 处理群事件出错")

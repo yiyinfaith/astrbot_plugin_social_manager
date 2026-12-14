@@ -1,0 +1,284 @@
+"""群配置的分区、字段、默认值与清洗规则。
+
+每个群的配置由若干「分区」组成，每个分区独立决定是跟随平台默认还是使用自己的一份。
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+from dataclasses import dataclass
+from typing import Any
+
+PLUGIN_NAME = "astrbot_plugin_group_admin"
+
+LEVELS = ("超管", "群主", "管理员", "高等级成员", "成员")
+
+BAN_TIME_MAX = 30 * 86400
+
+
+@dataclass(frozen=True)
+class Field:
+    kind: str
+    default: Any
+    label: str = ""
+    low: int = 0
+    high: int = 0
+    limit: int = 2000
+
+
+def _b(default: bool, label: str) -> Field:
+    return Field("bool", default, label)
+
+
+def _i(default: int, low: int, high: int, label: str) -> Field:
+    return Field("int", default, label, low, high)
+
+
+def _t(default: str, label: str, limit: int = 2000) -> Field:
+    return Field("text", default, label, limit=limit)
+
+
+def _w(label: str) -> Field:
+    return Field("words", [], label)
+
+
+SECTIONS: dict[str, dict[str, Field]] = {
+    "welcome": {
+        "enabled": _b(False, "进群欢迎"),
+        "at": _b(True, "欢迎时@新成员"),
+        "text": _t("欢迎 {nickname} 加入 {group_name}～", "进群欢迎词"),
+        "images": Field("images", [], "欢迎图片"),
+        "channel": _t("", "欢迎发送频道", 64),
+        "mute_time": _i(0, 0, BAN_TIME_MAX, "进群禁言时长"),
+    },
+    "leave": {
+        "enabled": _b(False, "主动退群通知"),
+        "text": _t("{nickname}（{user_id}）离开了群聊", "主动退群通知词"),
+        "images": Field("images", [], "主动退群图片"),
+        "channel": _t("", "主动退群发送频道", 64),
+        "block": _b(False, "主动退群拉黑"),
+    },
+    "kick": {
+        "enabled": _b(False, "被踢通知"),
+        "text": _t(
+            "{nickname}（{user_id}）被 {operator_name} 移出了群聊", "被踢通知词"
+        ),
+        "images": Field("images", [], "被踢图片"),
+        "channel": _t("", "被踢发送频道", 64),
+    },
+    "join": {
+        "switch": _b(False, "进群审核"),
+        "min_level": _i(0, 0, 1000, "进群等级门槛"),
+        "max_time": _i(3, 0, 100, "进群最大尝试次数"),
+        "accept_words": _w("进群白词"),
+        "reject_words": _w("进群黑词"),
+        "no_match_reject": _b(False, "未命中白词自动驳回"),
+        "reject_word_block": _b(False, "命中黑词自动拉黑"),
+        "admin_audit": _b(False, "仅通知bot管理员"),
+    },
+    "guard": {
+        "builtin_ban": _b(False, "启用内置禁词"),
+        "custom_ban_words": _w("自定义违禁词"),
+        "word_ban_time": _i(360, 0, BAN_TIME_MAX, "禁词禁言时长"),
+        "spamming_ban_time": _i(0, 0, BAN_TIME_MAX, "刷屏禁言时长"),
+    },
+    "vote": {
+        "random_ban_time": Field("range", "30~300", "随机禁言范围"),
+        "ttl": _i(120, 10, 3600, "投票时长"),
+        "threshold": _i(3, 1, 100, "投票所需票数"),
+    },
+    "perms": {
+        "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
+        "items": Field("perms", {}, "指令权限"),
+    },
+}
+
+SECTION_LABELS = {
+    "welcome": "入群欢迎",
+    "leave": "主动退群",
+    "kick": "被踢出群",
+    "join": "进群审核",
+    "guard": "违禁与刷屏",
+    "vote": "禁言与投票",
+    "perms": "指令权限",
+}
+
+# 权限键 -> (名称, 默认等级)。默认等级与原插件一致。
+PERMS: dict[str, tuple[str, str]] = {
+    "set_config": ("群管配置", "管理员"),
+    "reset_config": ("群管重置", "管理员"),
+    "set_group_ban": ("禁言", "管理员"),
+    "cancel_group_ban": ("解禁", "管理员"),
+    "whole_ban": ("全禁", "管理员"),
+    "set_group_card": ("改名", "管理员"),
+    "set_group_special_title": ("改头衔", "管理员"),
+    "set_group_special_title_me": ("申请头衔", "成员"),
+    "set_group_kick": ("踢了", "管理员"),
+    "set_group_block": ("群拉黑", "管理员"),
+    "admin": ("上管 / 下管", "群主"),
+    "essence": ("设精 / 移精", "成员"),
+    "get_essence_msg_list": ("群精华", "成员"),
+    "delete_msg": ("撤回", "成员"),
+    "send_group_notice": ("发布群公告", "管理员"),
+    "get_group_notice": ("群公告", "成员"),
+    "set_group_portrait": ("设置群头像", "管理员"),
+    "set_group_name": ("设置群名", "管理员"),
+    "word_ban": ("禁词禁言 / 设置禁词 / 内置禁词", "管理员"),
+    "spamming": ("刷屏禁言", "管理员"),
+    "vote": ("投票禁言 / 赞同禁言 / 反对禁言", "成员"),
+    "curfew": ("开启宵禁 / 关闭宵禁", "管理员"),
+    "join": ("进群审核类指令", "管理员"),
+    "approve": ("批准 / 驳回", "高等级成员"),
+    "welcome": ("进群欢迎 / 进群禁言", "管理员"),
+    "leave": ("退群通知 / 退群拉黑", "管理员"),
+    "get_group_member_list": ("群友信息", "成员"),
+    "clear_group_member": ("清理群友", "管理员"),
+    "upload_group_file": ("上传群文件", "成员"),
+    "delete_group_file": ("删除群文件", "管理员"),
+    "view_group_file": ("查看群文件", "成员"),
+}
+
+PLACEHOLDERS = (
+    "nickname",
+    "user_id",
+    "group_name",
+    "group_id",
+    "member_count",
+    "operator_name",
+    "operator_id",
+    "time",
+)
+_PLACEHOLDER_ALIASES = {"username": "nickname", "userid": "user_id"}
+_PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
+
+
+class ConfigError(ValueError):
+    """配置值不合法，消息可以直接展示给用户。"""
+
+
+def default_section(section: str) -> dict[str, Any]:
+    """返回分区的内置默认值副本。"""
+    data = {k: copy.deepcopy(f.default) for k, f in SECTIONS[section].items()}
+    if section == "perms":
+        data["items"] = {k: v[1] for k, v in PERMS.items()}
+    return data
+
+
+def parse_range(value: Any) -> tuple[int, int]:
+    """解析 `30~300` 这样的随机禁言范围。"""
+    m = re.fullmatch(r"\s*(\d+)\s*(?:[~～\-]\s*(\d+)\s*)?", str(value))
+    if not m:
+        raise ConfigError("随机禁言范围格式应为 30~300")
+    low = int(m.group(1))
+    high = int(m.group(2) or low)
+    low, high = sorted((low, high))
+    if low < 1 or high > BAN_TIME_MAX:
+        raise ConfigError("随机禁言范围应在 1 秒到 30 天之间")
+    return low, high
+
+
+def clean_words(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = re.split(r"[\s,，]+", value)
+    if not isinstance(value, (list, tuple, set)):
+        raise ConfigError("关键词应为列表")
+    result: list[str] = []
+    for item in value:
+        word = str(item).strip()
+        if word and word not in result:
+            result.append(word[:100])
+    return result[:2000]
+
+
+def clean_value(field: Field, value: Any) -> Any:
+    """把外部输入转成字段要求的类型，不合法时抛 ConfigError。"""
+    kind = field.kind
+    if kind == "bool":
+        if isinstance(value, bool):
+            return value
+        raise ConfigError(f"{field.label}应为开或关")
+    if kind == "int":
+        if isinstance(value, bool):
+            raise ConfigError(f"{field.label}应为整数")
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            raise ConfigError(f"{field.label}应为整数") from None
+        if not field.low <= number <= field.high:
+            raise ConfigError(f"{field.label}应在 {field.low}～{field.high} 之间")
+        return number
+    if kind == "text":
+        text = str(value or "").replace("\r\n", "\n")
+        if len(text) > field.limit:
+            raise ConfigError(f"{field.label}不能超过 {field.limit} 个字符")
+        return text
+    if kind == "words":
+        return clean_words(value)
+    if kind == "range":
+        low, high = parse_range(value)
+        return f"{low}~{high}"
+    if kind == "images":
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{field.label}应为列表")
+        images: list[str] = []
+        for item in value:
+            ref = str(item).strip()
+            if not ref or ref in images:
+                continue
+            if not (
+                re.match(r"https?://", ref, re.I)
+                or re.fullmatch(r"local:[\w-]+\.\w{2,5}", ref)
+            ):
+                raise ConfigError("图片只支持上传的文件或 http(s) 链接")
+            images.append(ref)
+        if len(images) > 20:
+            raise ConfigError("每项最多 20 张图片")
+        return images
+    if kind == "perms":
+        if not isinstance(value, dict):
+            raise ConfigError("指令权限格式错误")
+        result = {k: v[1] for k, v in PERMS.items()}
+        for key, level in value.items():
+            if key not in PERMS:
+                continue
+            if level not in LEVELS:
+                raise ConfigError(f"未知的权限等级：{level}")
+            result[key] = level
+        return result
+    raise ConfigError("未知的字段类型")
+
+
+def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any]:
+    """清洗一个分区；缺少的字段补默认值。
+
+    strict=False 用于读取已存数据：遇到不合法的值退回默认值，而不是让整个群不可用。
+    """
+    if section not in SECTIONS:
+        raise ConfigError(f"未知的配置分区：{section}")
+    if not isinstance(data, dict):
+        if strict:
+            raise ConfigError("配置格式错误")
+        data = {}
+    result = default_section(section)
+    for key, field in SECTIONS[section].items():
+        if key not in data:
+            continue
+        try:
+            result[key] = clean_value(field, data[key])
+        except ConfigError:
+            if strict:
+                raise
+    return result
+
+
+def render(template: str, values: dict[str, Any]) -> str:
+    """替换占位符，未知的花括号内容原样保留。"""
+
+    def repl(match: re.Match[str]) -> str:
+        key = _PLACEHOLDER_ALIASES.get(match.group(1), match.group(1))
+        if key in values and key in PLACEHOLDERS:
+            return str(values[key])
+        return match.group(0)
+
+    return _PLACEHOLDER_RE.sub(repl, template)

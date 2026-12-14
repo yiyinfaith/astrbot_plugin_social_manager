@@ -1,0 +1,697 @@
+// 分区编辑器：群详情和平台默认配置共用同一套卡片
+
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0";
+
+const PLACEHOLDER_LABELS = {
+  nickname: "昵称",
+  user_id: "账号",
+  group_name: "群名",
+  group_id: "群号",
+  member_count: "群人数",
+  operator_name: "操作者",
+  operator_id: "操作者账号",
+  time: "时间",
+};
+
+const TABS = [
+  { key: "welcome", label: "入群欢迎", cards: ["welcome"] },
+  { key: "leave", label: "退群通知", cards: ["leave", "kick"] },
+  { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
+  { key: "guard", label: "违禁与刷屏", cards: ["guard"] },
+  { key: "vote", label: "宵禁与投票", cards: ["curfew", "vote"] },
+  { key: "perms", label: "指令权限", cards: ["perms"] },
+];
+
+// 满足任意一项能力即可用
+const NEEDS = {
+  welcome: ["events"],
+  leave: ["events"],
+  kick: ["events"],
+  join: ["join_request"],
+  blacklist: ["join_request", "kick"],
+  guard: ["recall", "mute"],
+  curfew: ["whole_mute"],
+  vote: ["mute"],
+  perms: [],
+};
+
+const CARD_INFO = {
+  welcome: ["入群欢迎", "新成员进群时发送"],
+  leave: ["主动退群", "成员自己退出时发送"],
+  kick: ["被踢出群", "成员被管理员移出时发送"],
+  join: ["进群审核", "收到进群申请时自动判断，判断不了的发通知等人处理"],
+  blacklist: ["进群黑名单", "名单里的人申请进群会被驳回，不受审核开关影响；没有申请环节的平台会在进群后移出"],
+  guard: ["违禁与刷屏", "对成员的发言生效，管理员不受限制"],
+  curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天"],
+  vote: ["禁言与投票", "「禁言」不写时长时的随机范围，以及「投票禁言」的规则"],
+  perms: ["指令权限", "每条指令至少需要什么身份才能用"],
+};
+
+const clone = (value) => structuredClone(value);
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+const imageCache = new Map();
+
+export class Editor {
+  /**
+   * @param root 挂载点
+   * @param api  后端调用 (path, body) => Promise
+   * @param meta bootstrap 返回的字段说明
+   * @param onsaved 保存成功后的回调，用来刷新列表
+   */
+  constructor(root, { api, upload, meta, onsaved }) {
+    this.root = root;
+    this.api = api;
+    this.uploadFile = upload;
+    this.meta = meta;
+    this.onsaved = onsaved;
+    this.tab = "welcome";
+    this.clear();
+  }
+
+  clear() {
+    this.detail = null;
+    this.platform = null;
+    this.drafts = {};
+    this.root.replaceChildren();
+  }
+
+  get isGroup() {
+    return Boolean(this.detail?.group_id);
+  }
+
+  show(platform, detail) {
+    this.platform = platform;
+    this.detail = detail;
+    this.caps = new Set(detail.caps);
+    this.drafts = {};
+    for (const name of Object.keys(detail.sections)) this.resetDraft(name);
+    this.resetDraft("blacklist");
+    this.resetDraft("curfew");
+    this.render();
+  }
+
+  // ---------- 草稿 ----------
+
+  base(name) {
+    if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
+    if (name === "curfew") {
+      const curfew = this.detail.curfew;
+      return { own: true, config: { enable: Boolean(curfew), start: curfew?.start ?? "23:00", end: curfew?.end ?? "06:00" } };
+    }
+    const section = this.detail.sections[name];
+    // 平台默认没有「跟随」的概念，始终可以直接编辑
+    return { own: this.isGroup ? section.own : true, config: section.config };
+  }
+
+  resetDraft(name) {
+    this.drafts[name] = clone(this.base(name));
+  }
+
+  dirty(name) {
+    const base = this.base(name);
+    const draft = this.drafts[name];
+    if (draft.own !== base.own) return true;
+    return draft.own && !same(draft.config, base.config);
+  }
+
+  get changed() {
+    return this.detail ? Object.keys(this.drafts).filter((name) => this.dirty(name)) : [];
+  }
+
+  /** 有未保存的修改时先询问，返回是否可以离开。 */
+  async canLeave() {
+    if (!this.changed.length) return true;
+    const names = this.changed.map((name) => CARD_INFO[name][0]).join("、");
+    return confirm("放弃未保存的修改？", `「${names}」还没有保存，离开后会丢失。`, "放弃修改", true);
+  }
+
+  // ---------- 渲染 ----------
+
+  supported(name) {
+    if (name === "curfew" && !this.isGroup) return false;
+    return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
+  }
+
+  render() {
+    if (!this.caps.size) {
+      this.root.replaceChildren(
+        empty(
+          this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : "这个平台没有开放群管理接口，没有可以设置的内容",
+          h("p", { class: "muted" }, "各平台支持的功能见左侧「平台能力」"),
+        ),
+      );
+      return;
+    }
+    const usable = TABS.map((tab) => ({ ...tab, cards: tab.cards.filter((c) => this.supported(c)) })).filter((t) => t.cards.length);
+    const current = usable.find((t) => t.key === this.tab) ?? usable[0];
+    this.tab = current.key;
+    this.tabButtons = {};
+    const bar = h(
+      "div",
+      { class: "tabs", role: "tablist" },
+      usable.map((tab) => {
+        const btn = h(
+          "button",
+          {
+            type: "button",
+            role: "tab",
+            "aria-selected": String(tab === current),
+            class: tab === current ? "active" : "",
+            onclick: () => {
+              this.tab = tab.key;
+              this.render();
+            },
+          },
+          tab.label,
+          h("i", { class: "dot", title: "有未保存的修改" }),
+        );
+        this.tabButtons[tab.key] = { btn, cards: tab.cards };
+        return btn;
+      }),
+    );
+    const missing = TABS.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
+    this.root.replaceChildren(
+      bar,
+      h(
+        "div",
+        { class: "cards" },
+        current.cards.map((name) => this.card(name)),
+      ),
+      missing.length
+        ? h("p", { class: "muted footnote" }, `当前平台没有提供接口，用不了：${missing.map((c) => CARD_INFO[c][0]).join("、")}`)
+        : "",
+    );
+    bar.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.syncDots();
+  }
+
+  syncDots() {
+    for (const { btn, cards } of Object.values(this.tabButtons ?? {})) {
+      btn.classList.toggle("dirty", cards.some((name) => this.dirty(name)));
+    }
+  }
+
+  card(name) {
+    const el = h("section", { class: "card", "data-section": name });
+    const draw = () => {
+      const draft = this.drafts[name];
+      const [title, desc] = CARD_INFO[name];
+      const inherits = this.isGroup && name in this.detail.sections;
+      const following = inherits && !draft.own;
+      const footer = h("div", { class: "card-foot" });
+      const update = () => {
+        const dirty = this.dirty(name);
+        footer.classList.toggle("dirty", dirty);
+        for (const btn of footer.querySelectorAll("[data-dirty]")) btn.disabled = !dirty;
+        this.syncDots();
+      };
+      const shown = following ? this.detail.sections[name].default : draft.config;
+      const body = h("div", { class: "card-body" }, this.body(name, shown, update, draw));
+      if (following) body.inert = true;
+      el.classList.toggle("following", following);
+      el.replaceChildren(
+        h(
+          "header",
+          { class: "card-head" },
+          h("div", {}, h("h3", {}, title), h("p", {}, desc)),
+          inherits &&
+            h(
+              "div",
+              { class: "segmented", role: "group", "aria-label": `${title}的配置来源` },
+              [
+                [false, "跟随默认"],
+                [true, "单独设置"],
+              ].map(([own, label]) =>
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    class: draft.own === own ? "active" : "",
+                    "aria-pressed": String(draft.own === own),
+                    onclick: () => {
+                      if (draft.own === own) return;
+                      draft.own = own;
+                      // 改成单独设置时，以当前生效的默认值为起点
+                      if (own && !this.base(name).own) draft.config = clone(this.detail.sections[name].default);
+                      draw();
+                    },
+                  },
+                  label,
+                ),
+              ),
+            ),
+        ),
+        body,
+        footer,
+      );
+      footer.append(...this.footer(name, draft, draw).filter(Boolean));
+      update();
+    };
+    draw();
+    return el;
+  }
+
+  footer(name, draft, draw) {
+    const testable = ["welcome", "leave", "kick"].includes(name) && this.isGroup && this.platform.online;
+    const left = [];
+    if (testable) {
+      const btn = button("发送测试", {
+        iconName: "send",
+        small: true,
+        title: "把当前填写的内容发到这个群，不需要先保存",
+        onclick: () => this.test(btn, name, draft),
+      });
+      left.push(btn);
+    }
+    if (!this.isGroup && this.detail.sections[name]?.own) {
+      const btn = button("恢复内置默认", {
+        iconName: "undo",
+        small: true,
+        onclick: async () => {
+          if (!(await confirm("恢复内置默认？", `「${CARD_INFO[name][0]}」会变回插件自带的设置，跟随默认的群都会受影响。`, "恢复"))) return;
+          await busy(btn, () => this.saveSection(name, null, draw));
+        },
+      });
+      left.push(btn);
+    }
+    const save = button("保存", { kind: "primary", onclick: () => busy(save, () => this.save(name, draft, draw)).then(() => this.syncFoot(save)) });
+    const cancel = button("撤销", {
+      onclick: () => {
+        this.resetDraft(name);
+        draw();
+      },
+    });
+    save.dataset.dirty = cancel.dataset.dirty = "1";
+    return [...left, h("span", { class: "spacer" }), cancel, save];
+  }
+
+  syncFoot(btn) {
+    const name = btn.closest("[data-section]")?.dataset.section;
+    if (name) btn.disabled = !this.dirty(name);
+  }
+
+  // ---------- 保存 ----------
+
+  scope() {
+    return { platform_id: this.detail.platform_id, group_id: this.detail.group_id };
+  }
+
+  async save(name, draft, draw) {
+    try {
+      if (draft.own) this.validate(name, draft.config);
+    } catch (error) {
+      toast(error.message, "error");
+      return;
+    }
+    if (name === "blacklist") {
+      await this.run(async () => {
+        const { blacklist } = await this.api("blacklist", { ...this.scope(), users: draft.config });
+        this.detail.blacklist = blacklist;
+      }, name, draw);
+    } else if (name === "curfew") {
+      await this.run(async () => {
+        const { curfew } = await this.api("curfew", { ...this.scope(), ...draft.config });
+        this.detail.curfew = curfew;
+      }, name, draw);
+    } else {
+      await this.saveSection(name, draft.own ? draft.config : null, draw);
+    }
+  }
+
+  async saveSection(name, config, draw) {
+    await this.run(async () => {
+      const result = await this.api("group/section", { ...this.scope(), section: name, config });
+      this.detail.sections[name] = { ...this.detail.sections[name], own: result.own, config: result.config };
+    }, name, draw);
+  }
+
+  async run(task, name, draw) {
+    const { detail } = this;
+    try {
+      await task();
+    } catch (error) {
+      toast(error.message, "error");
+      return;
+    }
+    toast("已保存");
+    this.onsaved?.(detail);
+    // 保存期间用户可能已经切到别的群
+    if (this.detail !== detail) return;
+    this.resetDraft(name);
+    draw();
+  }
+
+  validate(name, config) {
+    if (name === "curfew") {
+      if (config.enable && (!config.start || !config.end)) throw new Error("宵禁时间应为 24 小时制，如 23:00");
+      return;
+    }
+    const holes = (value) => value === null || (typeof value === "object" && Object.values(value).some(holes));
+    if (holes(config)) throw new Error("有数值没有填写或超出范围，请检查标红的输入框");
+    if (name === "vote") {
+      const [low, high] = config.random_ban_time.split("~").map(Number);
+      if (!low || !high) throw new Error("随机禁言范围应在 1 秒到 30 天之间");
+    }
+  }
+
+  async test(btn, name, draft) {
+    const config = draft.own ? draft.config : this.detail.sections[name].default;
+    await busy(btn, async () => {
+      try {
+        this.validate(name, config);
+        await this.api("test", { ...this.scope(), section: name, config });
+        toast("测试消息已发送");
+      } catch (error) {
+        toast(error.message, "error");
+      }
+    });
+  }
+
+  // ---------- 各分区内容 ----------
+
+  body(name, data, update, redraw) {
+    const set = (key) => (value) => {
+      data[key] = value;
+      update();
+    };
+    return this[`body_${name}`](data, set, update, redraw);
+  }
+
+  message(data, set, { title, hint, kick }) {
+    const names = this.meta.placeholders.filter((p) => kick || !p.startsWith("operator"));
+    const area = h("textarea", {
+      class: "input",
+      rows: 3,
+      maxlength: 2000,
+      "aria-label": `${title}文案`,
+      placeholder: "留空则只发图片",
+      oninput: () => set("text")(area.value),
+    });
+    area.value = data.text;
+    const insert = (name) => {
+      area.setRangeText(`{${name}}`, area.selectionStart, area.selectionEnd, "end");
+      area.focus();
+      set("text")(area.value);
+    };
+    return [
+      row(title, hint, toggle(data.enabled, set("enabled"), title)),
+      row(
+        "文案",
+        null,
+        [
+          area,
+          h(
+            "div",
+            { class: "chips" },
+            h("span", { class: "muted" }, "点击插入："),
+            names.map((n) => h("button", { type: "button", class: "chip", title: `{${n}}`, onclick: () => insert(n) }, PLACEHOLDER_LABELS[n] ?? n)),
+          ),
+        ],
+        { stack: true },
+      ),
+      row("图片", "PNG、JPG、GIF、WebP，单张不超过 20 MB；放多张时每次随机发一张", this.images(data, set("images")), { stack: true }),
+      this.channel(data, set),
+    ];
+  }
+
+  channel(data, set) {
+    // 频道按群（服务器）区分，平台默认里没法选
+    if (!this.platform.has_channels || !this.isGroup) return null;
+    const options = [{ value: "", label: "自动选择" }, ...this.detail.channels.map((c) => ({ value: c.id, label: `# ${c.name}` }))];
+    if (data.channel && options.every((o) => o.value !== data.channel)) options.push({ value: data.channel, label: data.channel });
+    return row("发送到哪个频道", "自动选择时优先用平台的系统频道", select(options, data.channel, set("channel"), { label: "发送频道", width: 200 }));
+  }
+
+  body_welcome(data, set) {
+    return [
+      this.message(data, set, { title: "发送欢迎消息", hint: "关闭后不发欢迎，下面的进群禁言仍然有效" }),
+      row("@ 新成员", "在欢迎消息开头 @ TA", toggle(data.at, set("at"), "@ 新成员")),
+      this.caps.has("mute") && row("进群禁言", "新成员进群后先禁言一段时间，0 为关闭", duration(data.mute_time, set("mute_time"), { label: "进群禁言时长" })),
+    ];
+  }
+
+  body_leave(data, set) {
+    const block = ["kick", "join_request"].some((c) => this.caps.has(c));
+    return [
+      this.message(data, set, { title: "发送通知", hint: this.caps.has("kick_event") ? null : "这个平台分不清主动退群和被踢，两种情况都用这里的内容" }),
+      block && row("退群后拉黑", "主动退群的人加入进群黑名单", toggle(data.block, set("block"), "退群后拉黑")),
+    ];
+  }
+
+  body_kick(data, set) {
+    if (!this.caps.has("kick_event")) {
+      return h("p", { class: "notice" }, "这个平台不会告诉机器人成员是不是被踢的，被踢时会按「主动退群」发送。");
+    }
+    return this.message(data, set, { title: "发送通知", kick: true });
+  }
+
+  body_join(data, set) {
+    return [
+      row("自动审核", "关闭后除黑名单外不做任何处理", toggle(data.switch, set("switch"), "自动审核")),
+      row("通知发给机器人管理员", "开启后审核通知私聊发给管理员，不在群里发", toggle(data.admin_audit, set("admin_audit"), "通知发给机器人管理员")),
+      this.platform.name === "aiocqhttp" &&
+        row("QQ 等级门槛", "低于这个等级自动驳回，0 为不限制", number(data.min_level, set("min_level"), { max: 1000, label: "QQ 等级门槛", suffix: "级" })),
+      row("最大尝试次数", "同一个人没命中白词的申请达到次数后拉黑，0 为不限制", number(data.max_time, set("max_time"), { max: 100, label: "最大尝试次数", suffix: "次" })),
+      row("白词", "申请里包含任意一个就自动通过", tags(data.accept_words, set("accept_words"), { label: "白词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
+      row("没命中白词就驳回", "关闭时，没命中的申请会等人处理", toggle(data.no_match_reject, set("no_match_reject"), "没命中白词就驳回")),
+      row("黑词", "申请里包含任意一个就自动驳回", tags(data.reject_words, set("reject_words"), { label: "黑词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
+      row("命中黑词就拉黑", null, toggle(data.reject_word_block, set("reject_word_block"), "命中黑词就拉黑")),
+    ];
+  }
+
+  body_blacklist(data, set, update) {
+    const info = new Map(this.detail.blacklist.map((x) => [x.id, x.reason]));
+    return row(
+      this.isGroup ? "本群黑名单" : "所有群共用的黑名单",
+      this.isGroup ? "只对这个群生效；所有群共用的名单在「默认配置」里" : "对这个平台的所有群生效",
+      tags(
+        data,
+        (value) => {
+          this.drafts.blacklist.config = value;
+          update();
+        },
+        { label: "黑名单", placeholder: "输入账号后按回车，可一次粘贴多个", describe: (id) => (info.get(id) ? `${id}：${info.get(id)}` : id) },
+      ),
+      { stack: true },
+    );
+  }
+
+  body_guard(data, set) {
+    const mute = this.caps.has("mute");
+    return [
+      row("内置词库", "使用插件自带的敏感词库", toggle(data.builtin_ban, set("builtin_ban"), "内置词库")),
+      row("自定义违禁词", "不区分大小写，命中的消息会被撤回", tags(data.custom_ban_words, set("custom_ban_words"), { label: "自定义违禁词", placeholder: "输入后按回车，可一次粘贴多个" }), {
+        stack: true,
+      }),
+      mute && row("命中后禁言", "0 为只撤回、不禁言", duration(data.word_ban_time, set("word_ban_time"), { label: "命中后禁言时长" })),
+      mute &&
+        row(
+          "刷屏禁言",
+          `连续 ${this.meta.settings.spam_count} 条消息间隔都小于 ${this.meta.settings.spam_interval} 秒视为刷屏，0 为关闭检测；判定标准在「全局设置」里改`,
+          duration(data.spamming_ban_time, set("spamming_ban_time"), { label: "刷屏禁言时长" }),
+        ),
+    ];
+  }
+
+  body_curfew(data, set, update, redraw) {
+    const time = (key, label) => {
+      // 系统的时间控件在部分语言下是 12 小时制，这里统一用 24 小时
+      const input = h("input", { type: "text", class: "input time", inputmode: "numeric", maxlength: 5, placeholder: "23:00", "aria-label": label });
+      const parse = () => {
+        const match = input.value.trim().match(/^(\d{1,2})[:：]?(\d{2})$/);
+        return match && match[1] < 24 && match[2] < 60 ? `${match[1].padStart(2, "0")}:${match[2]}` : null;
+      };
+      input.value = data[key] ?? "";
+      input.addEventListener("input", () => {
+        input.classList.toggle("invalid", !parse());
+        set(key)(parse());
+      });
+      input.addEventListener("blur", () => {
+        input.value = parse() ?? input.value;
+      });
+      return input;
+    };
+    return [
+      row(
+        "开启宵禁",
+        this.detail.curfew?.active ? "正在宵禁，关闭会立即解除全体禁言" : null,
+        toggle(
+          data.enable,
+          (value) => {
+            data.enable = value;
+            redraw();
+          },
+          "开启宵禁",
+        ),
+      ),
+      data.enable && row("时段", "结束时间早于开始时间表示到第二天", h("span", { class: "inline" }, time("start", "开始时间"), "至", time("end", "结束时间"))),
+    ];
+  }
+
+  body_vote(data, set) {
+    const range = data.random_ban_time.split("~").map((x) => Number(x) || null);
+    const save = (index) => (value) => {
+      range[index] = value;
+      set("random_ban_time")(range.map((x) => x ?? "").join("~"));
+    };
+    return [
+      row(
+        "随机禁言范围",
+        "指令没写时长时使用",
+        h("span", { class: "inline" }, duration(range[0], save(0), { label: "最短", min: 1 }), "至", duration(range[1], save(1), { label: "最长", min: 1 })),
+      ),
+      row("投票时长", "到时间还没分出结果就按多数结算，10 秒到 1 小时", duration(data.ttl, set("ttl"), { label: "投票时长", min: 10, max: 3600 })),
+      row("生效票数", "赞同或反对先达到这个数就结束", number(data.threshold, set("threshold"), { min: 1, max: 100, label: "生效票数", suffix: "票" })),
+    ];
+  }
+
+  body_perms(data, set, update) {
+    const levels = this.meta.levels.map((x) => ({ value: x, label: x }));
+    const groups = new Map();
+    for (const perm of this.meta.perms) {
+      if (perm.caps.length && !perm.caps.some((c) => this.caps.has(c))) continue;
+      if (!groups.has(perm.category)) groups.set(perm.category, []);
+      groups.get(perm.category).push(perm);
+    }
+    return [
+      this.platform.name === "aiocqhttp" &&
+        row("高等级成员", "群等级达到多少算「高等级成员」", number(data.level_threshold, set("level_threshold"), { max: 1000, label: "高等级成员的群等级", suffix: "级" })),
+      [...groups].map(([category, perms]) =>
+        h(
+          "div",
+          { class: "perm-group" },
+          h("h4", {}, category),
+          h(
+            "div",
+            { class: "perm-grid" },
+            perms.map((perm) =>
+              h(
+                "div",
+                { class: "perm" },
+                h("span", {}, perm.label),
+                select(
+                  levels,
+                  data.items[perm.key],
+                  (value) => {
+                    data.items[perm.key] = value;
+                    update();
+                  },
+                  { label: `${perm.label}的权限`, small: true, width: 124 },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  // ---------- 图片 ----------
+
+  images(data, onchange) {
+    const box = h("div", { class: "images" });
+    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/bmp", multiple: true, class: "sr-only", tabIndex: -1, "aria-hidden": "true" });
+    const change = (list) => {
+      data.images = list;
+      onchange(list);
+      draw();
+    };
+    const send = async (files) => {
+      const images = [...files].filter((f) => f.type.startsWith("image/"));
+      if (!images.length) return toast("请选择图片文件", "error");
+      add.classList.add("busy");
+      add.disabled = true;
+      for (const item of images) {
+        if (item.size > 20 * 1024 * 1024) {
+          toast(`${item.name} 超过 20 MB`, "error");
+          continue;
+        }
+        try {
+          const { ref, url } = await this.uploadFile("images/upload", item);
+          imageCache.set(ref, url);
+          if (!data.images.includes(ref)) change([...data.images, ref]);
+        } catch (error) {
+          toast(`${item.name}：${error.message}`, "error");
+        }
+      }
+      add.classList.remove("busy");
+      add.disabled = false;
+      return undefined;
+    };
+    file.addEventListener("change", () => {
+      const files = [...file.files];
+      file.value = "";
+      if (files.length) send(files);
+    });
+    const add = h("button", { type: "button", class: "image-add", onclick: () => file.click() }, icon("upload", 20), h("span", {}, "上传图片"));
+    const link = h("button", { type: "button", class: "image-add", onclick: () => this.askLink(data, change) }, icon("link", 20), h("span", {}, "图片链接"));
+    const draw = () => box.replaceChildren(...data.images.map((ref) => this.thumb(ref, () => change(data.images.filter((x) => x !== ref)))), add, link, file);
+    box.addEventListener("dragover", (event) => {
+      event.preventDefault();
+      box.classList.add("drop");
+    });
+    box.addEventListener("dragleave", () => box.classList.remove("drop"));
+    box.addEventListener("drop", (event) => {
+      event.preventDefault();
+      box.classList.remove("drop");
+      if (event.dataTransfer.files.length) send(event.dataTransfer.files);
+    });
+    draw();
+    return box;
+  }
+
+  thumb(ref, remove) {
+    const img = h("img", { alt: "图片预览", referrerpolicy: "no-referrer" });
+    const view = h(
+      "button",
+      {
+        type: "button",
+        class: "image-view",
+        title: "查看大图",
+        onclick: () =>
+          dialog({
+            title: "图片预览",
+            width: 560,
+            body: h("img", { class: "image-large", src: img.src, alt: "图片预览" }),
+            actions: [{ label: "关闭", value: null }],
+          }),
+      },
+      img,
+    );
+    const el = h("div", { class: "image" }, view, h("button", { type: "button", class: "image-remove", title: "移除", "aria-label": "移除图片", onclick: remove }, icon("close", 14)));
+    const fail = (text) => {
+      view.disabled = true;
+      view.replaceChildren(h("span", { class: "muted" }, text));
+    };
+    img.addEventListener("error", () => fail("加载失败"));
+    if (/^https?:/.test(ref)) img.src = ref;
+    else if (imageCache.has(ref)) img.src = imageCache.get(ref);
+    else
+      this.api("image", { ref })
+        .then(({ url }) => {
+          imageCache.set(ref, url);
+          img.src = url;
+        })
+        .catch(() => fail("文件丢失"));
+    return el;
+  }
+
+  async askLink(data, change) {
+    const input = h("input", { class: "input", type: "url", placeholder: "https://", "aria-label": "图片链接" });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") input.closest(".dialog").querySelector(".btn.primary").click();
+    });
+    const url = await dialog({
+      title: "添加图片链接",
+      body: [input, h("p", { class: "muted" }, "发送时才会读取，链接失效就发不出图片；长期使用建议直接上传。")],
+      actions: [
+        { label: "取消", value: null },
+        { label: "添加", value: () => input.value.trim(), kind: "primary" },
+      ],
+    });
+    if (url === null) return;
+    if (!/^https?:\/\/\S+$/.test(url)) toast("请填写 http 或 https 开头的链接", "error");
+    else if (!data.images.includes(url)) change([...data.images, url]);
+  }
+}

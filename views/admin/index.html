@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>群管助手</title>
+    <link rel="stylesheet" href="./style.css?v=1.0.0" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="side-nav">
+        <div class="brand">
+          <div class="brand-mark" id="brand-mark" aria-hidden="true"></div>
+          <div>
+            <p class="eyebrow">GROUP ADMIN</p>
+            <h1>群管助手</h1>
+          </div>
+        </div>
+        <nav class="nav-list" id="nav" aria-label="页面导航"></nav>
+      </aside>
+      <main class="workspace">
+        <header class="masthead">
+          <div>
+            <h2 id="page-title"></h2>
+            <p id="page-desc"></p>
+          </div>
+          <div class="header-actions" id="page-actions"></div>
+        </header>
+        <div id="view"></div>
+      </main>
+    </div>
+    <div id="snackbar" class="snackbar" role="status" aria-live="polite"></div>
+    <script type="module" src="./app.js?v=1.0.0"></script>
+  </body>
+</html>

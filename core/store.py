@@ -1,0 +1,410 @@
+"""SQLite 存储：群配置、黑名单、宵禁、已知群、进群申请与用户名映射。
+
+配置、黑名单和宵禁全部缓存在内存里，监听器每条消息都会读，不能每次查库。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import aiosqlite
+
+from .schema import SECTIONS, clean_section, default_section
+
+DEFAULT_SCOPE = ""
+REQUEST_TTL = 30 * 86400
+
+_TABLES = """
+CREATE TABLE IF NOT EXISTS sections (
+    platform_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    section TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, scope, section)
+);
+CREATE TABLE IF NOT EXISTS blacklist (
+    platform_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, scope, user_id)
+);
+CREATE TABLE IF NOT EXISTS curfews (
+    platform_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (platform_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS groups (
+    platform_id TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, group_id)
+);
+CREATE TABLE IF NOT EXISTS requests (
+    platform_id TEXT NOT NULL,
+    flag TEXT NOT NULL,
+    group_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, flag)
+);
+CREATE TABLE IF NOT EXISTS usernames (
+    platform_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    nickname TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (platform_id, username)
+);
+"""
+
+
+class Store:
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self._db: aiosqlite.Connection | None = None
+        self._sections: dict[tuple[str, str, str], dict[str, Any]] = {}
+        self._blacklist: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
+        self._curfews: dict[tuple[str, str], dict[str, Any]] = {}
+        self._groups: dict[tuple[str, str], dict[str, Any]] = {}
+        self._users: dict[tuple[str, str], tuple[str, str]] = {}
+
+    @property
+    def db(self) -> aiosqlite.Connection:
+        if self._db is None:
+            raise RuntimeError("数据库尚未打开")
+        return self._db
+
+    async def open(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = await aiosqlite.connect(self.path)
+        await self.db.execute("PRAGMA journal_mode=WAL")
+        await self.db.executescript(_TABLES)
+        await self.db.execute(
+            "DELETE FROM requests WHERE created_at < ?",
+            (int(time.time()) - REQUEST_TTL,),
+        )
+        await self.db.commit()
+        await self._load()
+
+    async def close(self) -> None:
+        if self._db is not None:
+            await self._db.close()
+            self._db = None
+
+    async def _rows(self, sql: str, args: tuple = ()) -> list[tuple]:
+        async with self.db.execute(sql, args) as cursor:
+            return [tuple(row) for row in await cursor.fetchall()]
+
+    async def _load(self) -> None:
+        for pid, scope, section, raw in await self._rows(
+            "SELECT platform_id, scope, section, data FROM sections"
+        ):
+            if section in SECTIONS:
+                self._sections[(pid, scope, section)] = clean_section(
+                    section, json.loads(raw), strict=False
+                )
+        for pid, scope, uid, reason, created in await self._rows(
+            "SELECT platform_id, scope, user_id, reason, created_at FROM blacklist"
+        ):
+            self._blacklist.setdefault((pid, scope), {})[uid] = {
+                "reason": reason,
+                "created_at": created,
+            }
+        for pid, gid, start, end, active in await self._rows("SELECT * FROM curfews"):
+            self._curfews[(pid, gid)] = {
+                "start": start,
+                "end": end,
+                "active": bool(active),
+            }
+        for pid, gid, raw, seen in await self._rows("SELECT * FROM groups"):
+            self._groups[(pid, gid)] = {**json.loads(raw), "last_seen": seen}
+        for pid, name, uid, nick in await self._rows("SELECT * FROM usernames"):
+            self._users[(pid, name)] = (uid, nick)
+
+    # ---------- 配置分区 ----------
+
+    def section(self, pid: str, gid: str, section: str) -> dict[str, Any]:
+        """返回某群生效的分区配置（副本）：群 → 平台默认 → 内置默认。"""
+        data = self._sections.get((pid, gid, section)) if gid else None
+        if data is None:
+            data = self._sections.get((pid, DEFAULT_SCOPE, section))
+        return copy.deepcopy(data) if data is not None else default_section(section)
+
+    def peek(self, pid: str, gid: str, section: str) -> dict[str, Any]:
+        """同 section，但返回内部对象供高频只读使用，调用方不得修改。"""
+        return (
+            self._sections.get((pid, gid, section))
+            or self._sections.get((pid, DEFAULT_SCOPE, section))
+            or default_section(section)
+        )
+
+    def own_sections(self, pid: str, scope: str) -> set[str]:
+        """返回该群（或平台默认）单独保存过的分区。"""
+        return {s for p, g, s in self._sections if p == pid and g == scope}
+
+    async def save_section(
+        self, pid: str, scope: str, section: str, data: dict[str, Any]
+    ) -> dict[str, Any]:
+        cleaned = clean_section(section, data)
+        await self.db.execute(
+            "INSERT OR REPLACE INTO sections VALUES (?,?,?,?,?)",
+            (
+                pid,
+                scope,
+                section,
+                json.dumps(cleaned, ensure_ascii=False),
+                int(time.time()),
+            ),
+        )
+        await self.db.commit()
+        self._sections[(pid, scope, section)] = cleaned
+        return copy.deepcopy(cleaned)
+
+    async def set_field(
+        self, pid: str, gid: str, section: str, key: str, value: Any
+    ) -> Any:
+        """修改一个字段；群原本跟随默认时，会以当前生效值为底独立保存。"""
+        data = self.section(pid, gid, section)
+        data[key] = value
+        return (await self.save_section(pid, gid, section, data))[key]
+
+    async def drop_section(self, pid: str, scope: str, section: str | None) -> None:
+        """删除单独配置，使其重新跟随上一级；section 为 None 时删除全部分区。"""
+        if section is None:
+            await self.db.execute(
+                "DELETE FROM sections WHERE platform_id=? AND scope=?", (pid, scope)
+            )
+        else:
+            await self.db.execute(
+                "DELETE FROM sections WHERE platform_id=? AND scope=? AND section=?",
+                (pid, scope, section),
+            )
+        await self.db.commit()
+        for key in [
+            k
+            for k in self._sections
+            if k[0] == pid and k[1] == scope and section in (None, k[2])
+        ]:
+            del self._sections[key]
+
+    async def drop_all_groups(self, pid: str) -> None:
+        """让某个平台实例的所有群恢复跟随平台默认。"""
+        await self.db.execute(
+            "DELETE FROM sections WHERE platform_id=? AND scope<>''", (pid,)
+        )
+        await self.db.commit()
+        for key in [k for k in self._sections if k[0] == pid and k[1]]:
+            del self._sections[key]
+
+    async def copy_defaults(self, source: str, target: str) -> None:
+        for section in SECTIONS:
+            data = self._sections.get((source, DEFAULT_SCOPE, section))
+            if data is None:
+                await self.drop_section(target, DEFAULT_SCOPE, section)
+            else:
+                # 频道 ID 只在原平台有意义
+                data = copy.deepcopy(data)
+                if "channel" in data:
+                    data["channel"] = ""
+                await self.save_section(target, DEFAULT_SCOPE, section, data)
+
+    def iter_sections(self):
+        for (pid, scope, section), data in self._sections.items():
+            yield pid, scope, section, data
+
+    # ---------- 黑名单 ----------
+
+    def blacklist(self, pid: str, scope: str) -> dict[str, dict[str, Any]]:
+        return copy.deepcopy(self._blacklist.get((pid, scope), {}))
+
+    def is_blocked(self, pid: str, gid: str, uid: str) -> bool:
+        return uid in self._blacklist.get((pid, gid), {}) or uid in self._blacklist.get(
+            (pid, DEFAULT_SCOPE), {}
+        )
+
+    async def block(self, pid: str, scope: str, uid: str, reason: str = "") -> bool:
+        entries = self._blacklist.setdefault((pid, scope), {})
+        if uid in entries:
+            return False
+        now = int(time.time())
+        await self.db.execute(
+            "INSERT OR REPLACE INTO blacklist VALUES (?,?,?,?,?)",
+            (pid, scope, uid, reason, now),
+        )
+        await self.db.commit()
+        entries[uid] = {"reason": reason, "created_at": now}
+        return True
+
+    async def unblock(self, pid: str, scope: str, uid: str) -> bool:
+        entries = self._blacklist.get((pid, scope), {})
+        if uid not in entries:
+            return False
+        await self.db.execute(
+            "DELETE FROM blacklist WHERE platform_id=? AND scope=? AND user_id=?",
+            (pid, scope, uid),
+        )
+        await self.db.commit()
+        entries.pop(uid, None)
+        return True
+
+    # ---------- 宵禁 ----------
+
+    def curfews(self) -> list[tuple[str, str, dict[str, Any]]]:
+        return [(p, g, dict(v)) for (p, g), v in self._curfews.items()]
+
+    def curfew(self, pid: str, gid: str) -> dict[str, Any] | None:
+        data = self._curfews.get((pid, gid))
+        return dict(data) if data else None
+
+    async def save_curfew(
+        self, pid: str, gid: str, start: str, end: str, active: bool
+    ) -> None:
+        await self.db.execute(
+            "INSERT OR REPLACE INTO curfews VALUES (?,?,?,?,?)",
+            (pid, gid, start, end, int(active)),
+        )
+        await self.db.commit()
+        self._curfews[(pid, gid)] = {"start": start, "end": end, "active": active}
+
+    async def delete_curfew(self, pid: str, gid: str) -> None:
+        await self.db.execute(
+            "DELETE FROM curfews WHERE platform_id=? AND group_id=?", (pid, gid)
+        )
+        await self.db.commit()
+        self._curfews.pop((pid, gid), None)
+
+    # ---------- 已知群 ----------
+
+    def groups(self, pid: str) -> dict[str, dict[str, Any]]:
+        return {
+            g: copy.deepcopy(data) for (p, g), data in self._groups.items() if p == pid
+        }
+
+    def group(self, pid: str, gid: str) -> dict[str, Any]:
+        return copy.deepcopy(self._groups.get((pid, gid), {}))
+
+    async def touch_group(self, pid: str, gid: str, **info: Any) -> None:
+        """合并更新已知群信息；内容没变且一小时内写过时不落库。"""
+        now = int(time.time())
+        old = self._groups.get((pid, gid), {})
+        new = {k: v for k, v in old.items() if k != "last_seen"}
+        new.update({k: v for k, v in info.items() if v not in (None, "")})
+        if self_id := info.get("self_id"):
+            known = old.get("self_ids", [])
+            if self_id not in known:
+                new["self_ids"] = [*known, self_id][-10:]
+        # 当前机器人和频道会随消息来回变，只更新内存，跟着其他变化一起落库
+        changed = any(
+            new.get(k) != old.get(k)
+            for k in new
+            if k not in ("self_id", "channel_id") or k not in old
+        )
+        if not changed and now - old.get("last_seen", 0) < 3600:
+            old.update(new)
+            return
+        self._groups[(pid, gid)] = {**new, "last_seen": now}
+        await self.db.execute(
+            "INSERT OR REPLACE INTO groups VALUES (?,?,?,?)",
+            (pid, gid, json.dumps(new, ensure_ascii=False), now),
+        )
+        await self.db.commit()
+
+    async def forget_group(self, pid: str, gid: str) -> None:
+        """删除一个群的全部数据。"""
+        await self.drop_section(pid, gid, None)
+        await self.delete_curfew(pid, gid)
+        await self.db.execute(
+            "DELETE FROM blacklist WHERE platform_id=? AND scope=?", (pid, gid)
+        )
+        await self.db.execute(
+            "DELETE FROM groups WHERE platform_id=? AND group_id=?", (pid, gid)
+        )
+        await self.db.execute(
+            "DELETE FROM requests WHERE platform_id=? AND group_id=?", (pid, gid)
+        )
+        await self.db.commit()
+        self._blacklist.pop((pid, gid), None)
+        self._groups.pop((pid, gid), None)
+
+    def stored_group_ids(self, pid: str) -> set[str]:
+        """有任何已存数据的群，用来在机器人离线时仍能列出它们。"""
+        ids = {g for p, g, _ in self._sections if p == pid and g}
+        ids |= {g for p, g in self._blacklist if p == pid and g}
+        ids |= {g for p, g in self._curfews if p == pid}
+        ids |= {g for p, g in self._groups if p == pid}
+        return ids
+
+    def known_platforms(self) -> set[str]:
+        return (
+            {k[0] for k in self._sections}
+            | {k[0] for k in self._groups}
+            | {k[0] for k in self._curfews}
+        )
+
+    # ---------- 进群申请 ----------
+
+    async def save_request(
+        self, pid: str, flag: str, gid: str, data: dict[str, Any]
+    ) -> None:
+        await self.db.execute(
+            "INSERT OR REPLACE INTO requests VALUES (?,?,?,?,?,?)",
+            (
+                pid,
+                flag,
+                gid,
+                json.dumps(data, ensure_ascii=False),
+                "",
+                int(time.time()),
+            ),
+        )
+        await self.db.commit()
+
+    async def pending_requests(
+        self, pid: str, gid: str | None = None
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT flag, group_id, data, created_at FROM requests WHERE platform_id=? AND status=''"
+        args: tuple = (pid,)
+        if gid is not None:
+            sql += " AND group_id=?"
+            args = (pid, gid)
+        rows = await self._rows(sql + " ORDER BY created_at DESC LIMIT 200", args)
+        return [
+            {**json.loads(raw), "flag": flag, "group_id": g, "created_at": created}
+            for flag, g, raw, created in rows
+        ]
+
+    async def close_request(self, pid: str, flag: str, status: str) -> None:
+        await self.db.execute(
+            "UPDATE requests SET status=? WHERE platform_id=? AND flag=?",
+            (status, pid, flag),
+        )
+        await self.db.commit()
+
+    # ---------- 用户名 ----------
+
+    async def remember_user(
+        self, pid: str, username: str, uid: str, nickname: str = ""
+    ) -> None:
+        key = (pid, username.lower())
+        if not username or not uid or self._users.get(key) == (uid, nickname):
+            return
+        self._users[key] = (uid, nickname)
+        await self.db.execute(
+            "INSERT OR REPLACE INTO usernames VALUES (?,?,?,?)",
+            (pid, username.lower(), uid, nickname),
+        )
+        await self.db.commit()
+
+    def find_user(self, pid: str, username: str) -> tuple[str, str] | None:
+        return self._users.get((pid, username.lstrip("@").lower()))
