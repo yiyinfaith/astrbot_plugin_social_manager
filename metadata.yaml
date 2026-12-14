@@ -9,10 +9,10 @@ category: utility
 repo: https://github.com/yiyinfaith/astrbot_plugin_group_admin
 astrbot_version: ">=4.30.0,<5"
 views:
-  - name: admin
+  - name: dashboard
     target: plugin_page
     title: 群管助手
-    icon: views/admin/icon.svg
+    icon: views/dashboard/icon.svg
 support_platforms:
   - aiocqhttp
   - telegram

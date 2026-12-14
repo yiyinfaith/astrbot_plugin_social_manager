@@ -5,7 +5,7 @@
     "desc": "Group moderation across platforms: mute, kick, recall, announcements, banned words, curfew and join review, plus welcome and leave messages with images. Every group can have its own settings."
   },
   "views": {
-    "admin": {
+    "dashboard": {
       "title": "Group Admin",
       "description": "Manage welcome and leave messages, join review, banned words and command permissions"
     }
