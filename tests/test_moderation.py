@@ -185,3 +185,13 @@ async def test_every_command_survives_bare_call(bot):
 async def test_private_chat(bot):
     assert "群里" in await bot.say(MEMBER, "/禁言 60", group="")
     assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+    await bot.say(MEMBER, "/群管帮助", group="")
+    assert [type(x).__name__ for x in bot.components] == ["Image"]
+
+
+async def test_webchat_gets_an_answer(bot, monkeypatch):
+    """WebChat 不是群平台，没有对应的操作对象，也不能一声不吭。"""
+    monkeypatch.setattr(bot.app, "ops_for", lambda event: None)
+    await bot.say(MEMBER, "/群管帮助", group="")
+    assert [type(x).__name__ for x in bot.components] == ["Image"]
+    assert "群里" in await bot.say(SUPER, "/批准", group="")

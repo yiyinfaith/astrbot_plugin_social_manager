@@ -27,6 +27,7 @@ from ..schema import (
 
 if TYPE_CHECKING:
     from ..app import App, Call
+    from ..platforms.base import BaseOps
 
 # 文案、图片和频道只在插件页面管理，指令不能改
 _PAGE_ONLY = ("text", "images")
@@ -124,23 +125,32 @@ class SettingService:
     # ---------- 帮助 ----------
 
     async def cmd_help(self, call: Call) -> str | list[Any]:
-        """只列当前平台能用的指令；图片渲染不了时退回文本。"""
-        caps = call.ops.caps_for(call.ctx)
-        active = self.app.command_names(call.event)
+        return await self.help(call.ops, call.event, call.ops.caps_for(call.ctx))
+
+    async def help(
+        self, ops: BaseOps | None, event: Any, caps: frozenset[str] | None
+    ) -> str | list[Any]:
+        """列出平台能用的指令；图片渲染不了时退回文本。
+
+        caps 为 None 表示没有对应的群平台（如 WebChat），此时列出全部指令。
+        """
+        active = self.app.command_names(event)
         groups: dict[str, list[tuple[str, str]]] = {}
         for key, command in COMMANDS.items():
-            if key in active and available(command, caps):
+            if key in active and (caps is None or available(command, caps)):
                 name = f"{active[key][0]} {command.usage}".rstrip()
                 groups.setdefault(command.category, []).append((name, command.desc))
         sections = tuple((title, tuple(rows)) for title, rows in groups.items())
-        label = LABELS.get(call.ops.name, call.ops.name)
-        prefix = next((p for p in self.app.prefixes(call.event) if p), "")
-        subtitle = (
-            f"当前平台 {label}，可用 {sum(len(r) for _, r in sections)} 条指令"
-            f"｜发指令时{f'加上「{prefix}」或' if prefix else ''} @ 机器人"
-        )
+        total = sum(len(rows) for _, rows in sections)
+        prefix = next((p for p in self.app.prefixes(event) if p), "")
+        if ops is None or caps is None:
+            scope = f"全部 {total} 条指令，各平台能用的不同"
+        else:
+            label = LABELS.get(ops.name, ops.name)
+            scope = f"当前平台 {label}，可用 {total} 条指令"
+        subtitle = f"{scope}｜在群里发送，{f'加上「{prefix}」或' if prefix else '需要'} @ 机器人"
         footer = "提示：<参数> 表示必填，[参数] 表示可选｜@群友 可以用引用消息代替"
-        if len(caps) < 3:
+        if caps is not None and len(caps) < 3:
             footer = "当前平台没有开放群管理接口，大部分指令用不了"
         try:
             data = await asyncio.to_thread(help_image, sections, subtitle, footer)

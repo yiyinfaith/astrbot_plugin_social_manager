@@ -354,10 +354,10 @@ class App:
 
     async def _run(self, command: Command, event: Any) -> str | list[Any] | None:
         ops = self.ops_for(event)
-        if ops is None:
-            return None
         private = event.is_private_chat() or not event.get_group_id()
-        if private and not (command.private and event.is_admin()):
+        if command.key == "help" and (private or ops is None):
+            return await self.setting.help(ops, event, ops.caps if ops else None)
+        if ops is None or (private and not (command.private and event.is_admin())):
             return f"「{command.name}」只能在群里使用"
         ctx = ops.context(event)
         caps = ops.caps if private else ops.caps_for(ctx)
