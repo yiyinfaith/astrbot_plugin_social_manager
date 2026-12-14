@@ -249,7 +249,7 @@ class GroupAdminPlugin(Star):
 
     @command("file_upload")
     async def cmd_file_upload(self, event: AstrMessageEvent):
-        """把引用的文件、图片或视频传到群文件。用法：上传群文件 [文件夹/]<文件名>"""
+        """引用文件、图片或视频，传到群文件。用法：上传群文件 [文件夹/]<文件名>"""
         async for result in self._run("file_upload", event):
             yield result
 
