@@ -104,7 +104,7 @@ SECTION_LABELS = {
     "perms": "指令权限",
 }
 
-# 权限键 -> (名称, 默认等级)。默认等级与原插件一致。
+# 权限键 -> (名称, 默认等级)。默认等级与原插件一致，只有「撤回」收紧为管理员。
 PERMS: dict[str, tuple[str, str]] = {
     "set_config": ("群管配置", "管理员"),
     "reset_config": ("群管重置", "管理员"),
@@ -119,7 +119,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "admin": ("上管 / 下管", "群主"),
     "essence": ("设精 / 移精", "成员"),
     "get_essence_msg_list": ("群精华", "成员"),
-    "delete_msg": ("撤回", "成员"),
+    "delete_msg": ("撤回", "管理员"),
     "send_group_notice": ("发布群公告", "管理员"),
     "get_group_notice": ("群公告", "成员"),
     "set_group_portrait": ("设置群头像", "管理员"),
