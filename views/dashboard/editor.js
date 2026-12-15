@@ -355,12 +355,12 @@ export class Editor {
     }
     if (name === "blacklist") {
       await this.run(async () => {
-        const { blacklist } = await this.api("blacklist", { ...this.scope(), users: draft.config });
+        const { blacklist } = await this.api("blacklist", { ...this.scope(), users: draft.config, before: this.base(name).config });
         this.detail.blacklist = blacklist;
       }, name, draw);
     } else if (BLOCKED[name]) {
       await this.run(async () => {
-        const { blocked } = await this.api("account/blacklist", { platform_id: this.detail.platform_id, kind: BLOCKED[name], users: draft.config });
+        const { blocked } = await this.api("account/blacklist", { platform_id: this.detail.platform_id, kind: BLOCKED[name], users: draft.config, before: this.base(name).config });
         this.detail.blocked[BLOCKED[name]] = blocked[BLOCKED[name]];
       }, name, draw);
     } else if (name === "curfew") {

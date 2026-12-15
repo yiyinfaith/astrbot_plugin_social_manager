@@ -78,7 +78,11 @@ class GuardService:
         if word:
             await self._punish_word(ops, ctx, event, uid, data, word)
         if spam:
-            await self._punish_spam(ops, ctx, event, uid, data["spamming_ban_time"])
+            # 后一次禁言会覆盖前一次，两样都命中时按长的算
+            seconds = data["spamming_ban_time"]
+            if word:
+                seconds = max(seconds, data["word_ban_time"])
+            await self._punish_spam(ops, ctx, event, uid, seconds)
         # 命中后不再交给其他插件和大模型处理
         event.stop_event()
 

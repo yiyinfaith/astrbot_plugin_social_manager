@@ -335,7 +335,7 @@ class Store:
         )
         await self.db.commit()
         for key in keys:
-            del self._sections[key]
+            self._sections.pop(key, None)
 
     async def copy_defaults(self, source: str, target: str) -> None:
         for section in SECTIONS:
@@ -576,11 +576,16 @@ class Store:
         await self.db.commit()
         self._chats.pop((pid, uid), None)
 
-    # ---------- 进群申请 ----------
+    # ---------- 申请 ----------
 
     async def save_request(
         self, pid: str, flag: str, gid: str, data: dict[str, Any]
     ) -> None:
+        """保存一条待处理的申请；同一个人重新提交的，旧的那条就作废。"""
+        keys = ("user_id",)
+        if gid == CONTACT_SCOPE:
+            keys = ("user_id", "kind", "target", "self_id")
+        await self.settle_requests(pid, gid, **{k: data.get(k) for k in keys})
         await self.db.execute(
             "INSERT OR REPLACE INTO requests VALUES (?,?,?,?,?,?)",
             (
@@ -607,6 +612,12 @@ class Store:
             {**json.loads(raw), "flag": flag, "group_id": g, "created_at": created}
             for flag, g, raw, created in rows
         ]
+
+    async def settle_requests(self, pid: str, gid: str, **fields: Any) -> None:
+        """关掉字段都相符的待处理申请：已经有了新的，或者在别处处理过了。"""
+        for row in await self.pending_requests(pid, gid):
+            if all(row.get(key) == value for key, value in fields.items()):
+                await self.close_request(pid, row["flag"], "settled")
 
     async def close_request(self, pid: str, flag: str, status: str) -> None:
         await self.db.execute(

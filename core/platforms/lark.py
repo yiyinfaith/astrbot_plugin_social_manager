@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 import lark_oapi as lark
+from astrbot.api import logger
 from lark_oapi.api.im.v1 import CreateImageRequest, CreateImageRequestBody
 from lark_oapi.api.im.v1.processor import (
     P2ImChatMemberUserAddedV1Processor,
@@ -51,6 +52,15 @@ class LarkOps(BaseOps):
         self._mine: dict[str, Any] = {}
         self._webhook_patched = False
 
+    @staticmethod
+    async def _call(coro: Any) -> Any:
+        """SDK 不处理网络异常，换取令牌失败时也是直接抛出。"""
+        try:
+            return await coro
+        except Exception as exc:
+            logger.debug("[社交] 飞书接口调用失败", exc_info=True)
+            raise OpError(f"连接飞书失败（{type(exc).__name__}）") from exc
+
     async def _api(
         self,
         method: str,
@@ -67,7 +77,7 @@ class LarkOps(BaseOps):
             .body(body)
             .build()
         )
-        resp = await self.inst.lark_api.arequest(request)
+        resp = await self._call(self.inst.lark_api.arequest(request))
         if not resp.success():
             raise OpError(f"飞书返回错误 {resp.code}：{brief(resp.msg, 100)}")
         try:
@@ -316,7 +326,7 @@ class LarkOps(BaseOps):
             )
             .build()
         )
-        resp = await self.inst.lark_api.im.v1.image.acreate(request)
+        resp = await self._call(self.inst.lark_api.im.v1.image.acreate(request))
         if not resp.success() or resp.data is None:
             raise OpError(f"上传头像失败：{brief(resp.msg, 100)}")
         body = {"avatar": resp.data.image_key}

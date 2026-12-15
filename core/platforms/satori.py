@@ -14,6 +14,7 @@ from .base import (
     GroupEvent,
     Member,
     OpError,
+    Unreachable,
     brief,
     to_int,
 )
@@ -57,7 +58,7 @@ class SatoriOps(BaseOps):
             headers["Authorization"] = f"Bearer {self.inst.token}"
         session = self.inst.session
         if session is None:
-            raise OpError("Satori 还没有连接成功")
+            raise Unreachable("Satori 还没有连接成功")
         url = f"{self.inst.api_base_url.rstrip('/')}/{path}"
         try:
             async with session.post(url, json=body, headers=headers) as resp:
@@ -68,7 +69,7 @@ class SatoriOps(BaseOps):
                     raise OpError(brief(text or f"HTTP {resp.status}", 120))
                 return (json.loads(text) if text.strip() else None) or {}
         except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
-            raise OpError(f"连接 Satori 失败（{type(exc).__name__}）") from exc
+            raise Unreachable(f"连接 Satori 失败（{type(exc).__name__}）") from exc
 
     def context(self, event: Any) -> Ctx:
         raw = event.message_obj.raw_message
@@ -218,8 +219,8 @@ class SatoriOps(BaseOps):
             row = await self._api(ctx, "guild.member.get", body)
         except OpError:
             return None
-        row.setdefault("user", {}).setdefault("id", uid)
-        return self._to_member(row)
+        user = row.get("user") or {}
+        return self._to_member({**row, "user": {**user, "id": user.get("id") or uid}})
 
     async def members(self, ctx: Ctx) -> list[Member]:
         rows = await self._pages(ctx, "guild.member.list", {"guild_id": ctx.group_id})

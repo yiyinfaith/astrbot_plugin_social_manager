@@ -1,6 +1,6 @@
 // 社交管理页面入口：导航、群聊与私聊列表、其他管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-4";
+import { Editor } from "./editor.js?v=1.0.0-5";
 import { LOGOS } from "./logos.js?v=1.0.0";
 import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-3";
 
@@ -237,7 +237,12 @@ function renderBench(spec) {
     note.hidden = true;
     drawDetail();
     try {
-      if (keep === true) state.meta = await bridge.apiGet("bootstrap");
+      if (keep === true) {
+        const meta = await bridge.apiGet("bootstrap");
+        // 等待期间可能已经切到别的页面，不能去动那个页面的平台栏
+        if (mine !== ticket) return undefined;
+        state.meta = meta;
+      }
       if (!platform()) {
         state.platform = state.meta.platforms[0]?.id ?? "";
         return render();

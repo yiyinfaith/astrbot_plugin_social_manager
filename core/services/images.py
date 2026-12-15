@@ -26,6 +26,8 @@ MAX_BYTES = 20 * 1024 * 1024
 _FORMATS = {
     "PNG": ("png", "image/png"),
     "JPEG": ("jpg", "image/jpeg"),
+    # 手机拍的 JPG 常在末尾多带一张图，Pillow 把它们识别成 MPO
+    "MPO": ("jpg", "image/jpeg"),
     "GIF": ("gif", "image/gif"),
     "WEBP": ("webp", "image/webp"),
     "BMP": ("bmp", "image/bmp"),

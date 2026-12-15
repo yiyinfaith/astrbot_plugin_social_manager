@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import aiohttp
+from astrbot.api import logger
 
 from .base import (
     PLATFORM_CAPS,
@@ -150,9 +151,15 @@ class KookOps(BaseOps):
         }
 
     async def _admin_roles(self, gid: str) -> set[int]:
+        """带管理员权限的角色；查不到时只认服务器主，不能连服务器主也认不出来。"""
+        try:
+            rows = await self._pages("guild-role/list", {"guild_id": gid})
+        except OpError as exc:
+            logger.debug("[社交] 获取 KOOK 服务器 %s 的角色失败：%s", gid, exc)
+            return set()
         return {
             to_int(r.get("role_id"))
-            for r in await self._pages("guild-role/list", {"guild_id": gid})
+            for r in rows
             if to_int(r.get("permissions")) & _ROLE_ADMIN
         }
 

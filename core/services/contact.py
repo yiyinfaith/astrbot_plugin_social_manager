@@ -11,7 +11,7 @@ from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
 from .. import args
-from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
+from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError, Unreachable, brief
 from ..schema import AUTO_AGREE, AUTO_REJECT, IGNORE
 from ..store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
 from .join import NOTICE_HEAD
@@ -111,7 +111,8 @@ class ContactService:
         request: dict[str, Any] = {
             "kind": event.kind,
             "user_id": event.user_id,
-            "nickname": nickname or "未知昵称",
+            # 通知按行解析，昵称和群名里不能有换行
+            "nickname": brief(nickname) or "未知昵称",
             "comment": event.comment,
             "self_id": ctx.self_id,
             "flag": event.flag,
@@ -124,7 +125,8 @@ class ContactService:
             ]
         else:
             info = await ops.group_info(ctx)
-            name = event.extra.get("group_name") or info.get("name") or "未知群名"
+            name = brief(event.extra.get("group_name") or info.get("name"))
+            name = name or "未知群名"
             request.update(target=ctx.group_id, target_name=name)
             lines = [
                 INVITE_HEAD,
@@ -162,6 +164,23 @@ class ContactService:
         await self.notify(ops, ctx.self_id, "\n".join(lines))
         if approve and friend:
             await self._greet(ops, ctx, event.user_id)
+
+    async def settle(self, event: GroupEvent) -> None:
+        """申请在平台上直接处理过了，就不再挂在待处理里。"""
+        ctx, store = event.ctx, self.app.store
+        pid, uid, me = ctx.platform_id, event.user_id, ctx.self_id
+        if event.kind == "join":
+            for each in (uid, *(u for u, _ in event.extra.get("more") or ())):
+                await store.settle_requests(pid, ctx.group_id, user_id=each)
+        elif event.kind == "bot_joined":
+            await store.settle_requests(
+                pid, CONTACT_SCOPE, kind="invite", target=ctx.group_id, self_id=me
+            )
+        elif event.kind == "friend_added":
+            self.app.chat.forget_friends(pid)
+            await store.settle_requests(
+                pid, CONTACT_SCOPE, kind="friend", user_id=uid, self_id=me
+            )
 
     @staticmethod
     async def _tell(ops: BaseOps, uid: str, text: str, self_id: str) -> None:
@@ -203,9 +222,8 @@ class ContactService:
         if call.command.key == "reject":
             raise OpError("请引用要拉黑的申请通知")
         if private:
-            rows = await store.pending_requests(pid)
-            if not call.event.is_admin():
-                rows = [r for r in rows if r["group_id"] == CONTACT_SCOPE]
+            only = None if call.event.is_admin() else CONTACT_SCOPE
+            rows = await store.pending_requests(pid, only)
         else:
             rows = await store.pending_requests(pid, scope)
             if scope == self.recipients(pid)[0] and self.is_auditor(pid, uid):
@@ -264,6 +282,9 @@ class ContactService:
                 self._trusted[(pid, gid)] = time.monotonic()
         try:
             await ops.handle_contact(ctx, request, approve, text)
+        except Unreachable as exc:
+            done = "已拉黑，但" if block else ""
+            return f"{done}处理 {who}失败：{exc}，申请还留着，可以稍后再试"
         except OpError as exc:
             self._trusted.pop((pid, gid), None)
             await store.close_request(pid, request["flag"], "failed")

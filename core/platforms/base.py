@@ -163,6 +163,10 @@ class OpError(Exception):
     """可以直接展示给用户的操作失败原因。"""
 
 
+class Unreachable(OpError):
+    """没有连上平台，操作多半没有执行，可以稍后再试。"""
+
+
 class Unsupported(OpError):
     def __init__(self, what: str = "这个操作") -> None:
         super().__init__(f"当前平台不支持{what}")
@@ -215,7 +219,8 @@ class GroupEvent:
 
     成员：join / leave / kick / request（进群申请）
     机器人自己：bot_joined / bot_kicked / bot_left / bot_mute / bot_admin
-    联系人：friend（好友申请）/ invite（群邀请），此时 ctx.group_id 可能为空
+    联系人：friend（好友申请）/ invite（群邀请）/ friend_added（已成为好友），
+    此时 ctx.group_id 可能为空
     """
 
     kind: str

@@ -8,6 +8,7 @@ import io
 import re
 from typing import Any
 
+import aiohttp
 import discord
 from astrbot.api.message_components import Image, Plain
 
@@ -25,6 +26,8 @@ from .base import (
     read_media,
 )
 
+# 断网时 py-cord 直接抛出底层异常
+_OFFLINE = (aiohttp.ClientError, OSError)
 _MENTION = re.compile(r"<@!?(\d+)>")
 TIMEOUT_MAX = 28 * 86400
 AUDIT_DELAY = 1.5  # 审核日志常比成员离开事件晚一点写入
@@ -58,6 +61,8 @@ class DiscordOps(BaseOps):
             raise OpError("目标不存在") from exc
         except discord.HTTPException as exc:
             raise OpError(brief(exc.text or exc, 120)) from exc
+        except _OFFLINE as exc:
+            raise OpError(f"连接 Discord 失败（{type(exc).__name__}）") from exc
 
     def context(self, event: Any) -> Ctx:
         channel = str(event.get_group_id() or "")
@@ -203,7 +208,7 @@ class DiscordOps(BaseOps):
                         break
                     if entry.target and entry.target.id == member.id:
                         return entry.user
-            except discord.HTTPException:
+            except (discord.HTTPException, *_OFFLINE):
                 return None
         return None
 
@@ -348,7 +353,7 @@ class DiscordOps(BaseOps):
                 (str(m.id), str(m.author.id))
                 async for m in channel.history(limit=limit)
             ]
-        except discord.HTTPException:
+        except (discord.HTTPException, *_OFFLINE):
             return None
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:

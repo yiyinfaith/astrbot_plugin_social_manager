@@ -136,6 +136,8 @@ class CurfewService:
         else:
             text = "宵禁开始，全体禁言" if enable else "宵禁结束，可以发言了"
         try:
+            if ops.has_channels:
+                ctx.channel_id = await ops.default_channel(gid)
             await ops.send(ctx, [Plain(text)])
         except Exception:
             logger.warning("[社交] 群 %s 宵禁通知发送失败", gid, exc_info=True)

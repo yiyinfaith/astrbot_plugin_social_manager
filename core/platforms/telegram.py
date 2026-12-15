@@ -8,7 +8,7 @@ from typing import Any
 
 from astrbot.api.message_components import At, Plain
 from telegram import ChatPermissions, MessageEntity
-from telegram.error import TelegramError
+from telegram.error import BadRequest, NetworkError, TelegramError
 from telegram.ext import ChatJoinRequestHandler
 
 from .. import clock
@@ -19,6 +19,7 @@ from .base import (
     GroupEvent,
     Member,
     OpError,
+    Unreachable,
     brief,
     is_id,
     read_media,
@@ -80,6 +81,11 @@ class TelegramOps(BaseOps):
             for key, hint in _HINTS.items():
                 if key in lower:
                     raise OpError(hint) from exc
+            # BadRequest 也是 NetworkError 的子类，但它表示 Telegram 已经明确拒绝
+            if isinstance(exc, NetworkError) and not isinstance(exc, BadRequest):
+                raise Unreachable(
+                    f"连接 Telegram 失败（{type(exc).__name__}）"
+                ) from exc
             raise OpError(brief(text, 120)) from exc
 
     def context(self, event: Any) -> Ctx:
@@ -112,7 +118,11 @@ class TelegramOps(BaseOps):
     async def mentions(self, event: Any) -> list[tuple[str, str]]:
         result: list[tuple[str, str]] = []
         message = self._message(event)
-        for entity in getattr(message, "entities", None) or ():
+        # 带图的消息，文字和其中的 @ 在图片说明里
+        entities = getattr(message, "entities", None) or getattr(
+            message, "caption_entities", None
+        )
+        for entity in entities or ():
             # 没有用户名的人被 @ 时是 text_mention，实体里直接带用户
             if entity.type == MessageEntity.TEXT_MENTION and entity.user:
                 if entity.user.id != self.bot.id:

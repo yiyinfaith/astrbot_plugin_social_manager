@@ -26,6 +26,7 @@ from .base import (
     GroupEvent,
     Member,
     OpError,
+    Unreachable,
     brief,
     is_id,
     read_media,
@@ -78,7 +79,7 @@ class OneBotOps(BaseOps):
             raise
         except Exception as exc:
             logger.debug("[社交] OneBot %s 调用失败", action, exc_info=True)
-            raise OpError(f"协议端没有响应（{type(exc).__name__}）") from exc
+            raise Unreachable(f"协议端没有响应（{type(exc).__name__}）") from exc
 
     @staticmethod
     def _gid(ctx: Ctx) -> int:
@@ -105,6 +106,8 @@ class OneBotOps(BaseOps):
         self_id = str(raw.get("self_id") or event.get_self_id() or "")
         if raw["post_type"] == "request" and raw.get("request_type") == "friend":
             return self._contact_event("friend", raw, self_id, event) if uid else None
+        if raw.get("notice_type") == "friend_add" and uid:
+            return self._contact_event("friend_added", raw, self_id, event)
         if not gid or not uid:
             return None
         ctx = Ctx(self.platform_id, gid, gid, self_id, event)
@@ -474,8 +477,26 @@ class OneBotOps(BaseOps):
         return f"https://q1.qlogo.cn/g?b=qq&nk={uid}&s=100" if is_id(uid) else ""
 
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
-        # 页面查询时没有指定是哪个号
-        own = {ctx.self_id} if ctx.self_id else set(self.connected_ids())
+        if ctx.self_id:
+            return await self._friends(ctx)
+        # 页面查询时没有指定是哪个号，把所有在线号的好友合在一起
+        merged: dict[str, dict[str, str]] = {}
+        error: OpError | None = Unreachable("没有在线的 QQ 号")
+        for self_id in self.connected_ids():
+            try:
+                rows = await self._friends(Ctx(self.platform_id, "", "", self_id))
+            except OpError as exc:
+                error = exc
+                break
+            error = None
+            for row in rows:
+                merged.setdefault(row["id"], row)
+        if error:
+            # 只拿到一部分时也算失败，否则另一个号的好友会被当成非好友
+            raise error
+        return list(merged.values())
+
+    async def _friends(self, ctx: Ctx) -> list[dict[str, str]]:
         return [
             {
                 "id": str(row["user_id"]),
@@ -484,11 +505,24 @@ class OneBotOps(BaseOps):
             }
             for row in _items(await self.call(ctx, "get_friend_list"), "friends")
             # 好友列表里有的协议端会带上机器人自己
-            if row.get("user_id") and str(row["user_id"]) not in own
+            if row.get("user_id") and str(row["user_id"]) != ctx.self_id
         ]
 
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:
-        await self.call(ctx, "delete_friend", user_id=self._uid(uid))
+        user_id = self._uid(uid)
+        targets = [ctx]
+        if not ctx.self_id:
+            # 没有指定是哪个号时，从加了 TA 的号里删除
+            targets = [
+                each
+                for self_id in self.connected_ids()
+                for each in [Ctx(self.platform_id, "", "", self_id)]
+                if any(row["id"] == uid for row in await self._friends(each))
+            ]
+            if not targets:
+                raise OpError("TA 已经不是好友了")
+        for each in targets:
+            await self.call(each, "delete_friend", user_id=user_id)
 
     async def add_friend(self, ctx: Ctx, uid: str, text: str, remark: str) -> bool:
         if not is_id(ctx.self_id):

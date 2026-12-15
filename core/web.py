@@ -357,7 +357,9 @@ class WebApi:
     async def blacklist(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, gid, ops = self._scope(body)
         wanted = self._ids(body.get("users"))
-        await self.app.join.replace_blacklist(ops, pid, gid, wanted, "页面添加")
+        await self.app.join.replace_blacklist(
+            ops, pid, gid, wanted, "页面添加", self._before(body)
+        )
         return {
             "blacklist": [
                 {"id": uid, **info}
@@ -371,6 +373,12 @@ class WebApi:
         if any(re.search(r"\s", x) or len(x) > 128 for x in ids):
             raise ConfigError("账号或群号格式错误")
         return ids
+
+    @staticmethod
+    def _before(body: dict[str, Any]) -> list[str] | None:
+        """页面打开时看到的名单。"""
+        rows = body.get("before")
+        return [str(x) for x in rows] if isinstance(rows, list) else None
 
     # ---------- 私聊 ----------
 
@@ -517,7 +525,12 @@ class WebApi:
             raise ConfigError("未知的黑名单")
         # 这两份名单只用来判断申请，没有平台侧的封禁需要解除，所以不传 ops
         await self.app.join.replace_blacklist(
-            None, pid, scope, self._ids(body.get("users")), "页面添加"
+            None,
+            pid,
+            scope,
+            self._ids(body.get("users")),
+            "页面添加",
+            self._before(body),
         )
         return {"blocked": self._blocked(pid)}
 

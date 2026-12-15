@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
-from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
+from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError, Unreachable, brief
 from ..store import CONTACT_SCOPE
 
 if TYPE_CHECKING:
@@ -86,7 +86,8 @@ class JoinService:
         if not data["switch"]:
             return
         nickname, level = await ops.user_level(ctx, event.user_id)
-        request["nickname"] = event.nickname or nickname or "未知昵称"
+        # 通知按行解析，昵称里不能有换行
+        request["nickname"] = brief(event.nickname or nickname) or "未知昵称"
         approve, reason = await self.decide(
             ctx, data, event.user_id, event.comment, level
         )
@@ -127,7 +128,7 @@ class JoinService:
             text = "\n".join([*lines, f"{FROM_GROUP}{name}（{ctx.group_id}）"])
             for uid in self.app.superusers():
                 try:
-                    await ops.send_private(uid, text)
+                    await ops.send_private(uid, text, ctx.self_id)
                 except Exception as exc:
                     logger.warning("[社交] 私聊通知管理员 %s 失败：%s", uid, exc)
             return
@@ -151,9 +152,11 @@ class JoinService:
             for r in await self.app.store.pending_requests(pid, gid)
             if str(r["user_id"]) == match.group(1) and r["group_id"] != CONTACT_SCOPE
         ]
-        # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分
-        if where := re.search(rf"^{FROM_GROUP}.*（(\S+?)）\s*$", text, re.M):
-            rows = [r for r in rows if str(r["group_id"]) == where.group(1)]
+        # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分；
+        # 验证信息里可能写着一样的话，只认最后一处
+        where = re.findall(rf"^{FROM_GROUP}.*（(\S+?)）\s*$", text, re.M)
+        if gid is None and where:
+            rows = [r for r in rows if str(r["group_id"]) == where[-1]]
         return rows[0] if rows else None
 
     async def handle(
@@ -173,6 +176,9 @@ class JoinService:
             await store.block(pid, gid, uid, reason or "审批时拉黑")
         try:
             await ops.handle_request(ctx, request, approve, reason)
+        except Unreachable as exc:
+            done = "已拉黑，但" if block else ""
+            return f"{done}处理 {who} 的申请失败：{exc}，申请还留着，可以稍后再试"
         except OpError as exc:
             # 申请可能已在别处处理；标记掉，免得一直挡在最前面
             await store.close_request(pid, request["flag"], "failed")
@@ -190,13 +196,24 @@ class JoinService:
     # ---------- 黑名单 ----------
 
     async def replace_blacklist(
-        self, ops: BaseOps | None, pid: str, scope: str, wanted: list[str], reason: str
+        self,
+        ops: BaseOps | None,
+        pid: str,
+        scope: str,
+        wanted: list[str],
+        reason: str,
+        before: list[str] | None = None,
     ) -> tuple[list[str], list[str]]:
-        """把黑名单改成 wanted，返回 (新增, 移除)；移除时同步解除平台侧封禁。"""
+        """把黑名单改成 wanted，返回 (新增, 移除)；移除时同步解除平台侧封禁。
+
+        before 是修改前看到的名单。编辑期间可能有人被自动拉黑，只应用真正改动的部分，
+        免得把刚拉黑的人放出来。
+        """
         store = self.app.store
         current = list(store.blacklist(pid, scope))
-        added = [u for u in wanted if u not in current]
-        removed = [u for u in current if u not in wanted]
+        before = current if before is None else before
+        added = [u for u in wanted if u not in before and u not in current]
+        removed = [u for u in current if u in before and u not in wanted]
         for uid in added:
             await store.block(pid, scope, uid, reason)
         for uid in removed:

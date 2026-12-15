@@ -67,5 +67,3 @@ class SettingService:
             lines.append(f"\n【{title}】")
             lines += [f"· {name}：{desc}" for name, desc in rows]
         return "\n".join([*lines, "", footer])
-
-    # ---------- 导入导出 ----------

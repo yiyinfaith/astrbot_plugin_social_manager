@@ -351,6 +351,8 @@ def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any
         except ConfigError:
             if strict:
                 raise
+    if strict and result.get("quiet") and result["start"] == result["end"]:
+        raise ConfigError("勿扰时段的开始时间和结束时间不能相同")
     return result
 
 

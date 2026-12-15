@@ -502,6 +502,9 @@ class App:
                 await self.store.touch_group(
                     event.ctx.platform_id, event.ctx.group_id, name=name
                 )
+            await self.contact.settle(event)
+            if event.kind == "friend_added":
+                return
             if event.kind.startswith("bot_"):
                 await self.contact.on_bot(ops, event)
             elif event.kind in ("friend", "invite"):
