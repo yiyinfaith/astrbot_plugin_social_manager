@@ -471,6 +471,8 @@ class OneBotOps(BaseOps):
         await self.call(ctx, "set_group_leave", group_id=self._gid(ctx))
 
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
+        # 页面查询时没有指定是哪个号
+        own = {ctx.self_id} if ctx.self_id else set(self.connected_ids())
         return [
             {
                 "id": str(row["user_id"]),
@@ -479,7 +481,7 @@ class OneBotOps(BaseOps):
             }
             for row in _items(await self.call(ctx, "get_friend_list"), "friends")
             # 好友列表里有的协议端会带上机器人自己
-            if row.get("user_id") and str(row["user_id"]) != ctx.self_id
+            if row.get("user_id") and str(row["user_id"]) not in own
         ]
 
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:

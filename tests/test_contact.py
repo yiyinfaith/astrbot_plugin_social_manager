@@ -31,6 +31,7 @@ async def qq(bot):
     bot.qq.replies["get_friend_list"] = [
         {"user_id": 5, "nickname": "好友甲"},
         {"user_id": 6, "nickname": "好友乙", "remark": "老乙"},
+        {"user_id": int(BOT), "nickname": "机器人"},
     ]
     bot.qq.replies["get_group_list"] = [
         {"group_id": 100, "group_name": "测试群", "member_count": 6},
