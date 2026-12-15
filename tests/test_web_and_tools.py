@@ -7,7 +7,7 @@ import json
 
 import pytest
 from astrbot.api.web import PluginRequest, bind_request_context
-from conftest import ADMIN, GROUP, MEMBER, OTHER, main
+from conftest import ADMIN, GROUP, MEMBER, OTHER
 from PIL import Image
 from starlette.requests import Request
 
@@ -160,18 +160,14 @@ async def test_default_blacklist_covers_groups(bot):
 
 
 async def test_settings(bot):
-    body = {
-        "llm_enable": True,
-        "llm_autonomous": False,
-        "spam_count": 8,
-        "spam_interval": 1.5,
-        "welcome_delay": 2,
-    }
+    body = {"llm_auth": True, "spam_count": 8, "spam_interval": 1.5, "welcome_delay": 2}
     assert (await post(bot, "settings", **body))["settings"] == body
-    assert bot.config.saved == 1
-    body["spam_count"] = 1
-    assert (await post(bot, "settings", **body))["status"] == "error"
-    assert bot.config.saved == 1
+    bad = {**body, "spam_count": 1}
+    assert (await post(bot, "settings", **bad))["status"] == "error"
+    # 重新打开数据库后设置还在
+    await bot.app.store.close()
+    await bot.app.store.open()
+    assert bot.app.store.settings() == body
 
 
 async def member_event(bot, uid):
@@ -190,12 +186,12 @@ async def test_llm_tools_respect_permission(bot):
     # 机器人自主决定：允许时放行，关闭后按发言人权限判断
     text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
     assert "已将" in text
-    bot.config["llm_tools"]["autonomous"] = False
+    await bot.app.store.save_settings({"llm_auth": True})
     text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
     assert "权限" in text
 
 
-async def test_llm_tools_hidden_when_disabled(bot):
+async def test_llm_tools_kept_in_group(bot):
     removed = []
 
     class Tools:
@@ -206,9 +202,6 @@ async def test_llm_tools_hidden_when_disabled(bot):
     event = await member_event(bot, MEMBER)
     await bot.plugin.on_llm_request(event, request)
     assert removed == []
-    bot.config["llm_tools"]["enable"] = False
-    await bot.plugin.on_llm_request(event, request)
-    assert set(removed) == set(main.TOOL_COMMANDS)
 
 
 async def test_llm_upload_rejects_private_address(bot):

@@ -145,14 +145,7 @@ class WebApi:
         return sorted(ops.caps_for(ops.stored_context(gid)) if gid else ops.caps)
 
     def _settings(self) -> dict[str, Any]:
-        option = self.app.option
-        return {
-            "llm_enable": bool(option("llm_tools", "enable", default=True)),
-            "llm_autonomous": bool(option("llm_tools", "autonomous", default=True)),
-            "spam_count": int(option("spam", "count", default=5)),
-            "spam_interval": float(option("spam", "interval", default=0.5)),
-            "welcome_delay": float(option("welcome_delay", default=1.5)),
-        }
+        return self.app.store.settings()
 
     # ---------- 接口 ----------
 
@@ -390,8 +383,6 @@ class WebApi:
         return {"ok": True}
 
     async def settings(self, body: dict[str, Any]) -> dict[str, Any]:
-        config = self.app.config
-
         def number(key: str, low: float, high: float, label: str) -> float:
             try:
                 value = float(body[key])
@@ -404,11 +395,12 @@ class WebApi:
         count = int(number("spam_count", 2, 50, "刷屏消息条数"))
         interval = number("spam_interval", 0.1, 60, "刷屏消息间隔")
         delay = number("welcome_delay", 0, 60, "欢迎延迟")
-        config["llm_tools"] = {
-            "enable": bool(body.get("llm_enable")),
-            "autonomous": bool(body.get("llm_autonomous")),
-        }
-        config["spam"] = {"count": count, "interval": interval}
-        config["welcome_delay"] = delay
-        config.save_config()
+        await self.app.store.save_settings(
+            {
+                "llm_auth": bool(body.get("llm_auth")),
+                "spam_count": count,
+                "spam_interval": interval,
+                "welcome_delay": delay,
+            }
+        )
         return {"settings": self._settings()}

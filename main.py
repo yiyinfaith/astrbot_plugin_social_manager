@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from astrbot.api import AstrBotConfig, logger
+from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from astrbot.api.util import get_astrbot_plugin_data_path
@@ -66,11 +66,10 @@ def seconds(value: Any) -> int | None:
 
 
 class GroupAdminPlugin(Star):
-    def __init__(self, context: Context, config: AstrBotConfig) -> None:
+    def __init__(self, context: Context) -> None:
         super().__init__(context)
         self.app = App(
             context,
-            config,
             Path(get_astrbot_plugin_data_path()) / PLUGIN_NAME,
             Path(__file__).parent,
             self.html_render,
@@ -122,9 +121,8 @@ class GroupAdminPlugin(Star):
         caps: frozenset[str] = frozenset()
         if ops and event.get_group_id() and not event.is_private_chat():
             caps = ops.caps_for(ops.context(event))
-        enabled = self.app.option("llm_tools", "enable", default=True)
         for name, key in TOOL_COMMANDS.items():
-            if not enabled or not caps or not available(COMMANDS[key], caps):
+            if not caps or not available(COMMANDS[key], caps):
                 tools.remove_tool(name)
 
     # ---------- 指令 ----------

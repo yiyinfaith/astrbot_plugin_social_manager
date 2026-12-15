@@ -136,8 +136,9 @@ class GuardService:
         now = time.monotonic()
         if now < self._muted.get(key, 0):
             return False
-        count = max(2, int(self.app.option("spam", "count", default=5)))
-        interval = float(self.app.option("spam", "interval", default=0.5))
+        settings = self.app.store.settings()
+        count = max(2, int(settings["spam_count"]))
+        interval = float(settings["spam_interval"])
         times = self._times.get(key)
         if times is None or times.maxlen != count:
             times = self._times[key] = deque(times or (), maxlen=count)

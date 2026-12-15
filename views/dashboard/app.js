@@ -519,11 +519,10 @@ function renderSettings() {
       section(
         "大模型工具",
         "让机器人在对话里帮忙管理群，比如「把他禁言 10 分钟」",
-        row("提供群管工具", "关闭后大模型看不到任何群管工具", toggle(draft.llm_enable, set("llm_enable"), "提供群管工具")),
         row(
-          "允许机器人自主操作",
-          "开启后机器人可以自己决定禁言、改名片等，不受发言人权限限制；关闭后只有发言人自己有权限时才会执行",
-          toggle(draft.llm_autonomous, set("llm_autonomous"), "允许机器人自主操作"),
+          "bot使用工具前对发言人鉴权",
+          "开启后只有发言人自己有权限时才会执行，权限和各群的指令权限设置一致；关闭时机器人可以自己决定禁言、改名片等。踢人和拉黑始终鉴权",
+          toggle(draft.llm_auth, set("llm_auth"), "bot使用工具前对发言人鉴权"),
         ),
       ),
       section(

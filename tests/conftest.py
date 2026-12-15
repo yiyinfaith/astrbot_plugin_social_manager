@@ -33,13 +33,6 @@ BOT, OWNER, ADMIN, MEMBER, OTHER, SUPER = "10000", "1", "2", "3", "4", "9"
 GROUP = "100"
 
 
-class Config(dict):
-    saved = 0
-
-    def save_config(self) -> None:
-        self.saved += 1
-
-
 class FakeQQ:
     """记录调用并模拟常见返回的协议端。"""
 
@@ -144,13 +137,8 @@ class Harness:
             ),
             get_registered_star=lambda name: None,
         )
-        self.config = Config(
-            welcome_delay=0,
-            spam={"count": 3, "interval": 5},
-            llm_tools={"enable": True, "autonomous": True},
-        )
         main.get_astrbot_plugin_data_path = lambda: str(data)
-        self.plugin = main.GroupAdminPlugin(self.context, self.config)
+        self.plugin = main.GroupAdminPlugin(self.context)
         self.app = self.plugin.app
         self.sent: list[Any] = []
         self.stopped = False
@@ -159,6 +147,9 @@ class Harness:
 
     async def start(self) -> None:
         await self.plugin.initialize()
+        await self.app.store.save_settings(
+            {"spam_count": 3, "spam_interval": 5, "welcome_delay": 0}
+        )
         self.stage = WakingCheckStage()
         await self.stage.initialize(
             SimpleNamespace(

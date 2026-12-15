@@ -9,28 +9,5 @@
       "title": "Group Admin",
       "description": "Manage welcome and leave messages, join review, banned words and command permissions"
     }
-  },
-  "config": {
-    "welcome_delay": {
-      "description": "Welcome delay (seconds)",
-      "hint": "How long to wait before welcoming a new member. If it is too short, the platform may not know the member's name yet."
-    },
-    "spam": {
-      "description": "Spam detection",
-      "hint": "Several messages in a row with gaps shorter than the interval count as spam. Whether to detect it and how long to mute are set per group.",
-      "count": { "description": "Messages in a row" },
-      "interval": { "description": "Message interval (seconds)" }
-    },
-    "llm_tools": {
-      "description": "LLM tools",
-      "enable": {
-        "description": "Let the LLM use group admin tools",
-        "hint": "When off, the LLM cannot see any group admin tool. Commands are not affected."
-      },
-      "autonomous": {
-        "description": "Let the LLM act on its own",
-        "hint": "When on, the LLM may mute or rename members without being asked (kicking and blocking always check the user's permission). Members may talk it into doing so; turn this off if that is a concern."
-      }
-    }
   }
 }

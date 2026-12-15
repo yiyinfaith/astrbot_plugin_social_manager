@@ -17,6 +17,13 @@ from .schema import SECTIONS, clean_section, default_section
 
 DEFAULT_SCOPE = ""
 REQUEST_TTL = 30 * 86400
+# 对所有平台和群生效的设置，在面板「全局设置」里改
+SETTING_DEFAULTS: dict[str, Any] = {
+    "llm_auth": False,
+    "spam_count": 5,
+    "spam_interval": 0.5,
+    "welcome_delay": 1.5,
+}
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS sections (
@@ -59,6 +66,10 @@ CREATE TABLE IF NOT EXISTS requests (
     created_at INTEGER NOT NULL,
     PRIMARY KEY (platform_id, flag)
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS usernames (
     platform_id TEXT NOT NULL,
     username TEXT NOT NULL,
@@ -78,6 +89,7 @@ class Store:
         self._curfews: dict[tuple[str, str], dict[str, Any]] = {}
         self._groups: dict[tuple[str, str], dict[str, Any]] = {}
         self._users: dict[tuple[str, str], tuple[str, str]] = {}
+        self._settings: dict[str, Any] = dict(SETTING_DEFAULTS)
 
     @property
     def db(self) -> aiosqlite.Connection:
@@ -131,6 +143,23 @@ class Store:
             self._groups[(pid, gid)] = {**json.loads(raw), "last_seen": seen}
         for pid, name, uid, nick in await self._rows("SELECT * FROM usernames"):
             self._users[(pid, name)] = (uid, nick)
+        for key, raw in await self._rows("SELECT key, value FROM settings"):
+            if key in SETTING_DEFAULTS:
+                self._settings[key] = json.loads(raw)
+
+    # ---------- 全局设置 ----------
+
+    def settings(self) -> dict[str, Any]:
+        return dict(self._settings)
+
+    async def save_settings(self, values: dict[str, Any]) -> None:
+        values = {k: v for k, v in values.items() if k in SETTING_DEFAULTS}
+        await self.db.executemany(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            [(k, json.dumps(v)) for k, v in values.items()],
+        )
+        await self.db.commit()
+        self._settings.update(values)
 
     # ---------- 配置分区 ----------
 

@@ -68,14 +68,12 @@ class App:
     def __init__(
         self,
         context: Any,
-        config: Any,
         data_dir: Path,
         plugin_dir: Path,
         render: Callable[..., Any],
         module: str,
     ) -> None:
         self.context = context
-        self.config = config
         self.data_dir = data_dir
         self.plugin_dir = plugin_dir
         self.render = render
@@ -165,14 +163,6 @@ class App:
         if pid not in self.ops:
             self.refresh_ops()
         return self.ops.get(pid)
-
-    def option(self, *path: str, default: Any = None) -> Any:
-        value: Any = self.config
-        for key in path:
-            value = value.get(key) if hasattr(value, "get") else None
-            if value is None:
-                return default
-        return value
 
     # ---------- 身份 ----------
 
@@ -400,8 +390,6 @@ class App:
     ) -> tuple[Call | None, str]:
         """LLM 工具的前置检查，返回 (调用对象, 错误)。"""
         command = COMMANDS[key]
-        if not self.option("llm_tools", "enable", default=True):
-            return None, "管理员关闭了群管工具"
         ops = self.ops_for(event)
         if ops is None or event.is_private_chat() or not event.get_group_id():
             return None, "该工具只能在群聊中使用"
@@ -411,7 +399,7 @@ class App:
         targets = []
         if uid:
             targets = [Target(uid, await self.name_of(ops, ctx, uid))]
-        if not self.option("llm_tools", "autonomous", default=True):
+        if self.store.settings()["llm_auth"]:
             auth = True
         sender = str(event.get_sender_id())
         level = await self.level(ops, ctx, event, sender)

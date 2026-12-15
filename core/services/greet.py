@@ -80,7 +80,7 @@ class GreetService:
                 logger.warning("[群管] 群 %s 进群禁言失败：%s", ctx.group_id, exc)
         if data["enabled"]:
             await asyncio.sleep(
-                max(0.0, float(self.app.option("welcome_delay", default=1.5)))
+                max(0.0, float(self.app.store.settings()["welcome_delay"]))
             )
             await self.send(ops, event, data, at=data["at"])
 
