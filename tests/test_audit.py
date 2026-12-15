@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import aiohttp
 import pytest
-from conftest import ADMIN, GROUP, MEMBER, OTHER, PACKAGE, SUPER, reply
+from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, PACKAGE, SUPER, reply
 
 args = importlib.import_module(f"{PACKAGE}.core.args")
 base = importlib.import_module(f"{PACKAGE}.core.platforms.base")
@@ -83,7 +83,7 @@ async def test_private_approval_picks_quoted_group(bot):
         "200",
         {"flag": "b", "user_id": "55", "nickname": "网友55", "sub_type": "add"},
     )
-    mid = bot.remember(SUPER, notice)
+    mid = bot.remember(BOT, notice)
     await bot.say(SUPER, reply(mid), "/批准", group="")
     calls = bot.qq.named("set_group_add_request")
     assert [c["flag"] for c in calls] == ["a"]

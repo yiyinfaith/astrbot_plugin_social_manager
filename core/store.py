@@ -167,8 +167,9 @@ class Store:
                 "ALTER TABLE curfews ADD COLUMN hold_until INTEGER NOT NULL DEFAULT 0"
             )
         await self.db.execute(
-            # 忽略过的要一直记着，否则平台上还在的申请会重新出现
-            "DELETE FROM requests WHERE created_at < ? AND status != 'ignored'",
+            # 忽略过的和被平台拦下的要一直记着，否则平台上还在的会重新出现、重复通知
+            "DELETE FROM requests WHERE created_at < ? AND status != 'ignored'"
+            " AND json_extract(data, '$.filtered') IS NULL",
             (int(time.time()) - REQUEST_TTL,),
         )
         await self.db.execute(
@@ -617,12 +618,13 @@ class Store:
         )
         await self.db.commit()
 
-    async def notified_requests(
-        self, pid: str, gid: str | None = None
-    ) -> list[dict[str, Any]]:
-        """发过通知的待处理申请。指令只处理这些，免得误批被平台拦下的。"""
-        rows = await self.pending_requests(pid, gid)
-        return [row for row in rows if not row.get("filtered")]
+    async def mark_notified(self, pid: str, flag: str) -> None:
+        await self.db.execute(
+            "UPDATE requests SET data=json_set(data, '$.notified', 1)"
+            " WHERE platform_id=? AND flag=?",
+            (pid, flag),
+        )
+        await self.db.commit()
 
     async def pending_requests(
         self, pid: str, gid: str | None = None

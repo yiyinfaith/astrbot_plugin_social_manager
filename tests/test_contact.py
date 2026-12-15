@@ -106,12 +106,13 @@ async def test_friend_request_is_reviewed_in_private(bot, qq):
     assert not qq.named("set_friend_add_request")
 
     await save(bot, "audit", greet="很高兴认识你")
-    text = await bot.say(SUPER, "/批准 老朋友", group="")
+    mid = bot.remember(BOT, notice)
+    text = await bot.say(SUPER, reply(mid), "/批准 老朋友", group="")
     assert "已同意 阿福（555）的好友申请" in text and "老朋友" in text
     assert qq.named("set_friend_add_request")[0]["approve"] is True
     assert qq.named("set_friend_remark")[0]["remark"] == "老朋友"
     assert "很高兴认识你" in private(bot, FRIEND)
-    assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
 
 
 async def test_quoted_notice_selects_the_request(bot, qq):
@@ -169,6 +170,7 @@ async def test_auditor_rights(bot, qq):
     await save(bot, "audit", users=[OTHER])
     await friend(bot)
     assert private(bot, OTHER) and private(bot, SUPER)
+    mid = bot.remember(BOT, private(bot, OTHER)[0])
     # 普通用户私聊说「同意」「推荐」只是聊天，不能被指令抢走
     assert await bot.say(MEMBER, "同意", group="") == ""
     assert not bot.stopped
@@ -176,7 +178,7 @@ async def test_auditor_rights(bot, qq):
     assert not bot.stopped
     # 审批员不是管理员，其他私聊指令用不了
     assert await bot.say(OTHER, "群列表", group="") == ""
-    assert "已同意" in await bot.say(OTHER, "同意", group="")
+    assert "已同意" in await bot.say(OTHER, reply(mid), "同意", group="")
 
 
 async def test_audit_group(bot, qq):
@@ -188,11 +190,10 @@ async def test_audit_group(bot, qq):
     assert "只有审批员" in await bot.say(ADMIN, reply(mid), "/批准")
     assert not qq.named("set_friend_add_request")
     assert "已同意" in await bot.say(OTHER, reply(mid), "/批准")
-    # 审批群里不引用时也能处理；进群申请仍按指令权限
-    await friend(bot, "556", "z")
-    assert "已拒绝" in await bot.say(OTHER, "/驳回")
+    # 进群申请仍按指令权限
     await bot.request("777", flag="j1")
-    assert "权限" in await bot.say(OTHER, "/批准")
+    mid = bot.remember(BOT, bot.group_texts()[0])
+    assert "权限" in await bot.say(OTHER, reply(mid), "/批准")
 
 
 async def test_audit_group_failure_falls_back_to_private(bot, qq):
@@ -202,12 +203,24 @@ async def test_audit_group_failure_falls_back_to_private(bot, qq):
     assert private(bot)
 
 
-async def test_contact_request_does_not_hide_group_requests(bot, qq):
-    """别的群里，好友申请不能挡住本群的进群申请。"""
+@pytest.mark.parametrize("word", ["批准", "驳回", "拉黑"])
+async def test_review_needs_the_bots_own_notice(bot, qq, word):
+    """必须引用机器人发的通知，群友照着写一条不算数。"""
     await bot.request("777", flag="j1")
-    await friend(bot)
-    assert "777" in await bot.say(ADMIN, "/批准")
-    assert "没有待处理" in await bot.say(ADMIN, "/批准")
+    notice = bot.group_texts()[0]
+    assert "请引用" in await bot.say(ADMIN, f"/{word}")
+    forged = bot.remember(MEMBER, notice)
+    assert "请引用" in await bot.say(ADMIN, reply(forged), f"/{word}")
+    other = bot.remember(BOT, "大家好")
+    assert "不是申请通知" in await bot.say(ADMIN, reply(other), f"/{word}")
+    # 引用的是另一个在线账号的通知，交给那个号，这边不出声
+    bot.adapter.bot._wsr_api_clients["20000"] = object()
+    second = bot.remember("20000", notice)
+    assert await bot.say(ADMIN, reply(second), f"/{word}") == ""
+    assert not qq.named("set_group_add_request")
+    mid = bot.remember(BOT, notice)
+    assert "777" in await bot.say(ADMIN, reply(mid), f"/{word}")
+    assert len(qq.named("set_group_add_request")) == 1
 
 
 async def test_reject_group_request(bot, qq):
@@ -219,11 +232,13 @@ async def test_reject_group_request(bot, qq):
 
 async def test_stale_request_is_reported(bot, qq):
     await friend(bot)
+    mid = bot.remember(BOT, private(bot)[0])
     qq.fail["set_friend_add_request"] = "申请不存在"
-    assert "失败：" in await bot.say(SUPER, "/批准", group="")
-    assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+    assert "失败：" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
     await friend(bot, "5", "fr9")
-    assert await bot.say(SUPER, "/批准", group="") == "已经是好友了"
+    mid = bot.remember(BOT, private(bot)[0])
+    assert await bot.say(SUPER, reply(mid), "/批准", group="") == "已经是好友了"
 
 
 # ---------- 群邀请 ----------
@@ -284,7 +299,8 @@ async def test_leave_rules(bot, qq):
 async def test_approved_invite_is_trusted(bot, qq):
     await save(bot, "alert", min_size=50)
     await invite(bot, gid="200")
-    await bot.say(SUPER, "/批准", group="")
+    mid = bot.remember(BOT, private(bot)[0])
+    await bot.say(SUPER, reply(mid), "/批准", group="")
     await joined(bot)
     assert not qq.named("set_group_leave")
     bot.app.contact._seen.clear()
@@ -481,11 +497,12 @@ async def test_account_page(bot, qq):
 
     # 忽略只移除记录，不回应平台
     await friend(bot, flag="fr9")
+    mid = bot.remember(BOT, private(bot)[0])
     before = len(qq.calls)
     result = await post(bot, "account/request", **scope, flag="fr9", action="ignore")
     assert result["message"] == "已忽略" and not result["requests"]
     assert len(qq.calls) == before
-    assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
 
     saved = await post(bot, "account/blacklist", **scope, kind="groups", users=["900"])
     assert saved["blocked"]["groups"][0]["id"] == "900"

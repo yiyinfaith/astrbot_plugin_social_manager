@@ -680,7 +680,7 @@ function drawRequests(root, requests, changed) {
           h(
             "div",
             { class: "contact-copy" },
-            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请，没有发过通知" }, "被拦下"), who),
+            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请" }, "被拦下"), who),
             h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, item.source && `来源：${item.source}`, item.note, timeText(item.time)].filter(Boolean).join(" · ")),
           ),
           h("div", { class: "contact-actions" }, approve, refuse, ignore, reject),

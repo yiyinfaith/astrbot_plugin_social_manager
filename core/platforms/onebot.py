@@ -57,6 +57,9 @@ class OneBotOps(BaseOps):
         clients = getattr(self.inst.bot, "_wsr_api_clients", None) or {}
         return [str(x) for x in clients if str(x) not in ("", "*")]
 
+    def own_ids(self) -> list[str]:
+        return self.connected_ids()
+
     def _self_id(self, ctx: Ctx) -> str:
         """优先用事件所属的号；那个号已离线时换成同样在群里的在线号。"""
         online = self.connected_ids()

@@ -495,7 +495,7 @@ class WebApi:
                     "group_id": gid,
                     "group_name": name,
                     "time": row["created_at"],
-                    # 被平台拦下的，没有发过通知
+                    # 被平台判定为可疑或过滤掉的
                     "filtered": bool(row.get("filtered")),
                     "source": row.get("source") or "",
                     "note": row.get("note") or "",

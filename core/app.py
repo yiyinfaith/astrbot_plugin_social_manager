@@ -150,6 +150,7 @@ class App:
                 self.sync_zone()
                 self.refresh_ops()
                 await self.curfew.tick()
+                self.contact.poll()
                 self.guard.prune()
             except Exception:
                 logger.exception("[社交] 后台任务出错")
@@ -389,6 +390,15 @@ class App:
         if not available(command, caps):
             raise Unsupported(f"「{command.name}」")
         quote = ops.quoted(event)
+        if review:
+            # 必须引用通知，才能确定是哪一条；别人发的消息可以随便写，不能作数
+            if quote is None:
+                return "请引用我发的申请通知"
+            if quote.user_id not in ("", "0", ops.bot_id(ctx)):
+                # 引用的是同在群里的另一个号，由那个号处理
+                if any(quote.user_id in x.own_ids() for x in self.ops.values()):
+                    return None
+                return "请引用我发的申请通知"
         call = Call(
             command,
             event,

@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 DEDUP_SECONDS = 15
 NOTICE_HEAD = "【进群申请】"
 FROM_GROUP = "来自群："
+# 接在通知标题后面
+FILTERED = "被 QQ 拦下"
 HOW_TO = "引用本条发送「批准」「驳回 理由」或「拉黑」"
 
 
@@ -120,6 +122,20 @@ class JoinService:
                 lines.append(HOW_TO)
         await self._notify(ops, ctx, data, lines)
 
+    async def announce(self, ops: BaseOps, request: dict[str, Any]) -> None:
+        """通知一条被平台拦下的进群申请。"""
+        gid = str(request["group_id"])
+        ctx = Ctx(ops.platform_id, gid, gid, str(request.get("self_id") or ""))
+        lines = [
+            NOTICE_HEAD + FILTERED,
+            f"昵称：{request['nickname']}",
+            f"账号：{request['user_id']}",
+        ]
+        if request["comment"]:
+            lines.append(request["comment"])
+        data = self.app.store.section(ctx.platform_id, gid, "join")
+        await self._notify(ops, ctx, data, [*lines, HOW_TO])
+
     async def _notify(
         self, ops: BaseOps, ctx: Ctx, data: dict[str, Any], lines: list[str]
     ) -> None:
@@ -139,7 +155,9 @@ class JoinService:
 
     # ---------- 人工处理 ----------
 
-    async def find(self, pid: str, text: str, gid: str | None) -> dict[str, Any] | None:
+    async def find(
+        self, pid: str, text: str, gid: str | None, filtered: bool
+    ) -> dict[str, Any] | None:
         """按引用的通知内容找到对应的申请；gid 为 None 表示不限群（私聊）。"""
         # 优先按行首匹配：昵称由申请人自己填，里面可能写着别人的「账号：」
         match = re.search(r"^账号[:：]\s*(\S+)", text, re.M) or re.search(
@@ -149,8 +167,10 @@ class JoinService:
             raise OpError("引用的不是申请通知")
         rows = [
             r
-            for r in await self.app.store.notified_requests(pid, gid)
-            if str(r["user_id"]) == match.group(1) and r["group_id"] != CONTACT_SCOPE
+            for r in await self.app.store.pending_requests(pid, gid)
+            if str(r["user_id"]) == match.group(1)
+            and r["group_id"] != CONTACT_SCOPE
+            and bool(r.get("filtered")) is filtered
         ]
         # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分；
         # 验证信息里可能写着一样的话，只认最后一处

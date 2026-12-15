@@ -362,16 +362,91 @@ async def test_filtered_requests_follow_the_rules(bot, qq):  # noqa: F811
     assert not await requests(bot)
 
 
-async def test_commands_never_touch_filtered_requests(bot, qq):  # noqa: F811
-    """被拦下的没有发过通知，「批准」最近一条时不能误批它。"""
-    await bot.request("77", "a", flag="j1")
-    qq.replies["get_group_ignored_notifies"] = [
-        {"group_id": int(GROUP), "requester_uin": 83, "flag": "f1"}
+async def poll(bot):
+    """到了检查时间，跑一轮并返回发出的通知。"""
+    bot.qq.calls.clear()
+    bot.app.contact._polled = float("-inf")
+    bot.app.contact.poll()
+    await bot.settle()
+    sent = bot.qq.named("send_private_msg")
+    return [x["message"] for x in sent] + bot.group_texts()
+
+
+async def test_filtered_friend_request_is_announced_once(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt()]
+    (notice,) = await poll(bot)
+    assert notice.startswith("【好友申请】被 QQ 拦下\n昵称：可疑 人\n账号：81\n")
+    assert "来源：QQ群（100）" in notice and "QQ 提示：风险提示" in notice
+    assert "验证信息：加一下" in notice and "引用" in notice
+    assert await poll(bot) == []
+    # 重启后也不重复
+    await bot.app.store.close()
+    await bot.app.store.open()
+    assert await poll(bot) == []
+    # 没到时间不查
+    bot.app.contact.poll()
+    await bot.settle()
+    assert len(qq.named("get_doubt_friends_add_request")) == 1
+
+
+async def test_quote_tells_filtered_from_normal(bot, qq):  # noqa: F811
+    """同一个人既有正常的申请又有被拦下的，引用哪条就处理哪条。"""
+    await friend(bot, "81", "fr1")
+    normal = bot.remember(BOT, qq.named("send_private_msg")[0]["message"])
+    qq.replies["get_doubt_friends_add_request"] = [doubt()]
+    (notice,) = await poll(bot)
+    filtered = bot.remember(BOT, notice)
+    assert "已拒绝" in await bot.say(SUPER, reply(filtered), "/驳回", group="")
+    assert qq.named("set_doubt_friends_add_request")[0]["flag"] == "u_abc"
+    assert not qq.named("set_friend_add_request")
+    assert "处理过了" in await bot.say(SUPER, reply(filtered), "/批准", group="")
+    assert "已同意" in await bot.say(SUPER, reply(normal), "/批准", group="")
+    assert qq.named("set_friend_add_request")[0]["flag"] == "fr1"
+
+
+async def test_filtered_group_requests_are_announced(bot, qq):  # noqa: F811
+    await bot.request("83", "正常", flag="j1")
+    normal = bot.remember(BOT, bot.group_texts()[0])
+    join = {"group_id": int(GROUP), "requester_uin": 83, "message": "hi", "flag": "f1"}
+    ask = {"group_id": 900, "group_name": "外群", "invitor_uin": 86, "flag": "f3"}
+    qq.replies["get_group_ignored_notifies"] = {
+        "join_requests": [join],
+        "invited_requests": [ask],
+    }
+    invited, joining = await poll(bot)
+    assert invited.startswith("【群邀请】被 QQ 拦下\n账号：86\n群号：900\n")
+    assert joining.startswith("【进群申请】被 QQ 拦下\n") and "账号：83" in joining
+    mid = bot.remember(BOT, joining)
+    assert "已同意" in await bot.say(ADMIN, reply(mid), "/批准")
+    assert [c["flag"] for c in qq.named("set_group_add_request")] == ["f1"]
+    assert "已拒绝" in await bot.say(ADMIN, reply(normal), "/驳回")
+    assert [c["flag"] for c in qq.named("set_group_add_request")] == ["j1"]
+    mid = bot.remember(BOT, invited)
+    assert "已同意" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert qq.named("set_group_add_request")[0]["flag"] == "f3"
+
+
+async def test_many_filtered_requests_make_one_summary(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [
+        doubt(100 + i, uid=f"u{i}") for i in range(6)
     ]
-    assert len(await requests(bot)) == 2
-    assert "77" in await bot.say(SUPER, "/批准")
-    assert "没有待处理" in await bot.say(SUPER, "/批准")
-    assert [c["flag"] for c in qq.named("set_group_add_request")] == []
+    (summary,) = await poll(bot)
+    assert "有 6 条申请被 QQ 拦下" in summary and "待处理的申请" in summary
+    assert await poll(bot) == []
+
+
+@pytest.mark.parametrize("mode", ["不处理", "自动拒绝"])
+async def test_unwanted_filtered_requests_are_quiet(bot, qq, mode):  # noqa: F811
+    await bot.app.store.save_section("qq", "", "audit", {"friend": mode})
+    qq.replies["get_doubt_friends_add_request"] = [doubt()]
+    assert await poll(bot) == [] and not await requests(bot)
+
+
+async def test_handled_on_page_is_not_announced(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt()]
+    (row,) = await requests(bot)
+    await act(bot, row["flag"], "ignore")
+    assert await poll(bot) == []
 
 
 # ---------- 禁言列表与删除公告 ----------

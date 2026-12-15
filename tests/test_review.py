@@ -120,7 +120,8 @@ async def test_failed_auto_review_can_be_handled_by_hand(bot):
     bot.qq.fail["set_group_add_request"] = "网络繁忙"
     await bot.request("55", "口令", "a")
     bot.qq.fail.clear()
-    assert "已同意" in await bot.say(ADMIN, "/批准")
+    mid = bot.remember("10000", bot.group_texts()[0])
+    assert "已同意" in await bot.say(ADMIN, reply(mid), "/批准")
 
 
 async def test_nickname_cannot_point_to_another_request(bot):

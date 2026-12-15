@@ -184,7 +184,7 @@ async def test_every_command_survives_bare_call(bot):
 
 async def test_private_chat(bot):
     assert "群里" in await bot.say(MEMBER, "/禁言 60", group="")
-    assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+    assert "请引用" in await bot.say(SUPER, "/批准", group="")
     await bot.say(MEMBER, "/社交帮助", group="")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
 

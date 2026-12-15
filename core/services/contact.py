@@ -14,7 +14,7 @@ from .. import args
 from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError, Unreachable, brief
 from ..schema import AUTO_AGREE, AUTO_REJECT, IGNORE
 from ..store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
-from .join import NOTICE_HEAD
+from .join import FILTERED, NOTICE_HEAD
 
 if TYPE_CHECKING:
     from ..app import App, Call
@@ -32,6 +32,11 @@ TRUST_SECONDS = 86400
 LEAVE_DELAY = 3
 GREET_DELAY = 2
 SYNC_TIMEOUT = 5
+# 多久检查一次被平台拦下的申请，启动后先等一分钟让协议端连上
+POLL_SECONDS = 300
+FIRST_POLL = 60
+# 一次发现的超过这个数就只发一条汇总
+MAX_ANNOUNCE = 5
 
 
 class ContactService:
@@ -39,6 +44,7 @@ class ContactService:
         self.app = app
         self._seen: dict[tuple[str, ...], float] = {}
         self._trusted: dict[tuple[str, str], float] = {}
+        self._polled = time.monotonic() - POLL_SECONDS + FIRST_POLL
 
     def handlers(self) -> dict[str, Any]:
         return {
@@ -118,28 +124,13 @@ class ContactService:
             "self_id": ctx.self_id,
             "flag": event.flag,
         }
-        if friend:
-            lines = [
-                FRIEND_HEAD,
-                f"昵称：{request['nickname']}",
-                f"账号：{event.user_id}",
-            ]
-        else:
+        count = None
+        if not friend:
             info = await ops.group_info(ctx)
             name = brief(event.extra.get("group_name") or info.get("name"))
-            name = name or "未知群名"
-            request.update(target=ctx.group_id, target_name=name)
-            lines = [
-                INVITE_HEAD,
-                f"账号：{event.user_id}",
-                f"群号：{ctx.group_id}",
-                f"邀请人：{request['nickname']}",
-                f"群名：{name}",
-            ]
-            if info.get("member_count"):
-                lines.append(f"人数：{info['member_count']}")
-        if event.comment:
-            lines.append(f"验证信息：{event.comment}")
+            request.update(target=ctx.group_id, target_name=name or "未知群名")
+            count = info.get("member_count")
+        lines = self._describe(request, count)
 
         approve = None
         if reason or mode == AUTO_REJECT:
@@ -166,6 +157,33 @@ class ContactService:
         if approve and friend:
             await self._greet(ops, ctx, event.user_id)
 
+    @staticmethod
+    def _describe(request: dict[str, Any], count: int | None = None) -> list[str]:
+        """通知正文。审批时按行解析，申请人填写的内容都放在账号后面。"""
+        mark = FILTERED if request.get("filtered") else ""
+        if request["kind"] == "friend":
+            lines = [
+                FRIEND_HEAD + mark,
+                f"昵称：{request['nickname']}",
+                f"账号：{request['user_id']}",
+            ]
+        else:
+            lines = [
+                INVITE_HEAD + mark,
+                f"账号：{request['user_id']}",
+                f"群号：{request['target']}",
+                f"邀请人：{request['nickname']}",
+                f"群名：{request['target_name']}",
+            ]
+            if count:
+                lines.append(f"人数：{count}")
+        for label, key in (("来源", "source"), ("QQ 提示", "note")):
+            if request.get(key):
+                lines.append(f"{label}：{brief(request[key])}")
+        if request["comment"]:
+            lines.append(f"验证信息：{request['comment']}")
+        return lines
+
     async def settle(self, event: GroupEvent) -> None:
         """申请在平台上直接处理过了，就不再挂在待处理里。"""
         ctx, store = event.ctx, self.app.store
@@ -184,8 +202,52 @@ class ContactService:
             )
 
     async def refresh(self, ops: BaseOps) -> None:
-        """打开申请列表时调用：去掉处理过的，补上被平台拦下的。"""
+        """去掉在别处处理过的，补上被平台拦下的。"""
         await asyncio.gather(self.sync(ops), self._collect(ops))
+
+    def poll(self) -> None:
+        """被平台拦下的申请没有事件，定时去读。放到后台，不耽误宵禁。"""
+        now = time.monotonic()
+        if now - self._polled < POLL_SECONDS:
+            return
+        self._polled = now
+        for ops in self.app.ops.values():
+            ops.spawn(self._poll(ops))
+
+    async def _poll(self, ops: BaseOps) -> None:
+        try:
+            await self.refresh(ops)
+            await self._announce(ops)
+        except Exception:
+            logger.exception("[社交] 检查 %s 被拦下的申请出错", ops.platform_id)
+
+    async def _announce(self, ops: BaseOps) -> None:
+        """通知新出现的被拦下的申请，每条只通知一次。"""
+        pid, store = ops.platform_id, self.app.store
+        rows = [
+            row
+            for row in await store.pending_requests(pid)
+            if row.get("filtered") and not row.get("notified")
+        ]
+        for row in rows:
+            await store.mark_notified(pid, row["flag"])
+        if len(rows) > MAX_ANNOUNCE:
+            text = (
+                f"有 {len(rows)} 条申请被 QQ 拦下，数量较多，不逐条通知。"
+                "请到社交管理页面的「其他管理 → 待处理的申请」处理"
+            )
+            await self.notify(ops, str(rows[0].get("self_id") or ""), text)
+            return
+        # 先来的先通知
+        for row in reversed(rows):
+            try:
+                if row["group_id"] != CONTACT_SCOPE:
+                    await self.app.join.announce(ops, row)
+                    continue
+                lines = [*self._describe(row), HOW_TO[row["kind"]]]
+                await self.notify(ops, str(row["self_id"]), "\n".join(lines))
+            except Exception as exc:
+                logger.warning("[社交] 通知被拦下的申请失败：%s", exc)
 
     async def _collect(self, ops: BaseOps) -> None:
         pid, store = ops.platform_id, self.app.store
@@ -227,14 +289,14 @@ class ContactService:
                 await store.forget_request(pid, row["flag"])
 
     def _wanted(self, pid: str, event: GroupEvent) -> bool:
-        """和正常收到的申请用同样的规则：设成不处理的、没开审核的、黑名单里的不列出来。"""
+        """本来就不会交给人工的不列出来：设成不处理或自动拒绝的、没开审核的、黑名单里的。"""
         store, gid = self.app.store, event.ctx.group_id
         if event.kind == "request":
             return store.peek(pid, gid, "join")["switch"] and not store.is_blocked(
                 pid, gid, event.user_id
             )
         return (
-            store.peek(pid, "", "audit")[event.kind] != IGNORE
+            store.peek(pid, "", "audit")[event.kind] not in (AUTO_REJECT, IGNORE)
             and not store.listed(pid, USER_SCOPE, event.user_id)
             and not store.listed(pid, GROUP_SCOPE, gid)
         )
@@ -272,39 +334,28 @@ class ContactService:
             await self._tell(ops, uid, text, ctx.self_id)
 
     async def find(self, call: Call) -> dict[str, Any] | None:
-        """指令要处理的申请：引用通知时按内容找，否则取最近一条。"""
-        pid, store = call.ctx.platform_id, self.app.store
+        """按引用的通知找到要处理的申请。"""
+        pid = call.ctx.platform_id
         private = call.event.is_private_chat()
-        uid = str(call.event.get_sender_id())
+        text = call.quote.text or "".join(
+            str(getattr(seg, "text", "")) for seg in call.quote.chain
+        )
+        # 昵称和验证信息由申请人填写，里面可能写着别的标题，只认最前面的
+        heads = [h for h in (NOTICE_HEAD, *HEADS) if h in text]
+        if not heads:
+            raise OpError("引用的不是申请通知")
+        head = min(heads, key=text.index)
+        # 同一个人可能既有正常的申请，又有被拦下的
+        filtered = text[text.index(head) + len(head) :].startswith(FILTERED)
+        if head != NOTICE_HEAD:
+            return await self._find_contact(pid, HEADS[head], text, filtered)
+        if private and not call.event.is_admin():
+            raise OpError("只有机器人管理员能在私聊里处理进群申请")
         scope = None if private else call.ctx.group_id
-        if call.quote is not None:
-            text = call.quote.text or "".join(
-                str(getattr(seg, "text", "")) for seg in call.quote.chain
-            )
-            # 昵称和验证信息由申请人填写，里面可能写着别的标题，只认最前面的
-            heads = [h for h in (NOTICE_HEAD, *HEADS) if h in text]
-            if not heads:
-                raise OpError("引用的不是申请通知")
-            head = min(heads, key=text.index)
-            if head != NOTICE_HEAD:
-                return await self._find_contact(pid, HEADS[head], text)
-            if private and not call.event.is_admin():
-                raise OpError("只有机器人管理员能在私聊里处理进群申请")
-            return await self.app.join.find(pid, text, scope)
-        if call.command.key == "reject":
-            raise OpError("请引用要拉黑的申请通知")
-        await self.sync(call.ops)
-        if private:
-            only = None if call.event.is_admin() else CONTACT_SCOPE
-            rows = await store.notified_requests(pid, only)
-        else:
-            rows = await store.notified_requests(pid, scope)
-            if scope == self.recipients(pid)[0] and self.is_auditor(pid, uid):
-                rows += await store.notified_requests(pid, CONTACT_SCOPE)
-        return max(rows, key=lambda r: r["created_at"], default=None)
+        return await self.app.join.find(pid, text, scope, filtered)
 
     async def _find_contact(
-        self, pid: str, kind: str, text: str
+        self, pid: str, kind: str, text: str, filtered: bool
     ) -> dict[str, Any] | None:
         # 群邀请的账号和群号写在最前面，好友申请的账号在昵称之后、验证信息之前；
         # 昵称不会换行，所以每个字段都取第一次出现的
@@ -313,8 +364,10 @@ class ContactService:
             first.setdefault(match.group(1), match.group(2))
         if "账号" not in first:
             raise OpError("引用的通知不完整，找不到账号")
-        for row in await self.app.store.notified_requests(pid, CONTACT_SCOPE):
+        for row in await self.app.store.pending_requests(pid, CONTACT_SCOPE):
             if row["kind"] != kind or str(row["user_id"]) != first["账号"]:
+                continue
+            if bool(row.get("filtered")) is not filtered:
                 continue
             if kind == "invite" and str(row["target"]) != first.get("群号"):
                 continue
@@ -388,7 +441,7 @@ class ContactService:
 
     async def _command(self, call: Call, approve: bool, block: bool = False) -> str:
         if call.request is None:
-            return "没有待处理的申请（可能已经处理过了）"
+            return "这条申请已经处理过了，或者已经失效"
         return await self.handle(call.ops, call.request, approve, call.args, block)
 
     async def cmd_approve(self, call: Call) -> str:

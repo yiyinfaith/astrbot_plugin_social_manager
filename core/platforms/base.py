@@ -289,6 +289,10 @@ class BaseOps:
         """机器人自己在成员接口里的 ID。"""
         return ctx.self_id
 
+    def own_ids(self) -> list[str]:
+        """同一个平台实例连着的所有机器人账号。"""
+        return []
+
     def message_id(self, event: Any) -> str:
         return str(event.message_obj.message_id or "")
 

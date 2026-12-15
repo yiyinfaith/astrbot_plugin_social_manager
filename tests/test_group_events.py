@@ -151,11 +151,12 @@ async def test_request_waits_for_human(bot):
     assert not bot.qq.named("set_group_add_request")
     notice = bot.group_texts()[0]
     assert "56" in notice
-    mid = bot.remember("10000", notice.replace("56", "55").replace("网友55", "网友55"))
+    second = bot.remember("10000", notice)
+    mid = bot.remember("10000", notice.replace("56", "55"))
     result = await bot.say(ADMIN, reply(mid), "/批准")
     assert bot.qq.named("set_group_add_request")[0]["flag"] == "a"
     assert "已同意" in result
-    await bot.say(ADMIN, "/驳回 不认识")
+    await bot.say(ADMIN, reply(second), "/驳回 不认识")
     call = bot.qq.named("set_group_add_request")[0]
     assert (call["flag"], call["approve"], call["reason"]) == ("b", False, "不认识")
 
