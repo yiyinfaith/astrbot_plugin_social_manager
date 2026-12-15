@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any
 
 import aiohttp
 from slack_sdk.errors import SlackApiError
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -194,7 +194,7 @@ class SlackOps(BaseOps):
         for item in data.get("items") or []:
             message = item.get("message") or {}
             when = to_int(str(message.get("ts") or "0").split(".")[0])
-            day = datetime.fromtimestamp(when).strftime("%Y-%m-%d") if when else ""
+            day = clock.local(when).strftime("%Y-%m-%d") if when else ""
             text = brief(message.get("text") or "[消息]", 80)
             result.append(f"{day} {text}".strip())
         return result

@@ -443,6 +443,22 @@ class BaseOps:
 # ---------- 公共工具 ----------
 
 
+def is_id(value: Any) -> bool:
+    """纯 ASCII 数字的 ID；str.isdigit() 会放过「²」这类 int() 解析不了的字符。"""
+    text = str(value)
+    return text.isascii() and text.isdigit()
+
+
+_REF = re.compile(r"[\w.:@-]{1,128}")
+
+
+def is_ref(value: Any) -> bool:
+    """模型给的用户或消息 ID：各平台的 ID 只含字母数字和 ._:@-，
+    带 / ? # 的会被拼进接口路径，访问到别的接口。"""
+    text = str(value)
+    return bool(_REF.fullmatch(text)) and ".." not in text
+
+
 def is_http(value: str) -> bool:
     return bool(re.match(r"https?://", value or "", re.I))
 
@@ -467,6 +483,13 @@ async def ensure_public(url: str) -> None:
 
 async def download(url: str, limit: int = MAX_DOWNLOAD, public: bool = False) -> bytes:
     """下载文件；public=True 时（来自用户或模型的链接）逐跳校验目标不在内网。"""
+    try:
+        return await _download(url, limit, public)
+    except (aiohttp.ClientError, TimeoutError, ValueError) as exc:
+        raise OpError(f"下载失败（{type(exc).__name__}）") from exc
+
+
+async def _download(url: str, limit: int, public: bool) -> bytes:
     timeout = aiohttp.ClientTimeout(total=120)
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
         for _ in range(5):
@@ -476,7 +499,10 @@ async def download(url: str, limit: int = MAX_DOWNLOAD, public: bool = False) ->
                 await ensure_public(url)
             async with session.get(url, allow_redirects=not public) as resp:
                 if public and resp.status in (301, 302, 303, 307, 308):
-                    url = str(resp.url.join(URL(resp.headers["Location"])))
+                    location = resp.headers.get("Location")
+                    if not location:
+                        raise OpError(f"下载失败：HTTP {resp.status}")
+                    url = str(resp.url.join(URL(location)))
                     continue
                 if resp.status != 200:
                     raise OpError(f"下载失败：HTTP {resp.status}")

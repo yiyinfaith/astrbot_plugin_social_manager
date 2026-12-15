@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
 DEDUP_SECONDS = 15
 NOTICE_HEAD = "【进群申请】"
+FROM_GROUP = "来自群："
 
 
 class JoinService:
@@ -127,7 +128,7 @@ class JoinService:
     ) -> None:
         if data["admin_audit"]:
             name = (await ops.group_info(ctx)).get("name") or "未知群"
-            text = "\n".join([*lines, f"来自群：{name}（{ctx.group_id}）"])
+            text = "\n".join([*lines, f"{FROM_GROUP}{name}（{ctx.group_id}）"])
             for uid in self.app.superusers():
                 try:
                     await ops.send_private(uid, text)
@@ -155,7 +156,11 @@ class JoinService:
         )
         if not match or NOTICE_HEAD not in text:
             raise OpError("引用的不是进群申请通知")
-        return next((r for r in rows if str(r["user_id"]) == match.group(1)), None)
+        rows = [r for r in rows if str(r["user_id"]) == match.group(1)]
+        # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分
+        if where := re.search(rf"^{FROM_GROUP}.*（(\S+?)）\s*$", text, re.M):
+            rows = [r for r in rows if str(r["group_id"]) == where.group(1)]
+        return rows[0] if rows else None
 
     async def handle(self, call: Call, approve: bool, reason: str) -> str:
         request = await self._find(call)

@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import deque
 from typing import Any
 
+from astrbot.api import logger
+
 from .base import PLATFORM_CAPS, BaseOps, Ctx, GroupEvent, Member
 
 
@@ -55,7 +57,13 @@ class LineOps(BaseOps):
 
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
         kind = "room" if ctx.group_id.startswith("R") else "group"
-        data = await self.inst.line_api.get_chat_member_profile(kind, ctx.group_id, uid)
+        try:
+            data = await self.inst.line_api.get_chat_member_profile(
+                kind, ctx.group_id, uid
+            )
+        except Exception as exc:
+            logger.debug("[群管] 查询 LINE 成员 %s 失败：%s", uid, exc)
+            return None
         # LINE 不提供群主/管理员身份
         return (
             Member(uid, str(data.get("displayName") or ""), role="") if data else None
@@ -64,11 +72,14 @@ class LineOps(BaseOps):
     async def group_info(self, ctx: Ctx) -> dict[str, Any]:
         info = await super().group_info(ctx)
         kind = "room" if ctx.group_id.startswith("R") else "group"
-        if kind == "group":
-            data = await self.inst.line_api.get_group_summary(ctx.group_id)
-            info["name"] = (data or {}).get("groupName") or info["name"]
-        info["member_count"] = (
-            await self.inst.line_api.get_chat_member_count(kind, ctx.group_id)
-            or info["member_count"]
-        )
+        try:
+            if kind == "group":
+                data = await self.inst.line_api.get_group_summary(ctx.group_id)
+                info["name"] = (data or {}).get("groupName") or info["name"]
+            info["member_count"] = (
+                await self.inst.line_api.get_chat_member_count(kind, ctx.group_id)
+                or info["member_count"]
+            )
+        except Exception as exc:
+            logger.debug("[群管] 查询 LINE 群 %s 失败：%s", ctx.group_id, exc)
         return info

@@ -11,6 +11,7 @@ from telegram import ChatPermissions, MessageEntity
 from telegram.error import TelegramError
 from telegram.ext import ChatJoinRequestHandler
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -19,6 +20,7 @@ from .base import (
     Member,
     OpError,
     brief,
+    is_id,
     read_media,
 )
 
@@ -60,6 +62,14 @@ class TelegramOps(BaseOps):
 
     def bot_id(self, ctx: Ctx) -> str:
         return str(self.bot.id)
+
+    @staticmethod
+    def _id(value: str, what: str = "用户 ID") -> int:
+        """Telegram 的用户和群 ID 可能带负号。"""
+        text = str(value)
+        if not is_id(text.removeprefix("-")):
+            raise OpError(f"无效的{what}：{value}")
+        return int(text)
 
     async def _call(self, coro: Any) -> Any:
         try:
@@ -112,7 +122,7 @@ class TelegramOps(BaseOps):
             if not isinstance(seg, At) or str(seg.qq).lower() == self_name:
                 continue
             name = str(seg.qq)
-            if name.isdigit():
+            if is_id(name):
                 result.append((name, str(seg.name or "")))
             elif known := self.store.find_user(self.platform_id, name):
                 result.append(known)
@@ -206,7 +216,7 @@ class TelegramOps(BaseOps):
         return info
 
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
-        if not uid.lstrip("-").isdigit():
+        if not is_id(uid.removeprefix("-")):
             return None
         try:
             row = await self.bot.get_chat_member(ctx.group_id, int(uid))
@@ -227,7 +237,7 @@ class TelegramOps(BaseOps):
             if not permissions.can_send_messages:
                 permissions = ChatPermissions.all_permissions()
             await self._call(
-                self.bot.restrict_chat_member(ctx.group_id, int(uid), permissions)
+                self.bot.restrict_chat_member(ctx.group_id, self._id(uid), permissions)
             )
             return
         # Telegram 把少于 30 秒的限制当成永久，按 31 秒处理
@@ -235,7 +245,7 @@ class TelegramOps(BaseOps):
         await self._call(
             self.bot.restrict_chat_member(
                 ctx.group_id,
-                int(uid),
+                self._id(uid),
                 ChatPermissions.no_permissions(),
                 until_date=until,
             )
@@ -280,12 +290,12 @@ class TelegramOps(BaseOps):
             await self.store.touch_group(ctx.platform_id, ctx.group_id, **{key: {}})
 
     async def kick(self, ctx: Ctx, uid: str, block: bool = False) -> None:
-        await self._call(self.bot.ban_chat_member(ctx.group_id, int(uid)))
+        await self._call(self.bot.ban_chat_member(ctx.group_id, self._id(uid)))
         if block:
             return
         try:
             await self.bot.unban_chat_member(
-                ctx.group_id, int(uid), only_if_banned=True
+                ctx.group_id, self._id(uid), only_if_banned=True
             )
         except TelegramError as exc:
             # 普通群没有封禁列表，移出就已经完成了
@@ -294,7 +304,7 @@ class TelegramOps(BaseOps):
 
     async def unblock(self, ctx: Ctx, uid: str) -> None:
         await self._call(
-            self.bot.unban_chat_member(ctx.group_id, int(uid), only_if_banned=True)
+            self.bot.unban_chat_member(ctx.group_id, self._id(uid), only_if_banned=True)
         )
 
     async def title(self, ctx: Ctx, uid: str, title: str) -> None:
@@ -303,7 +313,7 @@ class TelegramOps(BaseOps):
             raise OpError("Telegram 只能给机器人任命的管理员设置头衔")
         await self._call(
             self.bot.set_chat_administrator_custom_title(
-                ctx.group_id, int(uid), title[:16]
+                ctx.group_id, self._id(uid), title[:16]
             )
         )
 
@@ -318,15 +328,21 @@ class TelegramOps(BaseOps):
             ),
             enable,
         )
-        await self._call(self.bot.promote_chat_member(ctx.group_id, int(uid), **rights))
+        await self._call(
+            self.bot.promote_chat_member(ctx.group_id, self._id(uid), **rights)
+        )
 
     async def recall(self, ctx: Ctx, message_id: str) -> None:
-        await self._call(self.bot.delete_message(ctx.group_id, int(message_id)))
+        await self._call(
+            self.bot.delete_message(ctx.group_id, self._id(message_id, "消息 ID"))
+        )
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         call = self.bot.pin_chat_message if enable else self.bot.unpin_chat_message
         kwargs = {"disable_notification": True} if enable else {}
-        await self._call(call(ctx.group_id, message_id=int(message_id), **kwargs))
+        await self._call(
+            call(ctx.group_id, message_id=self._id(message_id, "消息 ID"), **kwargs)
+        )
 
     async def essence_list(self, ctx: Ctx) -> list[str]:
         chat = await self._call(self.bot.get_chat(ctx.group_id))
@@ -336,7 +352,8 @@ class TelegramOps(BaseOps):
         who = pinned.from_user.full_name if pinned.from_user else ""
         text = pinned.text or pinned.caption or "[消息]"
         # Bot API 只提供最近一条置顶
-        return [f"{pinned.date:%Y-%m-%d} {who}：{brief(text, 80)}"]
+        day = clock.local(pinned.date.timestamp())
+        return [f"{day:%Y-%m-%d} {who}：{brief(text, 80)}"]
 
     async def portrait(self, ctx: Ctx, image: str) -> None:
         await self._call(self.bot.set_chat_photo(ctx.group_id, await read_media(image)))
@@ -368,7 +385,7 @@ class TelegramOps(BaseOps):
             if approve
             else self.bot.decline_chat_join_request
         )
-        await self._call(call(ctx.group_id, int(request["user_id"])))
+        await self._call(call(ctx.group_id, self._id(request["user_id"])))
 
     def at(self, uid: str, name: str) -> Any:
         label = name.replace("[", "(").replace("]", ")").replace("\\", "") or uid

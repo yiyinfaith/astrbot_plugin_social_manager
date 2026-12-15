@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import Any
 
 import aiohttp
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -219,7 +219,7 @@ class MattermostOps(BaseOps):
         for pid in data.get("order") or []:
             post = data["posts"][pid]
             when = to_int(post.get("create_at")) // 1000
-            day = datetime.fromtimestamp(when).strftime("%Y-%m-%d") if when else ""
+            day = clock.local(when).strftime("%Y-%m-%d") if when else ""
             text = brief(post.get("message") or "[消息]", 80)
             result.append(f"{day} {text}".strip())
         return result

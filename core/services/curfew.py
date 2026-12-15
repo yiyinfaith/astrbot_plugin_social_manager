@@ -11,11 +11,11 @@ import re
 import time
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from zoneinfo import ZoneInfo
 
 from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
+from .. import clock
 from ..platforms.base import OpError
 
 if TYPE_CHECKING:
@@ -46,12 +46,8 @@ class CurfewService:
         return {"curfew_on": self.cmd_on, "curfew_off": self.cmd_off}
 
     def _clock(self) -> datetime:
-        zone = self.app.context.get_config().get("timezone")
-        try:
-            tz = ZoneInfo(zone) if zone else None
-        except Exception:
-            tz = None
-        return datetime.now(tz)
+        clock.configure(self.app.context.get_config().get("timezone"))
+        return clock.now()
 
     def now(self) -> str:
         return self._clock().strftime("%H:%M")
@@ -153,9 +149,12 @@ class CurfewService:
         async with self._lock(pid, gid):
             data = self.app.store.curfew(pid, gid) or self._blank()
             data.update(start=start, end=end)
-            if data["hold"] is not None:
-                # 指令造成的临时状态跟着新时段的结束时间走
+            if data["hold"]:
+                # 「开启宵禁」跟着新时段的结束时间走
                 data["until"] = self.next_time(end)
+            else:
+                # 「关闭宵禁」跳过的是旧时段的那一次，换了时段就按新时段来
+                data["hold"], data["until"] = None, 0
             await self._save(pid, gid, data)
             self._warned.discard((pid, gid))
             wanted = self._wanted(data, self.now())

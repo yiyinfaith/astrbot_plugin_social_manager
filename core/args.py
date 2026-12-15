@@ -40,6 +40,10 @@ _UNITS = {
     "个月": 2592000,
     "月": 2592000,
 }
+# 超过这个值的数字一律按这个值算：反正都超出了各处的上限，
+# 又能避免超长数字让 int()/float() 出错
+NUMBER_CAP = 10**12
+
 _UNIT_RE = "|".join(sorted(_UNITS, key=len, reverse=True))
 _DURATION_RE = re.compile(rf"(\d+(?:\.\d+)?)\s*({_UNIT_RE})", re.I)
 _DURATION_FULL_RE = re.compile(rf"(?:\d+(?:\.\d+)?\s*(?:{_UNIT_RE})\s*)+", re.I)
@@ -55,18 +59,25 @@ def parse_switch(text: str) -> bool | None:
     return None
 
 
+def number(text: str) -> int:
+    """十进制数字串转整数，过长的按 NUMBER_CAP 算。调用方要先确认 isdecimal。"""
+    text = text.lstrip("0") or "0"
+    return int(text) if len(text) <= 12 else NUMBER_CAP
+
+
 def parse_duration(text: str) -> int | None:
     """`60`、`10分钟`、`1h30m`、`2天` → 秒数；不是时长返回 None。"""
     value = text.strip().lower()
     if value.isdecimal():
-        return int(value)
+        return number(value)
     if not _DURATION_FULL_RE.fullmatch(value):
         return None
-    total = sum(
-        float(number) * _UNITS[unit.lower()]
-        for number, unit in _DURATION_RE.findall(value)
-    )
-    return int(total)
+    total = 0.0
+    for amount, unit in _DURATION_RE.findall(value):
+        whole, _, fraction = amount.partition(".")
+        part = number(whole) + (float(f"0.{fraction[:6]}") if fraction else 0)
+        total += part * _UNITS[unit.lower()]
+    return int(min(total, NUMBER_CAP))
 
 
 def find_duration(text: str) -> int | None:

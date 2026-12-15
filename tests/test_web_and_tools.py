@@ -186,17 +186,20 @@ async def member_event(bot, uid):
 
 
 async def test_llm_tools_respect_permission(bot):
-    tool = bot.plugin.llm_set_group_ban
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, True)
+    tool = bot.plugin.set_group_ban
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=True)
     assert "权限" in text
     assert not bot.qq.named("set_group_ban")
-    text = await tool(await member_event(bot, ADMIN), OTHER, 60, True)
+    text = await tool(await member_event(bot, ADMIN), OTHER, 60, need_auth=True)
     assert "已将" in text
     # 机器人自主决定：允许时放行，关闭后按发言人权限判断
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=False)
     assert "已将" in text
+    # 字符串 "true" 也要当成需要鉴权
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth="true")
+    assert "权限" in text
     await bot.app.store.save_settings({"llm_auth": True})
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, False)
+    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=False)
     assert "权限" in text
 
 
@@ -209,13 +212,44 @@ async def test_llm_tools_kept_in_group(bot):
 
     request = type("Req", (), {"func_tool": Tools()})()
     event = await member_event(bot, MEMBER)
-    await bot.plugin.on_llm_request(event, request)
+    await bot.plugin.filter_unavailable_tools(event, request)
     assert removed == []
 
 
 async def test_llm_upload_rejects_private_address(bot):
     event = await member_event(bot, ADMIN)
-    text = await bot.plugin.llm_upload_group_file(event, "http://127.0.0.1/a", "a.txt")
+    upload = bot.plugin.manage_group_file
+    text = await upload(event, "upload", "a.txt", "http://127.0.0.1/a")
     assert "已上传" not in str(text)
-    text = await bot.plugin.llm_upload_group_file(event, "/etc/passwd", "a.txt")
+    text = await upload(event, "upload", "a.txt", "/etc/passwd")
     assert "http" in str(text)
+
+
+async def test_merged_tools(bot):
+    event = await member_event(bot, ADMIN)
+    tools = bot.plugin
+    assert "action" in await tools.manage_group_file(event, "rename")
+    assert "card" in await tools.set_member_info(event, OTHER)
+    text = await tools.set_member_info(event, OTHER, card="新名", title="头衔")
+    assert len(text.splitlines()) == 2 and "群昵称" in text
+    assert bot.qq.named("set_group_card")
+    assert "message_id" in await tools.manage_essence_message(event, "set")
+    assert "name" in await tools.set_group_info(event)
+
+
+async def test_filter_keeps_tool_with_any_command(bot, monkeypatch):
+    import sys
+
+    main = sys.modules[type(bot.plugin).__module__]
+    removed = []
+
+    class Tools:
+        def remove_tool(self, name):
+            removed.append(name)
+
+    # 只让「取消禁言」可用：禁言工具应保留，其他全部移除
+    monkeypatch.setattr(main, "available", lambda cmd, caps: cmd.key == "unban")
+    request = type("Req", (), {"func_tool": Tools()})()
+    await bot.plugin.filter_unavailable_tools(await member_event(bot, MEMBER), request)
+    assert "set_group_ban" not in removed
+    assert set(removed) == set(main.TOOL_COMMANDS) - {"set_group_ban"}

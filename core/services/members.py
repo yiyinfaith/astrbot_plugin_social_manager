@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import html
 import time
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.util import SessionController, SessionFilter, session_waiter
 
+from .. import args, clock
 from ..platforms.base import Member, OpError
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ class SenderFilter(SessionFilter):
 def day(timestamp: int | None) -> str:
     if not timestamp:
         return "—"
-    return datetime.fromtimestamp(timestamp).strftime("%Y-%m-%d")
+    return clock.local(timestamp).strftime("%Y-%m-%d")
 
 
 class MemberService:
@@ -129,10 +129,10 @@ class MemberService:
         numbers = call.args.split()
         if len(numbers) > 2 or not all(x.isdecimal() for x in numbers):
             return "用法：清理群友 [未发言天数] [群等级]，默认 30 天、10 级"
-        days = int(numbers[0]) if numbers else 30
-        level = int(numbers[1]) if len(numbers) > 1 else 10
-        if days < 1:
-            return "未发言天数至少为 1"
+        days = args.number(numbers[0]) if numbers else 30
+        level = args.number(numbers[1]) if len(numbers) > 1 else 10
+        if not 1 <= days <= 3650:
+            return "未发言天数应在 1～3650 之间"
         found = await self.inactive(call, days, level)
         if not found:
             return "没有符合条件的群友"

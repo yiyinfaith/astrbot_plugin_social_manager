@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import base64
 import re
-from datetime import datetime
 from typing import Any
 
 from aiocqhttp import ActionFailed
@@ -18,6 +17,7 @@ from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
     AiocqhttpMessageEvent,
 )
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -26,6 +26,7 @@ from .base import (
     Member,
     OpError,
     brief,
+    is_id,
     read_media,
     to_int,
 )
@@ -62,7 +63,7 @@ class OneBotOps(BaseOps):
 
     async def call(self, ctx: Ctx, action: str, **params: Any) -> Any:
         self_id = self._self_id(ctx)
-        if self_id.isdigit():
+        if is_id(self_id):
             params["self_id"] = int(self_id)
         try:
             return await self.inst.bot.call_action(action, **params)
@@ -80,13 +81,13 @@ class OneBotOps(BaseOps):
 
     @staticmethod
     def _gid(ctx: Ctx) -> int:
-        if not ctx.group_id.isdigit():
+        if not is_id(ctx.group_id):
             raise OpError("无效的群号")
         return int(ctx.group_id)
 
     @staticmethod
     def _uid(uid: str) -> int:
-        if not str(uid).isdigit():
+        if not is_id(uid):
             raise OpError(f"无效的 QQ 号：{uid}")
         return int(uid)
 
@@ -182,13 +183,13 @@ class OneBotOps(BaseOps):
             nickname=str(row.get("nickname") or row.get("nick") or ""),
             card=str(row.get("card") or ""),
             role=str(row.get("role") or "member"),
-            level=int(level) if level.isdigit() else None,
+            level=int(level) if is_id(level) else None,
             join_time=to_int(row.get("join_time")),
             last_sent=to_int(row.get("last_sent_time")),
         )
 
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
-        if not str(uid).isdigit():
+        if not is_id(uid):
             return None
         try:
             row = await self.call(
@@ -343,7 +344,7 @@ class OneBotOps(BaseOps):
         result = []
         for row in rows:
             when = to_int(row.get("operator_time") or row.get("sender_time"))
-            day = datetime.fromtimestamp(when).strftime("%Y-%m-%d") if when else ""
+            day = clock.local(when).strftime("%Y-%m-%d") if when else ""
             name = row.get("sender_nick") or row.get("sender_id") or "未知"
             result.append(
                 f"{day} {name}：{brief(self._text(row.get('content')), 80)}".strip()
@@ -400,9 +401,7 @@ class OneBotOps(BaseOps):
         result = []
         for row in rows:
             when = to_int(row.get("publish_time"))
-            day = (
-                datetime.fromtimestamp(when).strftime("%Y-%m-%d %H:%M") if when else ""
-            )
+            day = clock.local(when).strftime("%Y-%m-%d %H:%M") if when else ""
             message = row.get("message") or {}
             text = message.get("text") if isinstance(message, dict) else message
             text = str(text or "").replace("&#10;", "\n").replace("&nbsp;", " ")

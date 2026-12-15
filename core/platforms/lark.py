@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import datetime
 from typing import Any
 
 import lark_oapi as lark
@@ -16,6 +15,7 @@ from lark_oapi.api.im.v1.processor import (
 )
 from lark_oapi.core.enum import AccessTokenType, HttpMethod
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -293,7 +293,7 @@ class LarkOps(BaseOps):
             except (OpError, KeyError, IndexError, ValueError, AttributeError):
                 pass
             when = to_int(pin.get("create_time")) // 1000
-            day = datetime.fromtimestamp(when).strftime("%Y-%m-%d") if when else ""
+            day = clock.local(when).strftime("%Y-%m-%d") if when else ""
             result.append(f"{day} {brief(text, 80)}".strip())
         return result
 

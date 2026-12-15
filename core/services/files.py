@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 from astrbot.api.message_components import File, Image, Record, Video
 
+from .. import args, clock
 from ..platforms.base import OpError, fetch_public, is_http, to_int
 
 if TYPE_CHECKING:
@@ -45,9 +45,9 @@ class FileService:
         folders: list[dict], files: list[dict], text: str
     ) -> tuple[dict | None, dict | None]:
         """按列表里显示的序号查找：文件夹在前，文件在后。"""
-        if not text.isdecimal() or int(text) < 1:
+        if not text.isdecimal() or args.number(text) < 1:
             return None, None
-        index = int(text) - 1
+        index = args.number(text) - 1
         if index < len(folders):
             return folders[index], None
         index -= len(folders)
@@ -89,7 +89,7 @@ class FileService:
     @staticmethod
     def detail(row: dict[str, Any]) -> str:
         def moment(value: Any) -> str:
-            return datetime.fromtimestamp(to_int(value)).strftime("%Y-%m-%d %H:%M")
+            return clock.local(to_int(value)).strftime("%Y-%m-%d %H:%M")
 
         size = to_int(row.get("file_size") or row.get("size"))
         if size < 1 << 20:
@@ -171,7 +171,7 @@ class FileService:
                 source = str(getattr(seg, "url", "") or seg.file or "")
                 if not is_http(source):
                     source = await seg.convert_to_file_path()
-                return source, f"{datetime.now():%Y%m%d_%H%M%S}{ext}"
+                return source, f"{clock.now():%Y%m%d_%H%M%S}{ext}"
         return "", ""
 
     # ---------- 指令与工具 ----------

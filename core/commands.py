@@ -96,11 +96,11 @@ COMMANDS: dict[str, Command] = {
         ),
         _C(
             "title_me",
-            "申请头衔",
+            "我要头衔",
             "成员管理",
             "<新头衔>",
             "给自己设置头衔",
-            ("我要头衔",),
+            ("申请头衔",),
             caps=("title",),
             perm="set_group_special_title_me",
             bot="owner",

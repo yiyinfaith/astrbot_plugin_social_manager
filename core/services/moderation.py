@@ -211,9 +211,9 @@ class ModerationService:
             return None
         count = RECALL_DEFAULT
         if call.args:
-            if not call.args.isdecimal() or int(call.args) < 1:
+            if not call.args.isdecimal() or args.number(call.args) < 1:
                 return f"用法：撤回 {call.command.usage}"
-            count = min(int(call.args), RECALL_MAX)
+            count = min(args.number(call.args), RECALL_MAX)
         wanted = {t.user_id for t in call.targets}
         if not wanted and call.quote:
             if not call.quote.user_id:

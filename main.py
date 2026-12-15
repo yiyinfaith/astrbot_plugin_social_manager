@@ -14,29 +14,22 @@ from astrbot.api.util import get_astrbot_plugin_data_path
 from .core.app import App
 from .core.args import parse_duration, parse_switch
 from .core.commands import COMMANDS, available
-from .core.platforms.base import OpError
+from .core.platforms.base import OpError, is_ref
 from .core.schema import PLUGIN_NAME
 from .core.web import WebApi
 
 # 违禁消息要在「判断是否接话」之类的监听器之前拦下
 LISTENER_PRIORITY = 150
 
-TOOL_COMMANDS = {
-    "llm_set_group_ban": "ban",
-    "llm_set_group_card": "card",
-    "llm_set_group_special_title": "title",
-    "llm_set_group_whole_ban": "whole_ban",
-    "llm_set_group_kick": "kick",
-    "llm_set_group_block": "block",
-    "llm_set_essence_msg": "essence_on",
-    "llm_get_essence_msg_list": "essence_list",
-    "llm_set_group_name": "group_name",
-    "llm_set_group_portrait": "portrait",
-    "llm_send_group_notice": "notice_send",
-    "llm_get_group_notice": "notice_list",
-    "llm_upload_group_file": "file_upload",
-    "llm_delete_group_file": "file_delete",
-    "llm_view_group_file": "file_view",
+# 工具 -> 用到的指令；当前群一条都用不了时，不把这个工具给大模型
+TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
+    "set_group_ban": ("ban", "unban", "whole_ban"),
+    "set_member_info": ("card", "title"),
+    "kick_group_member": ("kick", "block"),
+    "manage_essence_message": ("essence_on", "essence_list"),
+    "set_group_info": ("group_name", "portrait"),
+    "manage_group_notice": ("notice_send", "notice_list"),
+    "manage_group_file": ("file_view", "file_upload", "file_delete"),
 }
 
 
@@ -84,7 +77,7 @@ class GroupAdminPlugin(Star):
         await self.app.stop()
 
     @filter.on_platform_loaded()
-    async def on_platform_loaded(self) -> None:
+    async def attach_platform_events(self) -> None:
         """平台就绪后挂接成员事件"""
         self.app.refresh_ops()
 
@@ -104,7 +97,7 @@ class GroupAdminPlugin(Star):
     @filter.event_message_type(
         filter.EventMessageType.GROUP_MESSAGE, priority=LISTENER_PRIORITY
     )
-    async def on_group_message(self, event: AstrMessageEvent):
+    async def inspect_group_message(self, event: AstrMessageEvent):
         """进群退群事件、违禁词与刷屏检测，以及引用消息时的指令识别"""
         key = await self.app.on_message(event)
         if key:
@@ -112,7 +105,7 @@ class GroupAdminPlugin(Star):
                 yield result
 
     @filter.on_llm_request()
-    async def on_llm_request(self, event: AstrMessageEvent, req: Any) -> None:
+    async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:
         """移除当前会话用不了的群管工具"""
         tools = getattr(req, "func_tool", None)
         if tools is None:
@@ -121,8 +114,8 @@ class GroupAdminPlugin(Star):
         caps: frozenset[str] = frozenset()
         if ops and event.get_group_id() and not event.is_private_chat():
             caps = ops.caps_for(ops.context(event))
-        for name, key in TOOL_COMMANDS.items():
-            if not caps or not available(COMMANDS[key], caps):
+        for name, keys in TOOL_COMMANDS.items():
+            if not caps or not any(available(COMMANDS[k], caps) for k in keys):
                 tools.remove_tool(name)
 
     # ---------- 指令 ----------
@@ -165,7 +158,7 @@ class GroupAdminPlugin(Star):
 
     @command("title_me")
     async def cmd_title_me(self, event: AstrMessageEvent):
-        """给自己设置头衔。用法：申请头衔 <新头衔>"""
+        """给自己设置头衔。用法：我要头衔 <新头衔>"""
         async for result in self._run("title_me", event):
             yield result
 
@@ -302,11 +295,13 @@ class GroupAdminPlugin(Star):
         key: str,
         event: AstrMessageEvent,
         action: Any,
-        uid: str = "",
-        auth: bool = True,
+        uid: Any = "",
+        auth: Any = True,
     ) -> str:
         try:
-            call, error = await self.app.run_tool(key, event, str(uid).strip(), auth)
+            call, error = await self.app.run_tool(
+                key, event, str(uid or "").strip(), flag(auth)
+            )
             if call is None:
                 return error
             return await action(call) or "完成"
@@ -316,313 +311,270 @@ class GroupAdminPlugin(Star):
             logger.exception("[群管] 工具执行出错")
             return f"失败：{type(exc).__name__}"
 
-    @filter.llm_tool()
-    async def llm_set_group_ban(
+    @staticmethod
+    def _action(value: Any, allowed: tuple[str, ...]) -> str:
+        action = str(value or allowed[0]).strip().lower()
+        if action not in allowed:
+            raise OpError(f"action 只能是 {' / '.join(allowed)}")
+        return action
+
+    @filter.llm_tool(name="set_group_ban")
+    async def set_group_ban(
+        self,
+        event: AstrMessageEvent,
+        user_id: str = "",
+        duration: int | None = None,
+        enable: bool = True,
+        need_auth: bool = True,
+    ):
+        """禁言或解除禁言群成员；不填 user_id 时开启或关闭全体禁言。
+
+        Args:
+            user_id(string): 要禁言的用户 ID（QQ 号或平台用户 ID），留空表示全体禁言
+            duration(number): 禁言秒数，只对单个成员有效；不填则使用群配置的随机时长
+            enable(boolean): True 为禁言，False 为解除禁言
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
+        """
+        on = flag(enable)
+        if not str(user_id or "").strip():
+            return await self._tool(
+                "whole_ban",
+                event,
+                lambda call: self.app.moderation.whole_ban(call, on),
+                auth=need_auth,
+            )
+        if on:
+            try:
+                length = seconds(duration)
+            except OpError as exc:
+                return f"失败：{exc}"
+            return await self._tool(
+                "ban",
+                event,
+                lambda call: self.app.moderation.ban(call, length),
+                uid=user_id,
+                auth=need_auth,
+            )
+        return await self._tool(
+            "unban", event, self.app.moderation.unban, uid=user_id, auth=need_auth
+        )
+
+    @filter.llm_tool(name="set_member_info")
+    async def set_member_info(
         self,
         event: AstrMessageEvent,
         user_id: str,
-        duration: int | None = None,
+        card: str | None = None,
+        title: str | None = None,
         need_auth: bool = True,
     ):
-        """在群聊中禁言某用户，禁言期间该用户无法发送消息。
+        """修改群成员的群昵称或专属头衔，可以同时改两项。
 
         Args:
             user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            duration(number): 禁言秒数，不填则使用群配置的随机时长，0 表示解除禁言
+            card(string): 新的群昵称，空字符串表示清除；不改就不填
+            title(string): 新的专属头衔，空字符串表示清除；不改就不填
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
-        return await self._tool(
-            "ban",
-            event,
-            lambda call: self.app.moderation.ban(call, seconds(duration)),
-            uid=user_id,
-            auth=need_auth,
-        )
+        if card is None and title is None:
+            return "请至少填写 card 或 title"
+        results = []
+        if card is not None:
+            results.append(
+                await self._tool(
+                    "card",
+                    event,
+                    lambda call: self.app.moderation.card(call, str(card)),
+                    uid=user_id,
+                    auth=need_auth,
+                )
+            )
+        if title is not None:
+            results.append(
+                await self._tool(
+                    "title",
+                    event,
+                    lambda call: self.app.moderation.title(call, str(title)),
+                    uid=user_id,
+                    auth=need_auth,
+                )
+            )
+        return "\n".join(results)
 
-    @filter.llm_tool()
-    async def llm_set_group_card(
+    @filter.llm_tool(name="kick_group_member")
+    async def kick_group_member(
         self,
         event: AstrMessageEvent,
-        target_id: str,
-        target_card: str,
+        user_id: str,
+        block: bool = False,
+    ):
+        """将用户移出当前群聊，可以同时拉黑（危险操作，始终检查当前用户的权限）。
+
+        Args:
+            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
+            block(boolean): True 表示同时加入进群黑名单，之后申请进群会被自动驳回
+        """
+        if flag(block):
+            return await self._tool(
+                "block", event, self.app.moderation.block, uid=user_id
+            )
+        return await self._tool("kick", event, self.app.moderation.kick, uid=user_id)
+
+    @filter.llm_tool(name="manage_essence_message")
+    async def manage_essence_message(
+        self,
+        event: AstrMessageEvent,
+        action: str = "list",
+        message_id: str = "",
         need_auth: bool = True,
     ):
-        """给群聊中某用户设置群昵称。
+        """查看、设置或取消群精华消息（其他平台为置顶）。
 
         Args:
-            target_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            target_card(string): 新的群昵称，空字符串表示清除
+            action(string): list 查看精华列表，set 设为精华，unset 取消精华
+            message_id(string): 要设置或取消的消息 ID，action 为 set 或 unset 时必填
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
-        return await self._tool(
-            "card",
-            event,
-            lambda call: self.app.moderation.card(call, str(target_card)),
-            uid=target_id,
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_group_special_title(
-        self,
-        event: AstrMessageEvent,
-        target_id: str,
-        special_title: str,
-        need_auth: bool = True,
-    ):
-        """给群聊中某用户设置专属头衔。
-
-        Args:
-            target_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            special_title(string): 新头衔，空字符串表示清除
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "title",
-            event,
-            lambda call: self.app.moderation.title(call, str(special_title)),
-            uid=target_id,
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_group_whole_ban(
-        self,
-        event: AstrMessageEvent,
-        enable: bool = True,
-        need_auth: bool = True,
-    ):
-        """开启或关闭全体禁言。
-
-        Args:
-            enable(boolean): True 为开启，False 为关闭
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "whole_ban",
-            event,
-            lambda call: self.app.moderation.whole_ban(call, flag(enable)),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_group_kick(
-        self,
-        event: AstrMessageEvent,
-        target_id: str,
-    ):
-        """将指定用户移出当前群聊（危险操作，始终检查当前用户的权限）。
-
-        Args:
-            target_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-        """
-        return await self._tool(
-            "kick",
-            event,
-            self.app.moderation.kick,
-            uid=target_id,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_group_block(
-        self,
-        event: AstrMessageEvent,
-        target_id: str,
-    ):
-        """将指定用户移出当前群聊并加入黑名单（危险操作，始终检查当前用户的权限）。
-
-        Args:
-            target_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-        """
-        return await self._tool(
-            "block",
-            event,
-            self.app.moderation.block,
-            uid=target_id,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_essence_msg(
-        self,
-        event: AstrMessageEvent,
-        message_id: str,
-        enable: bool = True,
-        need_auth: bool = True,
-    ):
-        """设置或取消指定消息的群精华（其他平台为置顶）。
-
-        Args:
-            message_id(string): 要操作的消息 ID
-            enable(boolean): True 为设置，False 为取消
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
+        try:
+            action = self._action(action, ("list", "set", "unset"))
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action == "list":
+            return await self._tool(
+                "essence_list",
+                event,
+                self.app.moderation.cmd_essence_list,
+                auth=need_auth,
+            )
+        message_id = str(message_id or "").strip()
+        if not message_id:
+            return "失败：请填写 message_id"
+        if not is_ref(message_id):
+            return "失败：消息 ID 格式不对"
         return await self._tool(
             "essence_on",
             event,
-            lambda call: self.app.moderation.essence(
-                call, str(message_id), flag(enable)
-            ),
+            lambda call: self.app.moderation.essence(call, message_id, action == "set"),
             auth=need_auth,
         )
 
-    @filter.llm_tool()
-    async def llm_get_essence_msg_list(
+    @filter.llm_tool(name="set_group_info")
+    async def set_group_info(
         self,
         event: AstrMessageEvent,
+        name: str = "",
+        avatar_url: str = "",
         need_auth: bool = True,
     ):
-        """查看当前群的精华（置顶）消息列表。
+        """修改当前群的群名或群头像，可以同时改两项。
 
         Args:
+            name(string): 新的群名，不改就不填
+            avatar_url(string): 新群头像图片的 http(s) 链接，不改就不填
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
-        return await self._tool(
-            "essence_list",
-            event,
-            self.app.moderation.cmd_essence_list,
-            auth=need_auth,
-        )
+        name, avatar_url = str(name or "").strip(), str(avatar_url or "").strip()
+        if not name and not avatar_url:
+            return "请至少填写 name 或 avatar_url"
+        results = []
+        if name:
+            results.append(
+                await self._tool(
+                    "group_name",
+                    event,
+                    lambda call: self.app.moderation.group_name(call, name),
+                    auth=need_auth,
+                )
+            )
+        if avatar_url:
+            results.append(
+                await self._tool(
+                    "portrait",
+                    event,
+                    lambda call: self.app.moderation.tool_portrait(call, avatar_url),
+                    auth=need_auth,
+                )
+            )
+        return "\n".join(results)
 
-    @filter.llm_tool()
-    async def llm_set_group_name(
+    @filter.llm_tool(name="manage_group_notice")
+    async def manage_group_notice(
         self,
         event: AstrMessageEvent,
-        group_name: str,
-        need_auth: bool = True,
-    ):
-        """设置当前群的群名称。
-
-        Args:
-            group_name(string): 新的群名称
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "group_name",
-            event,
-            lambda call: self.app.moderation.group_name(call, str(group_name)),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_set_group_portrait(
-        self,
-        event: AstrMessageEvent,
-        image_url: str,
-        need_auth: bool = True,
-    ):
-        """设置当前群的群头像。
-
-        Args:
-            image_url(string): 图片的 http(s) 链接
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "portrait",
-            event,
-            lambda call: self.app.moderation.tool_portrait(call, str(image_url)),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_send_group_notice(
-        self,
-        event: AstrMessageEvent,
-        content: str,
+        action: str = "list",
+        content: str = "",
         image_url: str = "",
         need_auth: bool = True,
     ):
-        """发布一条群公告。
+        """查看或发布群公告（没有公告功能的平台为发送并置顶）。
 
         Args:
-            content(string): 公告正文
+            action(string): list 查看公告，send 发布公告
+            content(string): 公告正文，action 为 send 时必填
             image_url(string): 可选，公告图片的 http(s) 链接
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
+        try:
+            action = self._action(action, ("list", "send"))
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action == "list":
+            return await self._tool(
+                "notice_list",
+                event,
+                self.app.moderation.cmd_notice_list,
+                auth=need_auth,
+            )
         return await self._tool(
             "notice_send",
             event,
             lambda call: self.app.moderation.tool_notice(
-                call, str(content), str(image_url or "")
+                call, str(content or ""), str(image_url or "")
             ),
             auth=need_auth,
         )
 
-    @filter.llm_tool()
-    async def llm_get_group_notice(
+    @filter.llm_tool(name="manage_group_file")
+    async def manage_group_file(
         self,
         event: AstrMessageEvent,
-        need_auth: bool = True,
-    ):
-        """查看当前群的群公告。
-
-        Args:
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "notice_list",
-            event,
-            self.app.moderation.cmd_notice_list,
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_upload_group_file(
-        self,
-        event: AstrMessageEvent,
-        url: str,
+        action: str = "view",
         path: str = "",
+        url: str = "",
         need_auth: bool = True,
     ):
-        """把网络文件上传到当前群的群文件。
+        """查看、上传或删除当前群的群文件。
 
         Args:
-            url(string): 文件的 http(s) 下载链接
-            path(string): 保存位置，写 文件名 或 文件夹/文件名，留空则用链接里的文件名
+            action(string): view 查看目录或文件详情，upload 把网络文件上传到群文件，delete 删除文件或文件夹
+            path(string): 文件名、文件夹名或 文件夹/文件名；view 时留空查看根目录，upload 时留空则用链接里的文件名
+            url(string): 要上传的文件的 http(s) 下载链接，action 为 upload 时必填
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
+        try:
+            action = self._action(action, ("view", "upload", "delete"))
+        except OpError as exc:
+            return f"失败：{exc}"
+        path = str(path or "")
+        if action == "view":
+            return await self._tool(
+                "file_view",
+                event,
+                lambda call: self.app.files.view(call, path),
+                auth=need_auth,
+            )
+        if action == "delete":
+            return await self._tool(
+                "file_delete",
+                event,
+                lambda call: self.app.files.delete(call, path),
+                auth=need_auth,
+            )
+        if not str(url or "").strip():
+            return "失败：请填写 url"
         return await self._tool(
             "file_upload",
             event,
-            lambda call: self.app.files.tool_upload(call, str(url), str(path or "")),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_delete_group_file(
-        self,
-        event: AstrMessageEvent,
-        path: str,
-        need_auth: bool = True,
-    ):
-        """删除当前群的群文件或文件夹。
-
-        Args:
-            path(string): 文件名、文件夹名或 文件夹/文件名
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "file_delete",
-            event,
-            lambda call: self.app.files.delete(call, str(path)),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool()
-    async def llm_view_group_file(
-        self,
-        event: AstrMessageEvent,
-        path: str = "",
-        need_auth: bool = True,
-    ):
-        """查看当前群的群文件目录或文件详情。
-
-        Args:
-            path(string): 文件名、文件夹名或 文件夹/文件名，留空查看根目录
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        return await self._tool(
-            "file_view",
-            event,
-            lambda call: self.app.files.view(call, str(path or "")),
+            lambda call: self.app.files.tool_upload(call, str(url).strip(), path),
             auth=need_auth,
         )

@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import random
 import time
-from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
+from .. import clock
 from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
 from ..schema import render
 
@@ -56,13 +56,22 @@ class GreetService:
         if not self._first(event):
             return
         ctx, store = event.ctx, self.app.store
-        if ops.name != "aiocqhttp" and store.is_blocked(
-            ctx.platform_id, ctx.group_id, event.user_id
-        ):
-            # QQ 在申请时就会驳回；其他平台多数没有申请环节，进来后再移出
+        if store.is_blocked(ctx.platform_id, ctx.group_id, event.user_id):
+            # 申请进群时已经驳回；没有申请环节的平台、QQ 被群友邀请进来的，进群后再移出
+            # 黑名单用户不欢迎、不禁言；移出失败（比如机器人不是管理）只记日志
             if "kick" in ops.caps:
-                await ops.kick(ctx, event.user_id, block=True)
-                return
+                try:
+                    await ops.kick(ctx, event.user_id, block=True)
+                    logger.info(
+                        "[群管] 已移出进群的黑名单用户 %s（群 %s）",
+                        event.user_id,
+                        ctx.group_id,
+                    )
+                except OpError as exc:
+                    logger.warning(
+                        "[群管] 移出黑名单用户 %s 失败：%s", event.user_id, exc
+                    )
+            return
         data = store.section(ctx.platform_id, ctx.group_id, "welcome")
         if data["mute_time"] > 0 and "mute" in ops.caps:
             try:
@@ -101,7 +110,7 @@ class GreetService:
             "member_count": info.get("member_count") or "",
             "operator_name": operator or "管理员",
             "operator_id": event.operator_id,
-            "time": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "time": clock.now().strftime("%Y-%m-%d %H:%M"),
         }
 
     async def send(

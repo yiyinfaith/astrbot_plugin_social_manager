@@ -11,6 +11,7 @@ from typing import Any
 import discord
 from astrbot.api.message_components import Image, Plain
 
+from .. import clock
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -20,6 +21,7 @@ from .base import (
     OpError,
     Quote,
     brief,
+    is_id,
     read_media,
 )
 
@@ -71,13 +73,13 @@ class DiscordOps(BaseOps):
         )
 
     def _guild(self, gid: str) -> discord.Guild:
-        guild = self.client.get_guild(int(gid)) if gid.isdigit() else None
+        guild = self.client.get_guild(int(gid)) if is_id(gid) else None
         if guild is None:
             raise OpError("机器人不在这个服务器里")
         return guild
 
     async def _member(self, gid: str, uid: str) -> discord.Member:
-        if not uid.isdigit():
+        if not is_id(uid):
             raise OpError(f"无效的用户 ID：{uid}")
         guild = self._guild(gid)
         member = guild.get_member(int(uid))
@@ -219,7 +221,7 @@ class DiscordOps(BaseOps):
         if channel and channel.permissions_for(guild.me).send_messages:
             return str(channel.id)
         stored = self.store.group(self.platform_id, gid).get("channel_id")
-        if stored and guild.get_channel(int(stored)):
+        if is_id(stored) and guild.get_channel(int(stored)):
             return str(stored)
         rows = await self.channels(gid)
         if not rows:
@@ -295,6 +297,8 @@ class DiscordOps(BaseOps):
         )
 
     async def unblock(self, ctx: Ctx, uid: str) -> None:
+        if not is_id(uid):
+            raise OpError(f"无效的用户 ID：{uid}")
         guild = self._guild(ctx.group_id)
         await self._call(guild.unban(discord.Object(id=int(uid))))
 
@@ -304,7 +308,7 @@ class DiscordOps(BaseOps):
 
     def _partial(self, ctx: Ctx, message_id: str) -> discord.PartialMessage:
         channel = self.client.get_channel(int(ctx.target))
-        if channel is None or not message_id.isdigit():
+        if channel is None or not is_id(message_id):
             raise OpError("找不到这条消息")
         return channel.get_partial_message(int(message_id))
 
@@ -342,7 +346,8 @@ class DiscordOps(BaseOps):
             message = getattr(row, "message", row)
             text = brief(message.content or "[消息]", 80)
             result.append(
-                f"{message.created_at:%Y-%m-%d} {message.author.display_name}：{text}"
+                f"{clock.local(message.created_at.timestamp()):%Y-%m-%d} "
+                f"{message.author.display_name}：{text}"
             )
         return result
 

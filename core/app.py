@@ -15,11 +15,11 @@ from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.permission import PermissionTypeFilter
 from astrbot.core.star.star_handler import star_handlers_registry
 
-from . import args
+from . import args, clock
 from .commands import COMMANDS, Command, available
 from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
-from .platforms.base import Quote
+from .platforms.base import Quote, is_ref
 from .schema import ConfigError
 from .services.curfew import CurfewService
 from .services.files import FileService
@@ -105,7 +105,11 @@ class App:
 
     # ---------- 生命周期 ----------
 
+    def sync_zone(self) -> None:
+        clock.configure(self.context.get_config().get("timezone"))
+
     async def start(self) -> None:
+        self.sync_zone()
         await self.store.open()
         self.refresh_ops()
         self._task = asyncio.create_task(self._loop())
@@ -130,6 +134,7 @@ class App:
     async def _loop(self) -> None:
         while True:
             try:
+                self.sync_zone()
                 self.refresh_ops()
                 await self.curfew.tick()
                 self.guard.prune()
@@ -391,6 +396,8 @@ class App:
         if not available(command, ops.caps_for(ctx)):
             return None, f"当前平台不支持「{command.name}」"
         targets = []
+        if uid and not is_ref(uid):
+            return None, "用户 ID 格式不对"
         if uid:
             targets = [Target(uid, await self.name_of(ops, ctx, uid))]
         if self.store.settings()["llm_auth"]:
@@ -398,8 +405,9 @@ class App:
         sender = str(event.get_sender_id())
         level = await self.level(ops, ctx, event, sender)
         if not auth:
-            # 机器人自主操作不看发言者身份，但机器人管不动的人依然管不动
-            level = Level.SUPERUSER
+            # 机器人自主操作不看发言者身份，按群主处理：机器人管不动的人、
+            # 机器人管理员（超管）依然不能动，否则群友可以诱导它对超管下手
+            level = Level.OWNER
         call = Call(command, event, ops, ctx, "", targets, None, level)
         reason = await self.check(command, ops, ctx, event, targets, level)
         return (None, reason) if reason else (call, "")

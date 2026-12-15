@@ -110,7 +110,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "whole_ban": ("全禁", "管理员"),
     "set_group_card": ("改名", "管理员"),
     "set_group_special_title": ("改头衔", "管理员"),
-    "set_group_special_title_me": ("申请头衔", "成员"),
+    "set_group_special_title_me": ("我要头衔", "成员"),
     "set_group_kick": ("踢了", "管理员"),
     "set_group_block": ("群拉黑", "管理员"),
     "admin": ("上管 / 下管", "群主"),
@@ -158,7 +158,7 @@ def default_section(section: str) -> dict[str, Any]:
 
 def parse_range(value: Any) -> tuple[int, int]:
     """解析 `30~300` 这样的随机禁言范围。"""
-    m = re.fullmatch(r"\s*(\d+)\s*(?:[~～\-]\s*(\d+)\s*)?", str(value))
+    m = re.fullmatch(r"\s*(\d{1,9})\s*(?:[~～\-]\s*(\d{1,9})\s*)?", str(value))
     if not m:
         raise ConfigError("随机禁言范围格式应为 30~300")
     low = int(m.group(1))
@@ -194,7 +194,7 @@ def clean_value(field: Field, value: Any) -> Any:
             raise ConfigError(f"{field.label}应为整数")
         try:
             number = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             raise ConfigError(f"{field.label}应为整数") from None
         if not field.low <= number <= field.high:
             raise ConfigError(f"{field.label}应在 {field.low}～{field.high} 之间")
