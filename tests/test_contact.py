@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -11,6 +10,9 @@ from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, SUPER, at, main, reply
 from test_web_and_tools import post
 
 contact = main.App.__init__.__globals__["ContactService"].__init__.__globals__
+onebot = importlib.import_module(
+    main.__name__.replace(".main", ".core.platforms.onebot")
+)
 qqpacket = importlib.import_module(
     main.__name__.replace(".main", ".core.platforms.qqpacket")
 )
@@ -22,6 +24,7 @@ FRIEND = "555"
 def no_delay(monkeypatch):
     monkeypatch.setitem(contact, "LEAVE_DELAY", 0)
     monkeypatch.setitem(contact, "GREET_DELAY", 0)
+    monkeypatch.setattr(onebot, "REMARK_DELAY", 0)
 
 
 @pytest.fixture
@@ -85,11 +88,7 @@ async def joined(bot, uid=FRIEND, gid="200"):
 
 
 def private(bot, uid=SUPER):
-    return [
-        c["message"] if isinstance(c["message"], str) else json.dumps(c["message"])
-        for c in bot.qq.named("send_private_msg")
-        if str(c["user_id"]) == uid
-    ]
+    return bot.private_texts(uid)
 
 
 async def save(bot, section, **config):
@@ -107,12 +106,12 @@ async def test_friend_request_is_reviewed_in_private(bot, qq):
 
     await save(bot, "audit", greet="很高兴认识你")
     mid = bot.remember(BOT, notice)
-    text = await bot.say(SUPER, reply(mid), "/批准 老朋友", group="")
+    text = await bot.say(SUPER, reply(mid), "/同意 老朋友", group="")
     assert "已同意 阿福（555）的好友申请" in text and "老朋友" in text
     assert qq.named("set_friend_add_request")[0]["approve"] is True
     assert qq.named("set_friend_remark")[0]["remark"] == "老朋友"
     assert "很高兴认识你" in private(bot, FRIEND)
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
 
 async def test_quoted_notice_selects_the_request(bot, qq):
@@ -139,7 +138,7 @@ async def test_nickname_cannot_fake_another_notice(bot, qq):
             ]
         ),
     )
-    assert "（556）" in await bot.say(SUPER, reply(mid), "/驳回", group="")
+    assert "（556）" in await bot.say(SUPER, reply(mid), "/拒绝", group="")
 
 
 async def test_reject_blocks_and_is_remembered(bot, qq):
@@ -187,13 +186,13 @@ async def test_audit_group(bot, qq):
     (notice,) = bot.group_texts()
     assert not private(bot)
     mid = bot.remember(BOT, notice)
-    assert "只有审批员" in await bot.say(ADMIN, reply(mid), "/批准")
+    assert "只有审批员" in await bot.say(ADMIN, reply(mid), "/同意")
     assert not qq.named("set_friend_add_request")
-    assert "已同意" in await bot.say(OTHER, reply(mid), "/批准")
+    assert "已同意" in await bot.say(OTHER, reply(mid), "/同意")
     # 进群申请仍按指令权限
     await bot.request("777", flag="j1")
     mid = bot.remember(BOT, bot.group_texts()[0])
-    assert "权限" in await bot.say(OTHER, reply(mid), "/批准")
+    assert "权限" in await bot.say(OTHER, reply(mid), "/同意")
 
 
 async def test_audit_group_failure_falls_back_to_private(bot, qq):
@@ -234,11 +233,11 @@ async def test_stale_request_is_reported(bot, qq):
     await friend(bot)
     mid = bot.remember(BOT, private(bot)[0])
     qq.fail["set_friend_add_request"] = "申请不存在"
-    assert "失败：" in await bot.say(SUPER, reply(mid), "/批准", group="")
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert "失败：" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
     await friend(bot, "5", "fr9")
     mid = bot.remember(BOT, private(bot)[0])
-    assert await bot.say(SUPER, reply(mid), "/批准", group="") == "已经是好友了"
+    assert await bot.say(SUPER, reply(mid), "/同意", group="") == "已经是好友了"
 
 
 # ---------- 群邀请 ----------
@@ -252,7 +251,7 @@ async def test_invite_survives_missing_group_info(bot, qq):
     assert "审批通过后" in private(bot, FRIEND)[0]
     assert "900" not in bot.app.store.groups("qq")
     mid = bot.remember(BOT, notice)
-    assert "已同意" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert "已同意" in await bot.say(SUPER, reply(mid), "/同意", group="")
     call = qq.named("set_group_add_request")[0]
     assert (call["sub_type"], call["approve"]) == ("invite", True)
 
@@ -300,7 +299,7 @@ async def test_approved_invite_is_trusted(bot, qq):
     await save(bot, "alert", min_size=50)
     await invite(bot, gid="200")
     mid = bot.remember(BOT, private(bot)[0])
-    await bot.say(SUPER, reply(mid), "/批准", group="")
+    await bot.say(SUPER, reply(mid), "/同意", group="")
     await joined(bot)
     assert not qq.named("set_group_leave")
     bot.app.contact._seen.clear()
@@ -502,7 +501,7 @@ async def test_account_page(bot, qq):
     result = await post(bot, "account/request", **scope, flag="fr9", action="ignore")
     assert result["message"] == "已忽略" and not result["requests"]
     assert len(qq.calls) == before
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/批准", group="")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
     saved = await post(bot, "account/blacklist", **scope, kind="groups", users=["900"])
     assert saved["blocked"]["groups"][0]["id"] == "900"

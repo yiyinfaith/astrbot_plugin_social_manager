@@ -1,6 +1,6 @@
 // 社交管理页面入口：导航、群聊与私聊列表、其他管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-5";
+import { Editor } from "./editor.js?v=1.0.0-6";
 import { LOGOS } from "./logos.js?v=1.0.0";
 import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-3";
 
@@ -670,7 +670,7 @@ function drawRequests(root, requests, changed) {
           disabled: !online,
           onclick: async () => {
             const target = item.kind === "invite" ? `群 ${where}` : who;
-            const effect = { join: "以后申请进这个群会自动驳回", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
+            const effect = { join: "以后申请进这个群会自动拒绝", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
             if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject");
           },
         });

@@ -20,7 +20,7 @@ NOTICE_HEAD = "【进群申请】"
 FROM_GROUP = "来自群："
 # 接在通知标题后面
 FILTERED = "被 QQ 拦下"
-HOW_TO = "引用本条发送「批准」「驳回 理由」或「拉黑」"
+HOW_TO = "引用本条发送「同意」「拒绝 理由」或「拉黑」"
 
 
 class JoinService:
@@ -65,7 +65,7 @@ class JoinService:
         self._seen = {k: v for k, v in self._seen.items() if now - v[0] < DEDUP_SECONDS}
         key = (ctx.platform_id, ctx.group_id, event.user_id)
         if seen := self._seen.get(key):
-            # 群里其他机器人收到的同一条，或协议端重复上报；被驳回后马上重新申请的不算
+            # 群里其他机器人收到的同一条，或协议端重复上报；被拒绝后马上重新申请的不算
             if seen[1] != ctx.self_id or seen[2] == event.flag:
                 return
         self._seen[key] = (now, ctx.self_id, event.flag)
@@ -81,7 +81,7 @@ class JoinService:
         if store.is_blocked(ctx.platform_id, ctx.group_id, event.user_id):
             await ops.handle_request(ctx, request, False, "黑名单用户")
             logger.info(
-                "[社交] 已驳回黑名单用户 %s 申请进群 %s", event.user_id, ctx.group_id
+                "[社交] 已拒绝黑名单用户 %s 申请进群 %s", event.user_id, ctx.group_id
             )
             return
         data = store.section(ctx.platform_id, ctx.group_id, "join")
@@ -106,7 +106,7 @@ class JoinService:
             await store.save_request(ctx.platform_id, event.flag, ctx.group_id, request)
             lines.append(HOW_TO)
         else:
-            verb = "批准" if approve else "驳回"
+            verb = "同意" if approve else "拒绝"
             try:
                 await ops.handle_request(ctx, request, approve, reason)
                 lines.append(f"自动{verb}：{reason}")

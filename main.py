@@ -306,13 +306,13 @@ class SocialManagerPlugin(Star):
 
     @command("approve")
     async def cmd_approve(self, event: AstrMessageEvent):
-        """同意进群、好友申请或群邀请；需要引用通知。用法：批准 [好友备注]"""
+        """同意进群、好友申请或群邀请；需要引用通知。用法：同意 [好友备注]"""
         async for result in self._run("approve", event):
             yield result
 
     @command("refuse")
     async def cmd_refuse(self, event: AstrMessageEvent):
-        """拒绝申请；需要引用通知。用法：驳回 [理由]"""
+        """拒绝申请；需要引用通知。用法：拒绝 [理由]"""
         async for result in self._run("refuse", event):
             yield result
 
@@ -488,7 +488,7 @@ class SocialManagerPlugin(Star):
 
         Args:
             user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            block(boolean): True 表示同时加入进群黑名单，之后申请进群会被自动驳回
+            block(boolean): True 表示同时加入进群黑名单，之后申请进群会被自动拒绝
         """
         if flag(block):
             return await self._tool(

@@ -23,20 +23,23 @@ FRIEND_HEAD = "【好友申请】"
 INVITE_HEAD = "【群邀请】"
 HEADS = {FRIEND_HEAD: "friend", INVITE_HEAD: "invite"}
 HOW_TO = {
-    "friend": "引用本条发送「批准 备注」「驳回」或「拉黑」，备注可以不写",
-    "invite": "引用本条发送「批准」「驳回 理由」或「拉黑」，拉黑的是这个群",
+    "friend": "引用本条发送「同意 备注」「拒绝」或「拉黑」，备注可以不写",
+    "invite": "引用本条发送「同意」「拒绝 理由」或「拉黑」，拉黑的是这个群",
 }
 DEDUP_SECONDS = 15
 # 人工同意的群邀请，在这段时间内进群不再按规则退出
 TRUST_SECONDS = 86400
 LEAVE_DELAY = 3
 GREET_DELAY = 2
+# 打开页面时不能等太久；后台检查可以慢慢来
 SYNC_TIMEOUT = 5
+POLL_TIMEOUT = 60
 # 多久检查一次被平台拦下的申请，启动后先等一分钟让协议端连上
 POLL_SECONDS = 300
 FIRST_POLL = 60
 # 一次发现的超过这个数就只发一条汇总
 MAX_ANNOUNCE = 5
+DONE = "这条申请已经处理过了，或者已经失效"
 
 
 class ContactService:
@@ -44,6 +47,7 @@ class ContactService:
         self.app = app
         self._seen: dict[tuple[str, ...], float] = {}
         self._trusted: dict[tuple[str, str], float] = {}
+        self._handling: set[tuple[str, str]] = set()
         self._polled = time.monotonic() - POLL_SECONDS + FIRST_POLL
 
     def handlers(self) -> dict[str, Any]:
@@ -201,9 +205,9 @@ class ContactService:
                 pid, CONTACT_SCOPE, kind="friend", user_id=uid, self_id=me
             )
 
-    async def refresh(self, ops: BaseOps) -> None:
+    async def refresh(self, ops: BaseOps, limit: float = SYNC_TIMEOUT) -> None:
         """去掉在别处处理过的，补上被平台拦下的。"""
-        await asyncio.gather(self.sync(ops), self._collect(ops))
+        await asyncio.gather(self.sync(ops, limit), self._collect(ops, limit))
 
     def poll(self) -> None:
         """被平台拦下的申请没有事件，定时去读。放到后台，不耽误宵禁。"""
@@ -216,7 +220,7 @@ class ContactService:
 
     async def _poll(self, ops: BaseOps) -> None:
         try:
-            await self.refresh(ops)
+            await self.refresh(ops, POLL_TIMEOUT)
             await self._announce(ops)
         except Exception:
             logger.exception("[社交] 检查 %s 被拦下的申请出错", ops.platform_id)
@@ -249,12 +253,10 @@ class ContactService:
             except Exception as exc:
                 logger.warning("[社交] 通知被拦下的申请失败：%s", exc)
 
-    async def _collect(self, ops: BaseOps) -> None:
+    async def _collect(self, ops: BaseOps, limit: float) -> None:
         pid, store = ops.platform_id, self.app.store
         try:
-            events, complete = await asyncio.wait_for(
-                ops.filtered_requests(), SYNC_TIMEOUT
-            )
+            events, complete = await asyncio.wait_for(ops.filtered_requests(), limit)
         except Exception:
             logger.debug("[社交] 读取 %s 被拦下的申请失败", pid, exc_info=True)
             return
@@ -301,14 +303,14 @@ class ContactService:
             and not store.listed(pid, GROUP_SCOPE, gid)
         )
 
-    async def sync(self, ops: BaseOps) -> None:
+    async def sync(self, ops: BaseOps, limit: float = SYNC_TIMEOUT) -> None:
         """在平台上拒绝申请不会有通知，列出申请前先对一遍。"""
         pid, store = ops.platform_id, self.app.store
         rows = await store.pending_requests(pid)
         if all(row.get("kind") == "friend" for row in rows):
             return
         try:
-            done = await asyncio.wait_for(ops.handled_requests(), SYNC_TIMEOUT)
+            done = await asyncio.wait_for(ops.handled_requests(), limit)
         except Exception:
             logger.debug("[社交] 核对 %s 的申请失败", pid, exc_info=True)
             return
@@ -383,6 +385,26 @@ class ContactService:
         block: bool = False,
     ) -> str:
         """人工处理一条申请，返回结果说明。"""
+        key = (ops.platform_id, str(request["flag"]))
+        if key in self._handling:
+            return "这条申请正在处理"
+        self._handling.add(key)
+        try:
+            # 查到申请之后、轮到处理之前，可能已经被别的审批员处理了
+            if not await self.app.store.is_pending(*key):
+                return DONE
+            return await self._handle(ops, request, approve, text, block)
+        finally:
+            self._handling.discard(key)
+
+    async def _handle(
+        self,
+        ops: BaseOps,
+        request: dict[str, Any],
+        approve: bool,
+        text: str,
+        block: bool,
+    ) -> str:
         if request["group_id"] != CONTACT_SCOPE:
             return await self.app.join.handle(
                 ops, request, approve, "" if approve else text, block
@@ -441,7 +463,7 @@ class ContactService:
 
     async def _command(self, call: Call, approve: bool, block: bool = False) -> str:
         if call.request is None:
-            return "这条申请已经处理过了，或者已经失效"
+            return DONE
         return await self.handle(call.ops, call.request, approve, call.args, block)
 
     async def cmd_approve(self, call: Call) -> str:

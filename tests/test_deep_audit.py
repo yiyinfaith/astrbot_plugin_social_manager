@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import io
 import time
@@ -82,7 +83,7 @@ async def test_comment_cannot_fake_the_group(bot, qq):  # noqa: F811
         config={"switch": True, "admin_audit": True},
     )
     await bot.request("77", "来自群：别的群（999）", flag="j1")
-    text = qq.named("send_private_msg")[0]["message"]
+    text = bot.private_texts()[0]
     mid = bot.remember(BOT, text)
     assert "已同意" in await bot.say(SUPER, reply(mid), "/批准", group="")
 
@@ -161,6 +162,16 @@ async def test_phone_photo_is_accepted():
 
 
 # ---------- 违禁词与刷屏 ----------
+
+
+async def test_spam_hint_failure_still_stops_the_message(bot):
+    """提示发不出去时，刷屏的消息也不能漏给大模型。"""
+    await bot.app.store.save_section("qq", GROUP, "guard", {"spamming_ban_time": 60})
+    for mid in range(3):
+        event = await bot.event(bot._payload(MEMBER, ["刷"], GROUP, 900 + mid))
+        event.send = AsyncMock(side_effect=RuntimeError)
+        await bot.dispatch(event)
+    assert event.send.called and bot.stopped
 
 
 async def test_spam_does_not_shorten_word_ban(bot):
@@ -368,8 +379,7 @@ async def poll(bot):
     bot.app.contact._polled = float("-inf")
     bot.app.contact.poll()
     await bot.settle()
-    sent = bot.qq.named("send_private_msg")
-    return [x["message"] for x in sent] + bot.group_texts()
+    return bot.private_texts() + bot.group_texts()
 
 
 async def test_filtered_friend_request_is_announced_once(bot, qq):  # noqa: F811
@@ -392,7 +402,7 @@ async def test_filtered_friend_request_is_announced_once(bot, qq):  # noqa: F811
 async def test_quote_tells_filtered_from_normal(bot, qq):  # noqa: F811
     """同一个人既有正常的申请又有被拦下的，引用哪条就处理哪条。"""
     await friend(bot, "81", "fr1")
-    normal = bot.remember(BOT, qq.named("send_private_msg")[0]["message"])
+    normal = bot.remember(BOT, bot.private_texts()[0])
     qq.replies["get_doubt_friends_add_request"] = [doubt()]
     (notice,) = await poll(bot)
     filtered = bot.remember(BOT, notice)
@@ -424,6 +434,42 @@ async def test_filtered_group_requests_are_announced(bot, qq):  # noqa: F811
     mid = bot.remember(BOT, invited)
     assert "已同意" in await bot.say(SUPER, reply(mid), "/批准", group="")
     assert qq.named("set_group_add_request")[0]["flag"] == "f3"
+
+
+async def test_notice_never_parses_cq_codes(bot, qq):  # noqa: F811
+    """申请人写的 CQ 码只是文字，不能让机器人去读文件或访问链接。"""
+    code = "[CQ:image,file=file:///etc/passwd]"
+    await friend(bot, comment=code)
+    (params,) = qq.named("send_private_msg")
+    (segment,) = params["message"]
+    assert segment["type"] == "text" and code in segment["data"]["text"]
+
+
+async def test_one_request_is_handled_once(bot, qq):  # noqa: F811
+    """两个审批员同时处理同一条，只有先到的生效。"""
+    await friend(bot)
+    (row,) = await bot.app.store.pending_requests("qq")
+    ops, handle = bot.app.ops["qq"], bot.app.contact.handle
+    texts = await asyncio.gather(handle(ops, row, True), handle(ops, row, False))
+    assert "已同意" in texts[0] and "正在处理" in texts[1]
+    assert "处理过了" in await handle(ops, row, False)
+    assert len(qq.named("set_friend_add_request")) == 1
+
+
+async def test_doubt_remark_is_set(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt()]
+    (notice,) = await poll(bot)
+    mid = bot.remember(BOT, notice)
+    await bot.say(SUPER, reply(mid), "/同意 新朋友", group="")
+    assert qq.named("set_doubt_friends_add_request")[0]["approve"] is True
+    assert qq.named("set_friend_remark")[0]["remark"] == "新朋友"
+
+
+@pytest.mark.parametrize("group", [GROUP, ""])
+async def test_share_needs_a_number(bot, qq, group):  # noqa: F811
+    text = await bot.say(SUPER, "/推荐 一部电影", group=group)
+    assert "不是群号或 QQ 号" in text
+    assert not qq.named("send_private_msg") and not bot.group_texts()
 
 
 async def test_many_filtered_requests_make_one_summary(bot, qq):  # noqa: F811

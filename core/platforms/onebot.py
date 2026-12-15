@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 import time
@@ -36,6 +37,7 @@ from .base import (
 
 # 一次最多读取的可疑好友申请
 MAX_DOUBT = 50
+REMARK_DELAY = 2
 
 
 def _items(data: Any, *keys: str) -> list[dict]:
@@ -276,7 +278,7 @@ class OneBotOps(BaseOps):
         if not isinstance(info, dict):
             return "", None
         nickname = str(info.get("nickname") or info.get("nick") or "")
-        # 等级隐藏或协议端没取到时是 0，不能当成真的 0 级去驳回
+        # 等级隐藏或协议端没取到时是 0，不能当成真的 0 级去拒绝
         level = (
             0
             if info.get("isHideQQLevel")
@@ -717,6 +719,9 @@ class OneBotOps(BaseOps):
                 remark=text if approve else "",
             )
         if approve and text:
+            if request.get("doubt"):
+                # 上面的接口不带备注，而刚通过时好友关系还没同步，马上设会失败
+                await asyncio.sleep(REMARK_DELAY)
             # 有的协议端会忽略上面的备注，再单独设一次
             try:
                 await self.call(
@@ -729,6 +734,8 @@ class OneBotOps(BaseOps):
                 logger.info("[社交] 设置好友备注未成功：%s", exc)
 
     async def share(self, ctx: Ctx, to_user: str, kind: str, target: str) -> None:
+        if not is_id(target):
+            raise OpError(f"「{brief(target, 30)}」不是群号或 QQ 号")
         data = {"type": "qq" if kind == "user" else "group", "id": target}
         await self._send_to(
             ctx, to_user, "msg", message=[{"type": "contact", "data": data}]
@@ -905,7 +912,8 @@ class OneBotOps(BaseOps):
                     Ctx(self.platform_id, "", "", self_id),
                     "send_private_msg",
                     user_id=self._uid(uid),
-                    message=text,
+                    # 通知里有申请人填写的内容，传字符串会把其中的 CQ 码当真
+                    message=[{"type": "text", "data": {"text": text}}],
                 )
                 return
             except OpError as exc:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -281,6 +282,16 @@ class Harness:
                 }
             )
         )
+
+    def private_texts(self, uid: str = "") -> list[str]:
+        """发出的私聊；含有非文字内容的给出 JSON。"""
+        return [
+            "".join(seg["data"]["text"] for seg in params["message"])
+            if all(seg["type"] == "text" for seg in params["message"])
+            else json.dumps(params["message"])
+            for params in self.qq.named("send_private_msg")
+            if uid in ("", str(params["user_id"]))
+        ]
 
     def group_texts(self) -> list[str]:
         """协议端收到的群消息（主动发送），图片记为 [图片]。"""

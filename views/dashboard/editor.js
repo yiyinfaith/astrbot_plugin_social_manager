@@ -76,7 +76,7 @@ const CARD_INFO = {
   leave: ["主动退群", "成员自己退出时发送"],
   kick: ["被踢出群", "成员被管理员移出时发送"],
   join: ["进群审核", "收到进群申请时自动判断，判断不了的发通知等人处理"],
-  blacklist: ["进群黑名单", "名单里的人申请进群会被驳回，不受审核开关影响；没有申请环节的平台会在进群后移出"],
+  blacklist: ["进群黑名单", "名单里的人申请进群会被拒绝，不受审核开关影响；没有申请环节的平台会在进群后移出"],
   guard: ["违禁与刷屏", "对成员的发言生效，管理员不受限制"],
   curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天；群里发「开启宵禁」「关闭宵禁」可以立即开始或解除"],
   vote: ["禁言", "「禁言」指令不写时长时的随机范围"],
@@ -506,11 +506,11 @@ export class Editor {
       row("自动审核", "关闭后除黑名单外不做任何处理", toggle(data.switch, set("switch"), "自动审核")),
       row("通知发给机器人管理员", "开启后审核通知私聊发给管理员，不在群里发", toggle(data.admin_audit, set("admin_audit"), "通知发给机器人管理员")),
       this.platform.name === "aiocqhttp" &&
-        row("QQ 等级门槛", "低于这个等级自动驳回，0 为不限制", number(data.min_level, set("min_level"), { max: 1000, label: "QQ 等级门槛", suffix: "级" })),
+        row("QQ 等级门槛", "低于这个等级自动拒绝，0 为不限制", number(data.min_level, set("min_level"), { max: 1000, label: "QQ 等级门槛", suffix: "级" })),
       row("最大尝试次数", "同一个人没命中白词的申请达到次数后拉黑，0 为不限制", number(data.max_time, set("max_time"), { max: 100, label: "最大尝试次数", suffix: "次" })),
       row("白词", "申请里包含任意一个就自动通过", tags(data.accept_words, set("accept_words"), { label: "白词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
-      row("没命中白词就驳回", "关闭时，没命中的申请会等人处理", toggle(data.no_match_reject, set("no_match_reject"), "没命中白词就驳回")),
-      row("黑词", "申请里包含任意一个就自动驳回", tags(data.reject_words, set("reject_words"), { label: "黑词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
+      row("没命中白词就拒绝", "关闭时，没命中的申请会等人处理", toggle(data.no_match_reject, set("no_match_reject"), "没命中白词就拒绝")),
+      row("黑词", "申请里包含任意一个就自动拒绝", tags(data.reject_words, set("reject_words"), { label: "黑词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
       row("命中黑词就拉黑", null, toggle(data.reject_word_block, set("reject_word_block"), "命中黑词就拉黑")),
     ];
   }
@@ -564,7 +564,7 @@ export class Editor {
     const greet = h("textarea", { class: "input", rows: 2, maxlength: 2000, placeholder: "留空则不发送", "aria-label": "加好友后发送的消息", oninput: () => set("greet")(greet.value) });
     greet.value = data.greet;
     return [
-      row("好友申请", "人工审核会发通知给审批员，引用通知发「批准」「驳回」或「拉黑」", select(modes, data.friend, set("friend"), { label: "好友申请", width: 140 })),
+      row("好友申请", "人工审核会发通知给审批员，引用通知发「同意」「拒绝」或「拉黑」", select(modes, data.friend, set("friend"), { label: "好友申请", width: 140 })),
       row("群邀请", "有人邀请机器人进群时", select(modes, data.invite, set("invite"), { label: "群邀请", width: 140 })),
       row("审批群", "填群号后通知都发到这个群，机器人要在群里", h("span", { class: "with-suffix", style: "--w:200px" }, group)),
       row("审批员", "能处理好友申请和群邀请；机器人管理员始终是审批员，不用填", tags(data.users, set("users"), { label: "审批员", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
@@ -585,7 +585,7 @@ export class Editor {
           "div",
           { class: "perm-group" },
           h("h4", {}, "自动退群"),
-          h("p", { class: "config-hint" }, "数值填 0 表示不限制。审批员拉进去的、人工批准过的群不受进群规则影响。"),
+          h("p", { class: "config-hint" }, "数值填 0 表示不限制。审批员拉进去的、人工同意过的群不受进群规则影响。"),
         ),
       leave && row("最少群人数", "进群时人数少于这个值就退出", number(data.min_size, set("min_size"), { max: 100000, label: "最少群人数", suffix: "人" })),
       leave && row("最多群人数", "进群时人数超过这个值就退出", number(data.max_size, set("max_size"), { max: 100000, label: "最多群人数", suffix: "人" })),
@@ -705,7 +705,7 @@ export class Editor {
     return [
       h("p", { class: "notice" }, "这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
       usable.map((c) => row(c.label, c.desc, toggle(data.allow.includes(c.key), flip(c.key), c.label))),
-      h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「批准」「驳回」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
+      h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「同意」「拒绝」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
     ];
   }
 

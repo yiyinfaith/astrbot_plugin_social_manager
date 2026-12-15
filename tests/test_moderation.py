@@ -184,7 +184,7 @@ async def test_every_command_survives_bare_call(bot):
 
 async def test_private_chat(bot):
     assert "群里" in await bot.say(MEMBER, "/禁言 60", group="")
-    assert "请引用" in await bot.say(SUPER, "/批准", group="")
+    assert "请引用" in await bot.say(SUPER, "/同意", group="")
     await bot.say(MEMBER, "/社交帮助", group="")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
 
@@ -194,4 +194,4 @@ async def test_webchat_gets_an_answer(bot, monkeypatch):
     monkeypatch.setattr(bot.app, "ops_for", lambda event: None)
     await bot.say(MEMBER, "/社交帮助", group="")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
-    assert "群里" in await bot.say(SUPER, "/批准", group="")
+    assert "群里" in await bot.say(SUPER, "/同意", group="")

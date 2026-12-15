@@ -640,6 +640,10 @@ class Store:
             for flag, g, raw, created in rows
         ]
 
+    async def is_pending(self, pid: str, flag: str) -> bool:
+        sql = "SELECT 1 FROM requests WHERE platform_id=? AND flag=? AND status=''"
+        return bool(await self._rows(sql, (pid, flag)))
+
     async def settle_requests(self, pid: str, gid: str, **fields: Any) -> None:
         """关掉字段都相符的待处理申请：已经有了新的，或者在别处处理过了。"""
         for row in await self.pending_requests(pid, gid):

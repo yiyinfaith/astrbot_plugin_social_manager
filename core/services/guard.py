@@ -75,6 +75,8 @@ class GuardService:
         level = await self.app.cached_level(ops, ctx, event, uid)
         if level <= Level.ADMIN:
             return
+        # 命中后不再交给其他插件和大模型处理
+        event.stop_event()
         if word:
             await self._punish_word(ops, ctx, event, uid, data, word)
         if spam:
@@ -83,8 +85,6 @@ class GuardService:
             if word:
                 seconds = max(seconds, data["word_ban_time"])
             await self._punish_spam(ops, ctx, event, uid, seconds)
-        # 命中后不再交给其他插件和大模型处理
-        event.stop_event()
 
     def match(self, data: dict[str, Any], text: str) -> str | None:
         if not text:
@@ -149,11 +149,11 @@ class GuardService:
             logger.warning("[社交] 刷屏禁言失败：%s", exc)
             return
         name = event.get_sender_name() or uid
-        await event.send(
-            event.plain_result(
-                f"检测到 {name} 刷屏，已禁言 {args.format_duration(seconds)}"
-            )
-        )
+        text = f"检测到 {name} 刷屏，已禁言 {args.format_duration(seconds)}"
+        try:
+            await event.send(event.plain_result(text))
+        except Exception as exc:
+            logger.warning("[社交] 刷屏提示发送失败：%s", exc)
 
     def prune(self) -> None:
         now = time.monotonic()

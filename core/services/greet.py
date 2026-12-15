@@ -57,7 +57,7 @@ class GreetService:
             return
         ctx, store = event.ctx, self.app.store
         if store.is_blocked(ctx.platform_id, ctx.group_id, event.user_id):
-            # 申请进群时已经驳回；没有申请环节的平台、QQ 被群友邀请进来的，进群后再移出
+            # 申请进群时已经拒绝；没有申请环节的平台、QQ 被群友邀请进来的，进群后再移出
             # 黑名单用户不欢迎、不禁言；移出失败（比如机器人不是管理）只记日志
             if "kick" in ops.caps:
                 try:
