@@ -499,7 +499,7 @@ const PANELS = [
     caps: ["join_request", "contact_request"],
     load: async (pid) => (await api("account/requests", { platform_id: pid })).requests,
     count: (requests) => requests.length,
-    sub: (requests) => (requests.length ? "进群、好友和群邀请" : "没有新的申请"),
+    sub: (requests) => (requests.length ? "等待处理" : "没有新的申请"),
     draw: drawRequests,
   },
 ];
@@ -508,7 +508,7 @@ function renderOthers() {
   if (!state.meta.platforms.length) return noPlatform();
   const list = h("div", { class: "group-list" });
   const detail = h("div", { class: "detail" });
-  const bench = h("div", { class: "workbench" }, h("aside", { class: "card list-panel panel-nav" }, list), detail);
+  const bench = h("div", { class: "workbench narrow" }, h("aside", { class: "card list-panel panel-nav" }, list), detail);
   const data = new Map();
   let panels = [];
   let current = "";
@@ -635,7 +635,7 @@ function drawRequests(root, requests, changed) {
       ...requests.map((item) => {
         const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
         const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
-        const approve = button("批准", {
+        const approve = button("同意", {
           kind: "tonal",
           small: true,
           disabled: !online,
@@ -645,14 +645,19 @@ function drawRequests(root, requests, changed) {
             if (remark !== null) await send(approve, item, "approve", remark);
           },
         });
-        const refuse = button("驳回", {
+        const refuse = button("拒绝", {
           small: true,
           disabled: !online,
           onclick: async () => {
             // 好友申请的接口不支持附带理由
-            const reason = item.kind === "friend" ? "" : await ask("驳回申请", "理由，可以不写", "驳回");
+            const reason = item.kind === "friend" ? "" : await ask("拒绝申请", "理由，可以不写", "拒绝");
             if (reason !== null) await send(refuse, item, "refuse", reason);
           },
+        });
+        const ignore = button("忽略", {
+          small: true,
+          title: "只从这里移除，不同意也不拒绝，对方不会收到结果",
+          onclick: () => send(ignore, item, "ignore"),
         });
         const reject = button("拉黑", {
           small: true,
@@ -673,7 +678,7 @@ function drawRequests(root, requests, changed) {
             h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), who),
             h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, timeText(item.time)].filter(Boolean).join(" · ")),
           ),
-          h("div", { class: "contact-actions" }, approve, refuse, reject),
+          h("div", { class: "contact-actions" }, approve, refuse, ignore, reject),
         );
       }),
     );

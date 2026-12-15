@@ -1273,6 +1273,12 @@ textarea.input {
   padding-top: 8px;
 }
 
+@media (min-width: 861px) {
+  .workbench.narrow {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+}
+
 .bench-empty {
   grid-column: 1 / -1;
 }

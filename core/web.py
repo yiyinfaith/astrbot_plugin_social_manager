@@ -526,16 +526,21 @@ class WebApi:
         return {"requests": await self._requests(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, ops = self._account_ops(body)
+        pid, _, _ = self._scope(body)
         action = str(body.get("action") or "")
-        if action not in ("approve", "refuse", "reject"):
+        if action not in ("approve", "refuse", "reject", "ignore"):
             raise ConfigError("未知的操作")
         flag = str(body.get("flag") or "")
         rows = await self.app.store.pending_requests(pid)
         request_row = next((r for r in rows if r["flag"] == flag), None)
         if request_row is None:
             message = "这条申请已经处理过了"
+        elif action == "ignore":
+            # 只从列表移除，不回应平台，所以平台离线时也能用
+            await self.app.store.close_request(pid, flag, "ignored")
+            message = "已忽略"
         else:
+            _, ops = self._account_ops(body)
             message = await asyncio.wait_for(
                 self.app.contact.handle(
                     ops,

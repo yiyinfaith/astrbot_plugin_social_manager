@@ -479,6 +479,14 @@ async def test_account_page(bot, qq):
     result = await post(bot, "account/request", **scope, flag="j1", action="reject")
     assert "拉黑" in result["message"] and not result["requests"]
 
+    # 忽略只移除记录，不回应平台
+    await friend(bot, flag="fr9")
+    before = len(qq.calls)
+    result = await post(bot, "account/request", **scope, flag="fr9", action="ignore")
+    assert result["message"] == "已忽略" and not result["requests"]
+    assert len(qq.calls) == before
+    assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
+
     saved = await post(bot, "account/blacklist", **scope, kind="groups", users=["900"])
     assert saved["blocked"]["groups"][0]["id"] == "900"
     assert (await post(bot, "account/blacklist", **scope, kind="x"))[
