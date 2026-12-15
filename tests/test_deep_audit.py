@@ -236,3 +236,37 @@ async def test_telegram_mention_in_caption(store):  # noqa: F811
         get_messages=lambda: [],
     )
     assert await telegram.mentions(event) == [("5", "甲")]
+
+
+# ---------- QQ 接口 ----------
+
+
+async def test_requests_refused_in_the_client_disappear(bot, qq):  # noqa: F811
+    """在 QQ 上拒绝申请没有通知，列出申请时要和 QQ 核对。"""
+    for grouped in (False, True):
+        await bot.request("77", "a", flag="j1")
+        await bot.request("78", "b", flag="j2")
+        await invite(bot, flag="in1")
+        await friend(bot)
+        rows = [
+            {"flag": "j1", "request_id": 1, "checked": True},
+            {"flag": "j2", "request_id": 2, "checked": False},
+            {"request_id": "in1", "checked": True},
+        ]
+        qq.replies["get_group_system_msg"] = (
+            {"join_requests": rows[:2], "invited_requests": rows[2:]}
+            if grouped
+            else rows
+        )
+        assert {r["flag"] for r in await requests(bot)} == {"j2", "fr1"}
+
+
+async def test_requests_stay_when_the_check_fails(bot, qq):  # noqa: F811
+    await bot.request("77", "a", flag="j1")
+    qq.fail["get_group_system_msg"] = "不支持的接口"
+    assert len(await requests(bot)) == 1
+
+
+async def test_notice_does_not_ask_members_to_rename(bot):
+    await bot.say(SUPER, "/发布群公告 明天放假")
+    assert bot.qq.named("_send_group_notice")[0]["is_show_edit_card"] == 0

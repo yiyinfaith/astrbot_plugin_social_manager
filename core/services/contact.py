@@ -31,6 +31,7 @@ DEDUP_SECONDS = 15
 TRUST_SECONDS = 86400
 LEAVE_DELAY = 3
 GREET_DELAY = 2
+SYNC_TIMEOUT = 5
 
 
 class ContactService:
@@ -182,6 +183,21 @@ class ContactService:
                 pid, CONTACT_SCOPE, kind="friend", user_id=uid, self_id=me
             )
 
+    async def sync(self, ops: BaseOps) -> None:
+        """在平台上拒绝申请不会有通知，列出申请前先对一遍。"""
+        pid, store = ops.platform_id, self.app.store
+        rows = await store.pending_requests(pid)
+        if all(row.get("kind") == "friend" for row in rows):
+            return
+        try:
+            done = await asyncio.wait_for(ops.handled_requests(), SYNC_TIMEOUT)
+        except Exception:
+            logger.debug("[社交] 核对 %s 的申请失败", pid, exc_info=True)
+            return
+        for row in rows:
+            if row.get("kind") != "friend" and str(row["flag"]) in done:
+                await store.close_request(pid, row["flag"], "settled")
+
     @staticmethod
     async def _tell(ops: BaseOps, uid: str, text: str, self_id: str) -> None:
         """对方不是好友时发不出去，不影响审批。"""
@@ -221,6 +237,7 @@ class ContactService:
             return await self.app.join.find(pid, text, scope)
         if call.command.key == "reject":
             raise OpError("请引用要拉黑的申请通知")
+        await self.sync(call.ops)
         if private:
             only = None if call.event.is_admin() else CONTACT_SCOPE
             rows = await store.pending_requests(pid, only)

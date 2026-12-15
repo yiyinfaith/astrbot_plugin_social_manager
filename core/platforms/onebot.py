@@ -435,7 +435,12 @@ class OneBotOps(BaseOps):
         await self.call(ctx, "set_group_name", group_id=self._gid(ctx), group_name=name)
 
     async def notice(self, ctx: Ctx, text: str, image: str) -> None:
-        params: dict[str, Any] = {"group_id": self._gid(ctx), "content": text}
+        # 协议端默认会附带「引导群成员修改群昵称」，这里关掉
+        params: dict[str, Any] = {
+            "group_id": self._gid(ctx),
+            "content": text,
+            "is_show_edit_card": 0,
+        }
         if image:
             await self._with_media(ctx, image, "_send_group_notice", "image", **params)
         else:
@@ -467,6 +472,21 @@ class OneBotOps(BaseOps):
             approve=approve,
             reason="" if approve else reason,
         )
+
+    async def handled_requests(self) -> set[str]:
+        result: set[str] = set()
+        for self_id in self.connected_ids() or [""]:
+            ctx = Ctx(self.platform_id, "", "", self_id)
+            try:
+                data = await self.call(ctx, "get_group_system_msg", count=100)
+            except OpError:
+                continue
+            # 有的协议端直接返回列表，有的按进群申请和群邀请分成几组
+            groups = data.values() if isinstance(data, dict) else [data]
+            for row in (row for group in groups for row in _items(group)):
+                if row.get("checked") is True:
+                    result |= {str(row.get("flag")), str(row.get("request_id"))}
+        return result - {"None", ""}
 
     # ---------- 好友与群 ----------
 

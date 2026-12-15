@@ -535,7 +535,9 @@ class WebApi:
         return {"blocked": self._blocked(pid)}
 
     async def account_requests(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, _, _ = self._scope(body)
+        pid, _, ops = self._scope(body)
+        if ops is not None:
+            await self.app.contact.sync(ops)
         return {"requests": await self._requests(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:

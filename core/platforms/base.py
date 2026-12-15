@@ -468,6 +468,10 @@ class BaseOps:
     ) -> None:
         raise Unsupported("进群审核")
 
+    async def handled_requests(self) -> set[str]:
+        """已经在别处处理过的进群申请和群邀请的标识；平台不提供时为空。"""
+        return set()
+
     # ---------- 好友与群 ----------
 
     async def own_groups(self, ctx: Ctx) -> list[dict[str, Any]] | None:
