@@ -173,6 +173,8 @@ class ContactService:
 
     async def _greet(self, ops: BaseOps, ctx: Ctx, uid: str) -> None:
         text = self.app.store.peek(ctx.platform_id, "", "audit")["greet"].strip()
+        # 让「只回应好友」马上认得这位新好友
+        self.app.chat.forget_friends(ctx.platform_id)
         if text:
             # 刚通过时好友关系还没同步，马上发会失败
             await asyncio.sleep(GREET_DELAY)

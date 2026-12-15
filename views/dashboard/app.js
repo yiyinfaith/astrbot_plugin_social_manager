@@ -1,29 +1,32 @@
-// 社交管理页面入口：导航、平台与群列表、能力表、全局设置
+// 社交管理页面入口：导航、群聊与私聊列表、默认配置、能力表、全局设置
 
-import { ACCOUNT_TABS, Editor } from "./editor.js?v=1.0.0-2";
+import { Editor } from "./editor.js?v=1.0.0-3";
 import { LOGOS } from "./logos.js?v=1.0.0";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-1";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-2";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
 
 const VIEWS = {
   groups: { label: "群聊管理", icon: "groups", desc: "每个群可以跟随平台默认，也可以单独设置" },
-  account: { label: "好友与申请", icon: "contacts", desc: "好友、群邀请和机器人自己的动态，每个平台各有一份" },
-  defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群都使用这里的配置，每个平台各有一份" },
+  chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置；收到的申请也在这里处理" },
+  defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
-  settings: { label: "全局设置", icon: "cog", desc: "对所有平台和群生效" },
+  settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
 };
 
 const state = {
   view: "groups",
   meta: null,
   platform: "",
-  groups: [],
+  // 群聊和私聊页面的列表、选中的条目、筛选和搜索
+  items: [],
   listed: true,
-  group: "",
+  current: "",
   filter: "all",
   query: "",
+  // 默认配置页正在看哪一类
+  scope: "group",
 };
 
 // 每次切换平台或群都递增，过期请求的结果直接丢弃
@@ -50,8 +53,7 @@ async function canLeave() {
 
 async function go(view) {
   if (view === state.view || !(await canLeave())) return;
-  state.view = view;
-  state.group = "";
+  Object.assign(state, { view, current: "", items: [], filter: "all", query: "" });
   render();
 }
 
@@ -78,11 +80,11 @@ function render() {
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: renderGroups, account: renderAccount, defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
-function makeEditor(root, onsaved, extra = {}) {
-  return new Editor(root, { api, upload: (path, file) => bridge.upload(path, file), meta: state.meta, onsaved, ...extra });
+function makeEditor(root, kind, onsaved) {
+  return new Editor(root, { api, upload: (path, file) => bridge.upload(path, file), meta: state.meta, onsaved, kind });
 }
 
 function platformBar(onchange) {
@@ -102,7 +104,7 @@ function platformBar(onchange) {
           onclick: async () => {
             if (p.id === state.platform || !(await canLeave())) return;
             state.platform = p.id;
-            state.group = "";
+            state.current = "";
             bar.replaceWith(platformBar(onchange));
             onchange();
           },
@@ -120,16 +122,26 @@ function noPlatform() {
   $("view").replaceChildren(h("section", { class: "card" }, empty("还没有启用任何消息平台，请先在 AstrBot 的「机器人」页面添加")));
 }
 
-// ---------- 群聊管理 ----------
+// ---------- 群聊与私聊共用的列表和详情 ----------
 
-function renderGroups() {
+const matches = (item, query) => !query || item.name.toLowerCase().includes(query) || item.id.toLowerCase().includes(query);
+
+/**
+ * 左边列表、右边设置。spec 描述群聊和私聊不同的部分：
+ *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口
+ *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
+ *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
+ *   pinned 固定在列表顶部的条目 { id, icon, title, desc, item(), draw(body, tools) }
+ */
+function renderBench(spec) {
   if (!state.meta.platforms.length) return noPlatform();
   const metrics = h("div", { class: "metrics" });
   const list = h("div", { class: "group-list" });
+  const pinned = h("div", {});
   const search = h("input", {
     type: "search",
-    placeholder: "搜索群名或群号",
-    "aria-label": "搜索群",
+    placeholder: spec.search,
+    "aria-label": spec.search,
     oninput: () => {
       state.query = search.value;
       drawList();
@@ -142,9 +154,11 @@ function renderGroups() {
   const bench = h(
     "div",
     { class: "workbench" },
-    h("aside", { class: "card list-panel" }, h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), note, list),
+    h("aside", { class: "card list-panel" }, h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), pinned, note, list),
     detail,
   );
+  // 重画当前详情的标题和按钮，不动正在编辑的内容
+  let drawHead = () => {};
   $("view").append(platformBar(load), metrics, bench);
   $("page-actions").append(
     button("刷新", {
@@ -155,86 +169,73 @@ function renderGroups() {
     }),
   );
 
-  const picked = (g) => state.filter === "all" || (state.filter === "own" ? g.own.length || g.curfew : !g.joined);
-
-  function drawMetrics() {
-    const joined = state.groups.filter((g) => g.joined);
-    const caps = platform().caps.length;
-    metrics.replaceChildren(
-      ...[
-        ["群聊", joined.length, "个"],
-        ["单独设置", state.groups.filter((g) => g.own.length).length, "个群"],
-        ["宵禁", state.groups.filter((g) => g.curfew).length, "个群"],
-        ["可用功能", caps, `/ ${Object.keys(state.meta.caps).length} 项`],
-      ].map(([label, value, unit]) => h("div", { class: "metric" }, h("span", {}, label), h("strong", {}, value, h("em", {}, unit)))),
-    );
+  function drawAll() {
+    metrics.replaceChildren(...spec.metrics(state.items).map(([label, value, unit]) => h("div", { class: "metric" }, h("span", {}, label), h("strong", {}, value, h("em", {}, unit)))));
+    drawList();
   }
 
   function drawList() {
-    const left = state.groups.filter((g) => !g.joined).length;
-    if (state.filter === "left" && !left) state.filter = "all";
+    const options = spec.filters(state.items).filter(Boolean);
+    if (!options.some(([key]) => key === state.filter)) state.filter = "all";
     filters.replaceChildren(
-      ...[
-        ["all", "全部"],
-        ["own", "单独设置"],
-        left ? ["left", "已退出"] : null,
-      ]
-        .filter(Boolean)
-        .map(([key, label]) =>
-          h(
-            "button",
-            {
-              type: "button",
-              class: `filter${state.filter === key ? " active" : ""}`,
-              "aria-pressed": String(state.filter === key),
-              onclick: () => {
-                state.filter = key;
-                drawList();
-              },
+      ...options.map(([key, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            class: `filter${state.filter === key ? " active" : ""}`,
+            "aria-pressed": String(state.filter === key),
+            onclick: () => {
+              state.filter = key;
+              drawList();
             },
-            label,
-          ),
+          },
+          label,
         ),
+      ),
     );
-    note.textContent = state.listed ? "" : "这个平台不提供群列表，机器人收到过消息的群才会出现在这里";
+    pinned.replaceChildren(spec.pinned?.item(() => open(spec.pinned.id)) || "");
+    note.textContent = spec.unlisted;
     note.hidden = state.listed;
     const query = state.query.trim().toLowerCase();
-    const rows = state.groups.filter((g) => picked(g) && (!query || g.name.toLowerCase().includes(query) || g.id.toLowerCase().includes(query)));
+    const picked = options.find(([key]) => key === state.filter)[2];
+    const rows = state.items.filter((item) => picked(item) && matches(item, query));
     list.replaceChildren(
       ...(rows.length
-        ? rows.map((g) =>
+        ? rows.map((item) =>
             h(
               "button",
-              { type: "button", class: `group-item${g.id === state.group ? " active" : ""}${g.joined ? "" : " left"}`, onclick: () => open(g.id) },
-              avatar(g),
+              { type: "button", class: `group-item${item.id === state.current ? " active" : ""}${spec.faded(item) ? " left" : ""}`, onclick: () => open(item.id) },
+              avatar(item),
               h(
                 "span",
                 { class: "group-copy" },
-                h("span", { class: "group-name" }, g.name || g.id),
-                h("span", { class: "group-sub" }, g.name ? g.id : "", g.member_count ? ` · ${g.member_count} 人` : "", g.joined ? "" : " · 已退出"),
+                h("span", { class: "group-name" }, item.name || item.id),
+                h("span", { class: "group-sub" }, [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · ")),
               ),
-              g.curfew && h("span", { class: "mark", title: "设置了宵禁" }, icon("moon", 15)),
-              g.own.length ? h("span", { class: "mark", title: `单独设置了：${g.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
+              spec.marks(item),
+              item.own.length ? h("span", { class: "mark", title: `单独设置了：${item.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
             ),
           )
-        : [empty(state.groups.length ? "没有符合条件的群" : "还没有群")]),
+        : [empty(state.items.length ? `没有符合条件的${spec.noun}` : spec.none)]),
     );
   }
 
   function drawDetail() {
-    bench.classList.toggle("opened", Boolean(state.group));
-    if (state.group) return;
+    bench.classList.toggle("opened", Boolean(state.current));
+    if (state.current) return;
     editor = null;
-    detail.replaceChildren(h("section", { class: "card" }, empty("从左边选择一个群开始设置")));
+    detail.replaceChildren(h("section", { class: "card" }, empty(`从左边选择一个${spec.noun}开始设置`)));
   }
 
   async function load(keep = false) {
     ticket += 1;
     const mine = ticket;
-    const before = keep === true ? state.group : "";
-    state.group = "";
-    state.groups = [];
+    const before = keep === true ? state.current : "";
+    state.current = "";
+    state.items = [];
     metrics.replaceChildren();
+    pinned.replaceChildren();
     list.replaceChildren(loading());
     note.hidden = true;
     drawDetail();
@@ -245,13 +246,13 @@ function renderGroups() {
         return render();
       }
       if (keep === true) document.querySelector(".platform-bar").replaceWith(platformBar(load));
-      const result = await api("groups", { platform_id: state.platform });
+      const result = await api(spec.list, { platform_id: state.platform });
       if (mine !== ticket) return undefined;
-      state.groups = result.groups;
+      state.items = result[spec.list];
       state.listed = result.listed;
-      drawMetrics();
-      drawList();
-      if (before && state.groups.some((g) => g.id === before)) await show(before);
+      spec.loaded?.(result);
+      drawAll();
+      if (before && (before === spec.pinned?.id || state.items.some((item) => item.id === before))) await show(before);
     } catch (error) {
       if (mine !== ticket) return undefined;
       list.replaceChildren(empty(error.message));
@@ -260,127 +261,102 @@ function renderGroups() {
   }
 
   async function open(id) {
-    if (id === state.group || !(await canLeave())) return;
+    if (id === state.current || !(await canLeave())) return;
     await show(id);
+  }
+
+  function frame(picture, head, ...body) {
+    detail.replaceChildren(
+      h("section", { class: "card detail-head" }, h("span", { class: "back" }, button("", { iconName: "back", title: `返回${spec.noun}列表`, onclick: close })), picture, head),
+      ...body,
+    );
+    if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
   }
 
   async function show(id) {
     ticket += 1;
     const mine = ticket;
-    const info = state.groups.find((g) => g.id === id);
     const tab = editor?.tab;
-    state.group = id;
+    state.current = id;
     editor = null;
+    drawHead = () => {};
     drawList();
     drawDetail();
+    if (id === spec.pinned?.id) {
+      const card = h("div", { class: "card-body" });
+      const { title, desc } = spec.pinned;
+      frame(h("span", { class: "avatar symbol", style: "width:44px;height:44px" }, icon(spec.pinned.icon, 22)), h("div", { class: "detail-copy" }, h("h3", {}, title), h("p", {}, desc)), h("section", { class: "card" }, card));
+      spec.pinned.draw(card, drawAll);
+      return;
+    }
+    const item = state.items.find((x) => x.id === id);
     const body = h("div", {}, loading());
+    const hint = h("p", { class: "notice", hidden: true });
+    const about = h("p", {});
     const actions = h("div", { class: "detail-actions" });
-    detail.replaceChildren(
-      h(
-        "section",
-        { class: "card detail-head" },
-        h("span", { class: "back" }, button("", { iconName: "back", title: "返回群列表", onclick: close })),
-        avatar(info, 44),
-        h(
-          "div",
-          { class: "detail-copy" },
-          h("h3", {}, info.name || info.id),
-          h("p", {}, [info.id, info.member_count && `${info.member_count} 人`, !info.joined && "机器人已不在这个群"].filter(Boolean).join(" · ")),
-        ),
-        actions,
-      ),
-      body,
-    );
-    if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
+    const reset = async () => {
+      if (!(await confirm("全部跟随默认？", spec.resetText, "恢复"))) return;
+      const done = () => {
+        item.own = [];
+      };
+      if ((await act(item, "group/reset", "已恢复为跟随默认", done)) && state.current === id) await show(id);
+    };
+    drawHead = () => {
+      about.textContent = spec.about(item).filter(Boolean).join(" · ");
+      actions.replaceChildren(...[item.own.length && button("全部跟随默认", { iconName: "undo", small: true, onclick: reset }), ...spec.actions(item, { act, remove })].filter(Boolean));
+    };
+    frame(avatar(item, 44), h("div", { class: "detail-copy" }, h("h3", {}, item.name || item.id), about), hint, body);
+    detail.querySelector(".detail-head").append(actions);
+    drawHead();
     try {
-      const result = await api("group", { platform_id: state.platform, group_id: id });
+      const result = await api(spec.detail, { platform_id: state.platform, [spec.key]: id });
       if (mine !== ticket) return;
-      const current = makeEditor(body, (saved) => sync(saved));
+      hint.textContent = spec.note?.(result) ?? "";
+      hint.hidden = !hint.textContent;
+      const current = makeEditor(body, spec.kind, (saved) => {
+        item.own = Object.keys(saved.sections).filter((name) => saved.sections[name].own);
+        spec.saved?.(item, saved);
+        // 保存期间可能已经切到别的页面
+        if (!bench.isConnected) return;
+        drawAll();
+        if (state.current === id) drawHead();
+      });
       if (tab) current.tab = tab;
       editor = current;
       current.show(platform(), result);
-      drawActions();
     } catch (error) {
       if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, empty(error.message)));
     }
+  }
 
-    function drawActions() {
-      actions.replaceChildren(
-        info.own.length
-          ? button("全部跟随默认", {
-              iconName: "undo",
-              small: true,
-              onclick: async () => {
-                if (!(await confirm("全部跟随默认？", "这个群单独设置的内容会被清除，黑名单和宵禁保留。", "恢复"))) return;
-                await act("group/reset", "已恢复为跟随默认", () => {
-                  info.own = [];
-                  // 等待期间可能已经切到别的群
-                  if (state.group === id) show(id);
-                  else drawList();
-                });
-              },
-            })
-          : "",
-        info.joined && state.listed && platform().caps.includes("leave")
-          ? button("退群", {
-              iconName: "exit",
-              small: true,
-              kind: "text-danger",
-              onclick: async () => {
-                if (!(await confirm("让机器人退出这个群？", `机器人会退出「${info.name || info.id}」，这个群的设置会保留。`, "退群", true))) return;
-                await act("account/leave", "已退出", () => {
-                  info.joined = false;
-                  drawMetrics();
-                  drawList();
-                  if (state.group === id) show(id);
-                });
-              },
-            })
-          : "",
-        info.joined
-          ? ""
-          : button("删除数据", {
-              iconName: "trash",
-              small: true,
-              kind: "text-danger",
-              onclick: async () => {
-                if (!(await confirm("删除这个群的数据？", "设置、黑名单和宵禁都会删除，不能恢复。", "删除", true))) return;
-                await act("group/delete", "已删除", () => {
-                  state.groups = state.groups.filter((g) => g.id !== id);
-                  if (state.group === id) state.group = "";
-                  drawMetrics();
-                  drawList();
-                  drawDetail();
-                });
-              },
-            }),
-      );
+  /** 对一个条目执行操作，成功后用 done 更新它并重画；返回页面是否还在。 */
+  async function act(item, path, message, done, extra = {}) {
+    try {
+      await api(path, { platform_id: state.platform, [spec.key]: item.id, ...extra });
+    } catch (error) {
+      toast(error.message, "error");
+      return false;
     }
+    toast(message);
+    done();
+    if (!bench.isConnected) return false;
+    drawAll();
+    // 等待期间可能已经切到别的条目
+    if (state.current === item.id) drawHead();
+    return true;
+  }
 
-    function sync(saved) {
-      info.own = Object.keys(saved.sections).filter((name) => saved.sections[name].own);
-      info.curfew = Boolean(saved.curfew);
-      if (state.view !== "groups") return;
-      drawMetrics();
-      drawList();
-      if (state.group === id) drawActions();
-    }
-
-    async function act(path, message, done) {
-      try {
-        await api(path, { platform_id: state.platform, group_id: id });
-        toast(message);
-        done();
-      } catch (error) {
-        toast(error.message, "error");
-      }
-    }
+  function remove(item) {
+    state.items = state.items.filter((x) => x !== item);
+    if (state.current !== item.id) return;
+    state.current = "";
+    drawDetail();
   }
 
   async function close() {
     if (!(await canLeave())) return;
     ticket += 1;
-    state.group = "";
+    state.current = "";
     drawList();
     drawDetail();
   }
@@ -388,88 +364,112 @@ function renderGroups() {
   return load();
 }
 
-function avatar(group, size = 34) {
-  const letter = h("span", { class: "avatar", style: `width:${size}px;height:${size}px` }, (group.name || group.id).trim().slice(0, 1).toUpperCase());
-  if (group.avatar) {
-    const img = h("img", { src: group.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: () => img.remove() });
+function avatar(item, size = 34) {
+  const letter = h("span", { class: "avatar", style: `width:${size}px;height:${size}px` }, (item.name || item.id).trim().slice(0, 1).toUpperCase());
+  if (item.avatar) {
+    const img = h("img", { src: item.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: () => img.remove() });
     letter.append(img);
   }
   return letter;
 }
 
-// ---------- 好友与申请 ----------
+// ---------- 群聊管理 ----------
+
+const groupBench = () => ({
+  kind: "group",
+  noun: "群",
+  key: "group_id",
+  list: "groups",
+  detail: "group",
+  search: "搜索群名或群号",
+  none: "还没有群",
+  unlisted: "这个平台不提供群列表，机器人收到过消息的群才会出现在这里",
+  resetText: "这个群单独设置的内容会被清除，黑名单和宵禁保留。",
+  metrics: (items) => [
+    ["群聊", items.filter((g) => g.joined).length, "个"],
+    ["单独设置", items.filter((g) => g.own.length).length, "个群"],
+    ["宵禁", items.filter((g) => g.curfew).length, "个群"],
+    ["可用功能", platform().caps.length, `/ ${Object.keys(state.meta.caps).length} 项`],
+  ],
+  filters: (items) => [["all", "全部", () => true], ["own", "单独设置", (g) => g.own.length || g.curfew], items.some((g) => !g.joined) && ["left", "已退出", (g) => !g.joined]],
+  faded: (g) => !g.joined,
+  sub: (g) => [g.member_count && `${g.member_count} 人`, !g.joined && "已退出"],
+  marks: (g) => g.curfew && h("span", { class: "mark", title: "设置了宵禁" }, icon("moon", 15)),
+  about: (g) => [g.id, g.member_count && `${g.member_count} 人`, !g.joined && "机器人已不在这个群"],
+  saved: (g, saved) => {
+    g.curfew = Boolean(saved.curfew);
+  },
+  actions: (g, { act, remove }) => [
+    g.joined &&
+      state.listed &&
+      platform().caps.includes("leave") &&
+      button("退群", {
+        iconName: "exit",
+        small: true,
+        kind: "text-danger",
+        onclick: async () => {
+          if (!(await confirm("让机器人退出这个群？", `机器人会退出「${g.name || g.id}」，这个群的设置会保留。`, "退群", true))) return;
+          await act(g, "account/leave", "已退出", () => {
+            g.joined = false;
+          });
+        },
+      }),
+    !g.joined &&
+      button("删除数据", {
+        iconName: "trash",
+        small: true,
+        kind: "text-danger",
+        onclick: async () => {
+          if (await confirm("删除这个群的数据？", "设置、黑名单和宵禁都会删除，不能恢复。", "删除", true)) await act(g, "group/delete", "已删除", () => remove(g));
+        },
+      }),
+  ],
+});
+
+// ---------- 私聊管理 ----------
 
 const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
+const timeText = (seconds) => new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false });
+const dateText = (seconds) => new Date(seconds * 1000).toLocaleDateString("zh-CN");
 
-function renderAccount() {
-  if (!state.meta.platforms.length) return noPlatform();
-  const body = h("div", {});
-  $("view").append(platformBar(load), body);
-  $("page-actions").append(
-    button("刷新", {
-      iconName: "refresh",
-      onclick: async (event) => {
-        if (await canLeave()) await busy(event.target.closest("button"), load);
-      },
-    }),
-  );
+function chatBench() {
+  const REQUESTS = "*requests";
+  let requests = [];
 
-  async function load() {
-    ticket += 1;
-    const mine = ticket;
-    const tab = editor?.tab;
-    const pid = state.platform;
-    editor = null;
-    body.replaceChildren(loading());
-    try {
-      const result = await api("account", { platform_id: pid });
-      if (mine !== ticket) return;
-      editor = makeEditor(body, undefined, { tabs: ACCOUNT_TABS, panels: { requests: drawRequests, friends: drawFriends } });
-      if (tab) editor.tab = tab;
-      editor.show(platform(), result);
-    } catch (error) {
-      if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, empty(error.message)));
-    }
-  }
+  const ask = (title, hint, label) => {
+    const input = h("input", { class: "input", type: "text", maxlength: 100, placeholder: hint, "aria-label": title });
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) input.closest(".dialog").querySelector(".dialog-actions .btn:last-child").click();
+    });
+    return dialog({
+      title,
+      body: input,
+      actions: [
+        { label: "取消", value: null },
+        { label, value: () => input.value.trim(), kind: "primary" },
+      ],
+    });
+  };
 
-  function drawRequests(root, detail) {
-    const pid = detail.platform_id;
-    const online = platform().online;
-    const act = async (btn, item, action, text = "") => {
-      await busy(btn, async () => {
+  function drawRequests(root, drawAll) {
+    const { id: pid, online } = platform();
+    const send = (btn, item, action, text = "") =>
+      busy(btn, async () => {
         try {
-          const { message, requests, blocked } = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
-          toast(message, /失败|处理过/.test(message) ? "error" : "success");
-          detail.requests = requests;
-          // 黑名单页有没保存的修改时不覆盖，保存时以填写的为准
-          if (action !== "refuse" && editor?.detail === detail && !editor.changed.some((name) => name.startsWith("block_"))) {
-            detail.blocked = blocked;
-            ["block_users", "block_groups"].forEach((name) => editor.resetDraft(name));
-          }
+          const result = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
+          toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
+          if (state.view !== "chats" || state.platform !== pid) return;
+          requests = result.requests;
+          drawAll();
           if (root.isConnected) draw();
         } catch (error) {
           toast(error.message, "error");
         }
       });
-    };
-    const ask = async (title, hint, label, kind) => {
-      const input = h("input", { class: "input", type: "text", maxlength: 100, placeholder: hint, "aria-label": title });
-      input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.isComposing) input.closest(".dialog").querySelector(".dialog-actions .btn:last-child").click();
-      });
-      return dialog({
-        title,
-        body: input,
-        actions: [
-          { label: "取消", value: null },
-          { label, value: () => input.value.trim(), kind },
-        ],
-      });
-    };
     const draw = () => {
-      if (!detail.requests.length) return root.replaceChildren(empty("没有待处理的申请"));
+      if (!requests.length) return root.replaceChildren(empty("没有待处理的申请"));
       return root.replaceChildren(
-        ...detail.requests.map((item) => {
+        ...requests.map((item) => {
           const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
           const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
           const approve = button("批准", {
@@ -478,8 +478,8 @@ function renderAccount() {
             disabled: !online,
             onclick: async () => {
               let remark = "";
-              if (item.kind === "friend") remark = await ask("同意好友申请", "好友备注，可以不写", "同意", "primary");
-              if (remark !== null) await act(approve, item, "approve", remark);
+              if (item.kind === "friend") remark = await ask("同意好友申请", "好友备注，可以不写", "同意");
+              if (remark !== null) await send(approve, item, "approve", remark);
             },
           });
           const refuse = button("驳回", {
@@ -487,8 +487,8 @@ function renderAccount() {
             disabled: !online,
             onclick: async () => {
               // 好友申请的接口不支持附带理由
-              const reason = item.kind === "friend" ? "" : await ask("驳回申请", "理由，可以不写", "驳回", "primary");
-              if (reason !== null) await act(refuse, item, "refuse", reason);
+              const reason = item.kind === "friend" ? "" : await ask("驳回申请", "理由，可以不写", "驳回");
+              if (reason !== null) await send(refuse, item, "refuse", reason);
             },
           });
           const reject = button("拉黑", {
@@ -498,7 +498,7 @@ function renderAccount() {
             onclick: async () => {
               const target = item.kind === "invite" ? `群 ${where}` : who;
               const effect = { join: "以后申请进这个群会自动驳回", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
-              if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await act(reject, item, "reject");
+              if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject");
             },
           });
           return h(
@@ -508,7 +508,7 @@ function renderAccount() {
               "div",
               { class: "contact-copy" },
               h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), who),
-              h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, new Date(item.time * 1000).toLocaleString("zh-CN", { hour12: false })].filter(Boolean).join(" · ")),
+              h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, timeText(item.time)].filter(Boolean).join(" · ")),
             ),
             h("div", { class: "contact-actions" }, approve, refuse, reject),
           );
@@ -518,139 +518,202 @@ function renderAccount() {
     draw();
   }
 
-  async function drawFriends(root, detail) {
-    const pid = detail.platform_id;
-    const request = (path, extra) => api(path, { platform_id: pid, ...extra });
-    root.replaceChildren(loading());
-    let friends;
-    try {
-      ({ friends } = await request("account/friends"));
-    } catch (error) {
-      root.replaceChildren(empty(error.message));
-      return;
-    }
-    const list = h("div", { class: "contact-list" });
-    const count = h("span", { class: "muted" });
-    const search = h("input", { type: "search", placeholder: "搜索昵称或账号", "aria-label": "搜索好友", oninput: () => draw() });
-    const draw = () => {
-      const query = search.value.trim().toLowerCase();
-      const rows = friends.filter((f) => !query || f.name.toLowerCase().includes(query) || f.id.toLowerCase().includes(query));
-      count.textContent = `共 ${friends.length} 个好友`;
-      list.replaceChildren(
-        ...(rows.length
-          ? rows.map((friend) => {
-              const remove = button("", {
-                iconName: "trash",
-                title: `删除好友 ${friend.name || friend.id}`,
-                small: true,
-                kind: "text-danger",
-                onclick: async () => {
-                  if (!(await confirm("删除这个好友？", `会从机器人的好友里删除 ${friend.name || "未命名"}（${friend.id}）。`, "删除", true))) return;
-                  await busy(remove, async () => {
-                    try {
-                      await request("account/friend/delete", { user_id: friend.id });
-                      friends = friends.filter((f) => f !== friend);
-                      toast("已删除");
-                      draw();
-                    } catch (error) {
-                      toast(error.message, "error");
-                    }
-                  });
-                },
-              });
-              return h(
-                "div",
-                { class: "contact-item" },
-                avatar(friend),
-                h("div", { class: "contact-copy" }, h("div", { class: "group-name" }, friend.name || friend.id), h("div", { class: "group-sub" }, friend.id)),
-                remove,
-              );
-            })
-          : [empty(friends.length ? "没有符合条件的好友" : "还没有好友")]),
-      );
-    };
-    root.replaceChildren(h("div", { class: "contact-head" }, h("label", { class: "search" }, icon("search", 16), search), count), list);
-    draw();
-  }
-
-  return load();
+  return {
+    kind: "chat",
+    noun: "私聊",
+    key: "chat_id",
+    list: "chats",
+    detail: "chat",
+    search: "搜索昵称或账号",
+    none: "还没有好友，也没有人私聊过机器人",
+    unlisted: "没有拿到好友列表，私聊过机器人的人才会出现在这里",
+    resetText: "这个私聊单独设置的内容会被清除。",
+    loaded: (result) => {
+      requests = result.requests;
+    },
+    metrics: (items) => [
+      state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
+      ["单独设置", items.filter((c) => c.own.length).length, "个私聊"],
+      ["暂停回应", items.filter((c) => c.paused).length, "个私聊"],
+      ["待处理申请", requests.length, "条"],
+    ],
+    filters: (items) => [
+      ["all", "全部", () => true],
+      ["own", "单独设置", (c) => c.own.length || c.paused],
+      items.some((c) => c.friend === false) && ["stranger", "非好友", (c) => c.friend === false],
+    ],
+    faded: () => false,
+    sub: (c) => [c.friend === false && "非好友"],
+    marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
+    about: (c) => [c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
+    note: (result) => (result.exempt ? "TA 是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对 TA 不生效。" : ""),
+    actions: (c, { act, remove }) => [
+      c.paused &&
+        button("恢复回应", {
+          iconName: "play",
+          small: true,
+          onclick: () =>
+            act(c, "chat/resume", "已恢复", () => {
+              c.paused = 0;
+            }),
+        }),
+      c.friend &&
+        button("删除好友", {
+          iconName: "trash",
+          small: true,
+          kind: "text-danger",
+          onclick: async () => {
+            if (!(await confirm("删除这个好友？", `会从机器人的好友里删除 ${c.name || "未命名"}（${c.id}），单独设置的内容会保留。`, "删除", true))) return;
+            const done = () => {
+              c.friend = false;
+            };
+            await act(c, "account/friend/delete", "已删除", done, { user_id: c.id });
+          },
+        }),
+      !c.friend &&
+        button("删除数据", {
+          iconName: "trash",
+          small: true,
+          kind: "text-danger",
+          onclick: async () => {
+            if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
+          },
+        }),
+    ],
+    pinned: {
+      id: REQUESTS,
+      icon: "contacts",
+      title: "待处理的申请",
+      desc: "进群申请、好友申请和群邀请都在这里",
+      item: (open) =>
+        ["join_request", "contact_request"].some((cap) => platform().caps.includes(cap)) &&
+        h(
+          "button",
+          { type: "button", class: `group-item pinned${state.current === REQUESTS ? " active" : ""}`, onclick: open },
+          h("span", { class: "avatar symbol", style: "width:34px;height:34px" }, icon("contacts", 18)),
+          h("span", { class: "group-copy" }, h("span", { class: "group-name" }, "待处理的申请"), h("span", { class: "group-sub" }, requests.length ? "进群、好友和群邀请" : "没有新的申请")),
+          requests.length ? h("span", { class: "count" }, requests.length) : null,
+        ),
+      draw: drawRequests,
+    },
+  };
 }
 
 // ---------- 默认配置 ----------
 
+// 群聊、私聊各有一份默认；机器人账号的设置不分群和私聊
+const SCOPES = {
+  group: { label: "群聊", path: "group", noun: "群", kept: "，黑名单和宵禁保留" },
+  chat: { label: "私聊", path: "chat", noun: "私聊", kept: "" },
+  account: { label: "机器人账号", path: "account" },
+};
+
 function renderDefaults() {
   if (!state.meta.platforms.length) return noPlatform();
   const body = h("div", {});
-  $("view").append(platformBar(load), body);
-  const others = () => state.meta.platforms.filter((p) => p.id !== state.platform);
-  $("page-actions").append(
-    button("所有群跟随默认", {
-      iconName: "undo",
-      title: "清除这个平台所有群单独设置的内容",
-      onclick: async () => {
-        if (!(await confirm("所有群跟随默认？", `「${state.platform}」所有群单独设置的内容都会清除，改用这里的默认配置。黑名单和宵禁保留。`, "全部恢复", true))) return;
-        try {
-          await api("default/reset-groups", { platform_id: state.platform });
-          toast("所有群已恢复跟随默认");
-        } catch (error) {
-          toast(error.message, "error");
-        }
-      },
-    }),
-  );
-  if (state.meta.platforms.length > 1) {
-    $("page-actions").append(
-      button("从其他平台复制", {
-        iconName: "copy",
-        onclick: async () => {
-          let source = others()[0].id;
-          const ok = await dialog({
-            title: "复制默认配置",
-            body: [
-              h("p", {}, `把选中平台的默认配置复制到「${state.platform}」，原来的会被覆盖。黑名单不会复制。`),
-              select(
-                others().map((p) => ({ value: p.id, label: p.name && p.id !== p.name ? `${p.id}（${p.label}）` : p.label })),
-                source,
-                (value) => {
-                  source = value;
-                },
-                { label: "来源平台" },
-              ),
-            ],
-            actions: [
-              { label: "取消", value: false },
-              { label: "复制", value: true, kind: "primary" },
-            ],
-          });
-          if (!ok) return;
-          try {
-            await api("default/copy", { platform_id: state.platform, source });
-            toast("已复制");
-            load();
-          } catch (error) {
-            toast(error.message, "error");
-          }
-        },
-      }),
+  const scopes = h("div", { class: "scope-bar" });
+  $("view").append(platformBar(load), scopes, body);
+
+  const drawScopes = () =>
+    scopes.replaceChildren(
+      h(
+        "div",
+        { class: "segmented", role: "group", "aria-label": "默认配置的种类" },
+        Object.entries(SCOPES).map(([key, { label }]) =>
+          h(
+            "button",
+            {
+              type: "button",
+              class: key === state.scope ? "active" : "",
+              "aria-pressed": String(key === state.scope),
+              onclick: async () => {
+                if (key === state.scope || !(await canLeave())) return;
+                state.scope = key;
+                drawScopes();
+                drawActions();
+                load();
+              },
+            },
+            label,
+          ),
+        ),
+      ),
     );
+
+  const drawActions = () => {
+    const { noun, kept } = SCOPES[state.scope];
+    $("page-actions").replaceChildren(
+      ...[
+        noun &&
+          button(`所有${noun}跟随默认`, {
+            iconName: "undo",
+            title: `清除这个平台所有${noun}单独设置的内容`,
+            onclick: async () => {
+              if (!(await confirm(`所有${noun}跟随默认？`, `「${state.platform}」所有${noun}单独设置的内容都会清除，改用这里的默认配置${kept}。`, "全部恢复", true))) return;
+              try {
+                await api("default/reset", { platform_id: state.platform, kind: state.scope });
+                toast(`所有${noun}已恢复跟随默认`);
+              } catch (error) {
+                toast(error.message, "error");
+              }
+            },
+          }),
+        noun && state.meta.platforms.length > 1 && button("从其他平台复制", { iconName: "copy", onclick: copyFrom }),
+      ].filter(Boolean),
+    );
+  };
+
+  async function copyFrom() {
+    const others = state.meta.platforms.filter((p) => p.id !== state.platform);
+    let source = others[0].id;
+    const ok = await dialog({
+      title: "复制默认配置",
+      body: [
+        h("p", {}, `把选中平台的群聊和私聊默认配置复制到「${state.platform}」，原来的会被覆盖。黑名单和机器人账号的设置不会复制。`),
+        select(
+          others.map((p) => ({ value: p.id, label: p.name && p.id !== p.name ? `${p.id}（${p.label}）` : p.label })),
+          source,
+          (value) => {
+            source = value;
+          },
+          { label: "来源平台" },
+        ),
+      ],
+      actions: [
+        { label: "取消", value: false },
+        { label: "复制", value: true, kind: "primary" },
+      ],
+    });
+    if (!ok) return;
+    try {
+      await api("default/copy", { platform_id: state.platform, source });
+      toast("已复制");
+      load();
+    } catch (error) {
+      toast(error.message, "error");
+    }
   }
 
   async function load() {
     ticket += 1;
     const mine = ticket;
-    const tab = editor?.tab;
+    const kind = state.scope;
+    const tab = editor?.kind === kind ? editor.tab : "";
     editor = null;
     body.replaceChildren(loading());
     try {
-      const result = await api("group", { platform_id: state.platform, group_id: "" });
+      const result = await api(SCOPES[kind].path, { platform_id: state.platform });
       if (mine !== ticket) return;
-      editor = makeEditor(body);
+      editor = makeEditor(body, kind);
       if (tab) editor.tab = tab;
       editor.show(platform(), result);
     } catch (error) {
       if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, empty(error.message)));
     }
   }
+
+  drawScopes();
+  drawActions();
   return load();
 }
 

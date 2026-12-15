@@ -105,7 +105,7 @@ class SocialManagerPlugin(Star):
         priority=LISTENER_PRIORITY,
     )
     async def inspect_message(self, event: AstrMessageEvent):
-        """进群退群与好友申请等事件、违禁词与刷屏检测，以及引用消息时的指令识别"""
+        """进群退群与好友申请等事件、违禁词与刷屏检测、私聊回应规则，以及引用消息时的指令识别"""
         key = await self.app.on_message(event)
         if key:
             async for result in self._run(key, event):
@@ -123,10 +123,14 @@ class SocialManagerPlugin(Star):
         if ops and not private:
             # 平台没有开放任何管理接口的群（如 QQ 官方机器人的群聊）不提供工具
             caps = ops.caps_for(ops.context(event)) or None
-        elif ops and event.is_admin():
+        elif ops:
             caps = ops.caps or None
         for name, keys in TOOL_COMMANDS.items():
-            usable = [COMMANDS[k] for k in keys if COMMANDS[k].private or not private]
+            usable = [
+                COMMANDS[k]
+                for k in keys
+                if not private or (COMMANDS[k].private and self.app.accepts(k, event))
+            ]
             if caps is None or not any(available(c, caps) for c in usable):
                 tools.remove_tool(name)
 

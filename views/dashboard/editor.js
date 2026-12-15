@@ -1,6 +1,6 @@
-// 分区编辑器：群详情和平台默认配置共用同一套卡片
+// 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-1";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-2";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -13,7 +13,7 @@ const PLACEHOLDER_LABELS = {
   time: "时间",
 };
 
-const TABS = [
+const GROUP_TABS = [
   { key: "welcome", label: "入群欢迎", cards: ["welcome"] },
   { key: "leave", label: "退群通知", cards: ["leave", "kick"] },
   { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
@@ -22,20 +22,31 @@ const TABS = [
   { key: "perms", label: "指令权限", cards: ["perms"] },
 ];
 
-/** 「好友与申请」页面：这些设置属于机器人账号，每个平台一份，不分群。 */
-export const ACCOUNT_TABS = [
-  { key: "requests", label: "待处理", cards: ["requests"] },
-  { key: "friends", label: "好友", cards: ["friends"] },
+const CHAT_TABS = [
+  { key: "chat", label: "私聊回应", cards: ["chat"] },
+  { key: "chat_guard", label: "违禁与刷屏", cards: ["chat_guard"] },
+  { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
+];
+
+// 这些设置属于机器人账号，每个平台一份，不分群和私聊
+const ACCOUNT_TABS = [
   { key: "audit", label: "申请审批", cards: ["audit"] },
   { key: "alert", label: "机器人动态", cards: ["alert"] },
   { key: "inspect", label: "抽查", cards: ["inspect"] },
   { key: "blocked", label: "黑名单", cards: ["block_users", "block_groups"] },
 ];
 
+const KINDS = {
+  group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响", none: "这个平台没有开放群管理接口，没有可以设置的内容" },
+  chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响", none: "" },
+  account: { tabs: ACCOUNT_TABS, follow: "", none: "这个平台没有开放好友申请、群邀请和机器人动态的接口" },
+};
+
 // 满足任意一项能力即可用
 const NEEDS = {
-  requests: ["join_request", "contact_request"],
-  friends: ["friends"],
+  chat: [],
+  chat_guard: [],
+  chat_perms: [],
   audit: ["contact_request"],
   alert: ["bot_events"],
   inspect: ["chat_log"],
@@ -53,8 +64,9 @@ const NEEDS = {
 };
 
 const CARD_INFO = {
-  requests: ["待处理的申请", "进群申请、好友申请和群邀请都在这里"],
-  friends: ["好友列表", "机器人账号的好友"],
+  chat: ["私聊回应", "要不要回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
+  chat_guard: ["违禁与刷屏", "命中后不回应这条消息，还可以暂停回应一段时间"],
+  chat_perms: ["指令权限", "普通用户默认不能在私聊里用这些指令，打开后就可以用"],
   audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑名单里的始终拒绝"],
   alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
   inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
@@ -85,18 +97,17 @@ export class Editor {
    * @param api  后端调用 (path, body) => Promise
    * @param meta bootstrap 返回的字段说明
    * @param onsaved 保存成功后的回调，用来刷新列表
-   * @param tabs   要显示的标签页，默认是群设置
-   * @param panels 自己渲染内容的卡片：名称 -> (卡片元素) => void
+   * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号
    */
-  constructor(root, { api, upload, meta, onsaved, tabs = TABS, panels = {} }) {
+  constructor(root, { api, upload, meta, onsaved, kind }) {
     this.root = root;
     this.api = api;
     this.uploadFile = upload;
     this.meta = meta;
     this.onsaved = onsaved;
-    this.tabs = tabs;
-    this.panels = panels;
-    this.tab = tabs[0].key;
+    this.kind = kind;
+    this.tabs = KINDS[kind].tabs;
+    this.tab = this.tabs[0].key;
     this.clear();
   }
 
@@ -111,14 +122,19 @@ export class Editor {
     return Boolean(this.detail?.group_id);
   }
 
+  /** 正在编辑某一个群或私聊，而不是平台默认。 */
+  get isSingle() {
+    return Boolean(this.detail?.group_id || this.detail?.chat_id);
+  }
+
   show(platform, detail) {
     this.platform = platform;
     this.detail = detail;
     this.caps = new Set(detail.caps);
     this.drafts = {};
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    if (detail.blocked) Object.keys(BLOCKED).forEach((name) => this.resetDraft(name));
-    else ["blacklist", "curfew"].forEach((name) => this.resetDraft(name));
+    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED) }[this.kind];
+    for (const name of extra) this.resetDraft(name);
     this.render();
   }
 
@@ -133,7 +149,7 @@ export class Editor {
     }
     const section = this.detail.sections[name];
     // 平台默认没有「跟随」的概念，始终可以直接编辑
-    return { own: this.isGroup ? section.own : true, config: section.config };
+    return { own: this.isSingle ? section.own : true, config: section.config };
   }
 
   resetDraft(name) {
@@ -167,11 +183,11 @@ export class Editor {
 
   render() {
     const usable = this.tabs.map((tab) => ({ ...tab, cards: tab.cards.filter((c) => this.supported(c)) })).filter((t) => t.cards.length);
-    const account = this.tabs === ACCOUNT_TABS;
-    if (!this.caps.size || !usable.length) {
+    // 私聊设置不依赖平台的管理接口，所有平台都有
+    if ((!this.caps.size && this.kind !== "chat") || !usable.length) {
       this.root.replaceChildren(
         empty(
-          account ? "这个平台没有开放好友和申请相关的接口" : this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : "这个平台没有开放群管理接口，没有可以设置的内容",
+          this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : KINDS[this.kind].none,
           h("p", { class: "muted" }, "各平台支持的功能见左侧「平台能力」"),
         ),
       );
@@ -227,17 +243,10 @@ export class Editor {
 
   card(name) {
     const el = h("section", { class: "card", "data-section": name });
-    if (this.panels[name]) {
-      const [title, desc] = CARD_INFO[name];
-      const body = h("div", { class: "card-body" });
-      el.append(h("header", { class: "card-head" }, h("div", {}, h("h3", {}, title), h("p", {}, desc))), body);
-      this.panels[name](body, this.detail);
-      return el;
-    }
     const draw = () => {
       const draft = this.drafts[name];
       const [title, desc] = CARD_INFO[name];
-      const inherits = this.isGroup && name in this.detail.sections;
+      const inherits = this.isSingle && name in this.detail.sections;
       const following = inherits && !draft.own;
       const footer = h("div", { class: "card-foot" });
       const update = () => {
@@ -304,12 +313,12 @@ export class Editor {
       });
       left.push(btn);
     }
-    if (!this.isGroup && this.detail.sections[name]?.own) {
+    if (!this.isSingle && this.detail.sections[name]?.own) {
       const btn = button("恢复内置默认", {
         iconName: "undo",
         small: true,
         onclick: async () => {
-          if (!(await confirm("恢复内置默认？", `「${CARD_INFO[name][0]}」会变回插件自带的设置${this.detail.blocked ? "" : "，跟随默认的群都会受影响"}。`, "恢复"))) return;
+          if (!(await confirm("恢复内置默认？", `「${CARD_INFO[name][0]}」会变回插件自带的设置${KINDS[this.kind].follow}。`, "恢复"))) return;
           await busy(btn, () => this.saveSection(name, null, draw));
         },
       });
@@ -334,7 +343,7 @@ export class Editor {
   // ---------- 保存 ----------
 
   scope() {
-    return { platform_id: this.detail.platform_id, group_id: this.detail.group_id };
+    return { platform_id: this.detail.platform_id, group_id: this.detail.group_id, chat_id: this.detail.chat_id };
   }
 
   async save(name, draft, draw) {
@@ -392,6 +401,7 @@ export class Editor {
       if (config.enable && (!config.start || !config.end)) throw new Error("宵禁时间应为 24 小时制，如 23:00");
       return;
     }
+    if (name === "chat" && (!config.start || !config.end)) throw new Error("勿扰时段应为 24 小时制，如 23:00");
     const holes = (value) => value === null || (typeof value === "object" && Object.values(value).some(holes));
     if (holes(config)) throw new Error("有数值没有填写或超出范围，请检查标红的输入框");
     if (name === "vote") {
@@ -611,7 +621,8 @@ export class Editor {
     ];
   }
 
-  body_curfew(data, set, update, redraw) {
+  /** 开始和结束两个时刻。 */
+  period(data, set) {
     const time = (key, label) => {
       // 系统的时间控件在部分语言下是 12 小时制，这里统一用 24 小时
       const input = h("input", { type: "text", class: "input time", inputmode: "numeric", maxlength: 5, placeholder: "23:00", "aria-label": label });
@@ -629,6 +640,10 @@ export class Editor {
       });
       return input;
     };
+    return row("时段", "结束时间早于开始时间表示到第二天", h("span", { class: "inline" }, time("start", "开始时间"), "至", time("end", "结束时间")));
+  }
+
+  body_curfew(data, set, update, redraw) {
     return [
       row(
         "每日宵禁",
@@ -642,7 +657,55 @@ export class Editor {
           "每日宵禁",
         ),
       ),
-      data.enable && row("时段", "结束时间早于开始时间表示到第二天", h("span", { class: "inline" }, time("start", "开始时间"), "至", time("end", "结束时间"))),
+      data.enable && this.period(data, set),
+    ];
+  }
+
+  body_chat(data, set, update, redraw) {
+    const flip = (key) => (value) => {
+      data[key] = value;
+      redraw();
+    };
+    const text = h("textarea", { class: "input", rows: 2, maxlength: 500, placeholder: "留空则直接忽略", "aria-label": "不回应时的提示", oninput: () => set("text")(text.value) });
+    text.value = data.text;
+    return [
+      row("回应私聊", "关闭后不理会私聊消息；机器人管理员和审批员不受限制", toggle(data.enabled, flip("enabled"), "回应私聊")),
+      data.enabled &&
+        !this.isSingle &&
+        this.caps.has("friends") &&
+        row("只回应好友", "不理会临时会话等陌生人的私聊；「私聊回应」单独设置过的人不受这一项影响", toggle(data.friend_only, set("friend_only"), "只回应好友")),
+      data.enabled && row("勿扰时段", "每天在这段时间不回应", toggle(data.quiet, flip("quiet"), "勿扰时段")),
+      data.enabled && data.quiet && this.period(data, set),
+      row("不回应时的提示", "对同一个人十分钟内只提示一次", text, { stack: true }),
+    ];
+  }
+
+  body_chat_guard(data, set) {
+    const { spam_count: count, spam_interval: interval } = this.meta.settings;
+    return [
+      row("内置词库", "使用插件自带的敏感词库", toggle(data.builtin_ban, set("builtin_ban"), "内置词库")),
+      row("自定义违禁词", "不区分大小写，命中的消息不会回应", tags(data.custom_ban_words, set("custom_ban_words"), { label: "自定义违禁词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
+      row("命中后暂停回应", "0 为只忽略这一条", duration(data.word_ban_time, set("word_ban_time"), { label: "命中后暂停回应时长" })),
+      row(
+        "刷屏后暂停回应",
+        `连续 ${count} 条消息间隔都小于 ${interval} 秒视为刷屏，0 为关闭检测；判定标准在「全局设置」里改`,
+        duration(data.spamming_ban_time, set("spamming_ban_time"), { label: "刷屏后暂停回应时长" }),
+      ),
+      row("告诉对方原因", "命中违禁词或刷屏时回复一句说明", toggle(data.notice, set("notice"), "告诉对方原因")),
+    ];
+  }
+
+  body_chat_perms(data, set) {
+    const all = this.meta.chat_commands;
+    const usable = all.filter((c) => !c.caps.length || c.caps.some((cap) => this.caps.has(cap)));
+    const flip = (key) => (on) => {
+      const allow = all.map((c) => c.key).filter((x) => (x === key ? on : data.allow.includes(x)));
+      set("allow")(allow);
+    };
+    return [
+      h("p", { class: "notice" }, "这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
+      usable.map((c) => row(c.label, c.desc, toggle(data.allow.includes(c.key), flip(c.key), c.label))),
+      h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「批准」「驳回」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
     ];
   }
 

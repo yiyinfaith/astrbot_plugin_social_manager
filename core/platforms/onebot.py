@@ -470,6 +470,9 @@ class OneBotOps(BaseOps):
     async def leave(self, ctx: Ctx) -> None:
         await self.call(ctx, "set_group_leave", group_id=self._gid(ctx))
 
+    def avatar(self, uid: str) -> str:
+        return f"https://q1.qlogo.cn/g?b=qq&nk={uid}&s=100" if is_id(uid) else ""
+
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
         # 页面查询时没有指定是哪个号
         own = {ctx.self_id} if ctx.self_id else set(self.connected_ids())
@@ -477,7 +480,7 @@ class OneBotOps(BaseOps):
             {
                 "id": str(row["user_id"]),
                 "name": str(row.get("remark") or row.get("nickname") or ""),
-                "avatar": f"https://q1.qlogo.cn/g?b=qq&nk={row['user_id']}&s=100",
+                "avatar": self.avatar(str(row["user_id"])),
             }
             for row in _items(await self.call(ctx, "get_friend_list"), "friends")
             # 好友列表里有的协议端会带上机器人自己

@@ -71,6 +71,9 @@ async def test_bootstrap_groups_and_detail(bot):
         "audit",
         "alert",
         "inspect",
+        "chat",
+        "chat_guard",
+        "chat_perms",
     }
     assert not any(s["own"] for s in detail["sections"].values())
     assert (await post(bot, "group", platform_id="没有"))["status"] == "error"
@@ -177,7 +180,7 @@ async def test_settings(bot):
 async def test_reset_all_groups(bot):
     await bot.app.store.save_section("qq", GROUP, "guard", {"word_ban_time": 5})
     await bot.app.store.save_section("qq", "", "guard", {"word_ban_time": 9})
-    assert (await post(bot, "default/reset-groups", platform_id="qq"))["ok"]
+    assert (await post(bot, "default/reset", platform_id="qq", kind="group"))["ok"]
     assert not bot.app.store.own_sections("qq", GROUP)
     # 平台默认保留
     assert bot.app.store.section("qq", GROUP, "guard")["word_ban_time"] == 9

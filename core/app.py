@@ -21,6 +21,7 @@ from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
 from .platforms.base import Quote, is_ref
 from .schema import ConfigError
+from .services.chat import ChatService
 from .services.contact import ContactService
 from .services.curfew import CurfewService
 from .services.files import FileService
@@ -32,7 +33,7 @@ from .services.members import MemberService
 from .services.moderation import ModerationService
 from .services.relation import RelationService
 from .services.setting import SettingService
-from .store import CONTACT_SCOPE, Store
+from .store import CONTACT_SCOPE, Store, chat_scope
 
 TICK_SECONDS = 20
 COMMAND_PREFIX = "cmd_"
@@ -100,6 +101,7 @@ class App:
         self.files = FileService(self)
         self.members = MemberService(self)
         self.contact = ContactService(self)
+        self.chat = ChatService(self)
         self.relation = RelationService(self)
         self.setting = SettingService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
@@ -355,9 +357,10 @@ class App:
         private = event.is_private_chat() or not event.get_group_id()
         if not private or not COMMANDS[key].private or event.is_admin():
             return True
-        return key in REVIEW_COMMANDS and self.contact.is_auditor(
-            event.get_platform_id(), str(event.get_sender_id())
-        )
+        pid, uid = event.get_platform_id(), str(event.get_sender_id())
+        if key in REVIEW_COMMANDS:
+            return self.contact.is_auditor(pid, uid)
+        return key in self.store.peek(pid, chat_scope(uid), "chat_perms")["allow"]
 
     async def run(self, key: str, event: Any) -> str | list[Any] | None:
         """执行指令，返回要回复的文本或消息组件。"""
@@ -378,7 +381,7 @@ class App:
         if ops is None or (private and not command.private):
             return f"「{command.name}」只能在群里使用"
         if not self.accepts(command.key, event):
-            return f"私聊里只有机器人管理员能用「{command.name}」"
+            return f"你没有在私聊里使用「{command.name}」的权限"
         sender = str(event.get_sender_id())
         review = command.key in REVIEW_COMMANDS
         ctx = ops.context(event)
@@ -426,8 +429,8 @@ class App:
         private = event.is_private_chat() or not event.get_group_id()
         if ops is None or (private and not command.private):
             return None, "该工具只能在群聊中使用"
-        if private and not event.is_admin():
-            return None, "私聊里只有机器人管理员能使用该工具"
+        if not self.accepts(key, event):
+            return None, "当前用户没有在私聊里使用该工具的权限"
         ctx = ops.context(event)
         if not available(command, ops.caps if private else ops.caps_for(ctx)):
             return None, f"当前平台不支持「{command.name}」"
@@ -463,6 +466,9 @@ class App:
             ops.emit(found)
             return None
         ctx = ops.context(event)
+        if event.is_private_chat():
+            await self.chat.inspect(ops, ctx, event)
+            return None
         if not ctx.group_id:
             return None
         await ops.observe(event)

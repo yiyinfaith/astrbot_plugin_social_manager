@@ -18,6 +18,8 @@ from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError
 from .schema import (
     ACCOUNT_SECTIONS,
+    CHAT_COMMANDS,
+    CHAT_SECTIONS,
     CONTACT_MODES,
     GROUP_SECTIONS,
     LEVELS,
@@ -31,7 +33,7 @@ from .schema import (
     clean_words,
     default_section,
 )
-from .store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
+from .store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, chat_scope
 
 if TYPE_CHECKING:
     from .app import App
@@ -57,16 +59,19 @@ class WebApi:
             ("group/reset", self.reset, "POST", "恢复跟随默认"),
             ("group/delete", self.delete, "POST", "删除群数据"),
             ("default/copy", self.copy, "POST", "从其他平台复制默认配置"),
-            ("default/reset-groups", self.reset_groups, "POST", "所有群恢复跟随默认"),
+            ("default/reset", self.reset_all, "POST", "所有群或私聊恢复跟随默认"),
             ("blacklist", self.blacklist, "POST", "保存黑名单"),
             ("curfew", self.curfew, "POST", "设置或取消宵禁"),
             ("image", self.image, "POST", "图片预览"),
             ("test", self.test, "POST", "发送测试消息"),
             ("settings", self.settings, "POST", "保存全局设置"),
-            ("account", self.account, "POST", "好友与申请"),
+            ("chats", self.chats, "POST", "某个平台的私聊列表与待处理申请"),
+            ("chat", self.chat, "POST", "私聊配置详情"),
+            ("chat/resume", self.resume_chat, "POST", "恢复回应"),
+            ("chat/delete", self.delete_chat, "POST", "删除私聊数据"),
+            ("account", self.account, "POST", "申请审批、机器人动态等账号设置"),
             ("account/blacklist", self.account_blacklist, "POST", "保存申请黑名单"),
             ("account/request", self.account_request, "POST", "处理一条申请"),
-            ("account/friends", self.friends, "POST", "好友列表"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
         ]
@@ -105,9 +110,23 @@ class WebApi:
         ops = self.app.ops.get(pid)
         if ops is None and pid not in self.app.store.known_platforms():
             raise ConfigError("平台不存在")
-        if len(gid) > 128:
+        if len(gid) > 128 or gid.startswith("*"):
             raise ConfigError("群号无效")
         return pid, gid, ops
+
+    def _config_scope(self, body: dict[str, Any]) -> tuple[str, str, tuple[str, ...]]:
+        """(平台, 配置的范围, 这个范围能保存的分区)；范围是群、私聊或平台默认。"""
+        pid, gid, _ = self._scope(body)
+        if body.get("chat_id"):
+            return pid, chat_scope(self._chat_id(body)), CHAT_SECTIONS
+        return pid, gid, GROUP_SECTIONS if gid else tuple(SECTIONS)
+
+    @staticmethod
+    def _chat_id(body: dict[str, Any]) -> str:
+        uid = str(body.get("chat_id") or "")
+        if not uid or len(uid) > 128:
+            raise ConfigError("请先选择一个私聊")
+        return uid
 
     def _group_scope(self, body: dict[str, Any]) -> tuple[str, str, BaseOps]:
         pid, gid, ops = self._scope(body)
@@ -183,6 +202,10 @@ class WebApi:
                 }
                 for key, (label, level) in PERMS.items()
                 for commands in [[c for c in COMMANDS.values() if c.perm == key]]
+            ],
+            "chat_commands": [
+                {"key": c.key, "label": c.name, "desc": c.desc, "caps": c.caps}
+                for c in map(COMMANDS.__getitem__, CHAT_COMMANDS)
             ],
             "levels": LEVELS,
             "contact_modes": CONTACT_MODES,
@@ -268,23 +291,23 @@ class WebApi:
         }
 
     async def save_section(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, gid, _ = self._scope(body)
+        pid, scope, allowed = self._config_scope(body)
         section = str(body.get("section") or "")
         if section not in SECTIONS:
             raise ConfigError("未知的配置分区")
-        if gid and section in ACCOUNT_SECTIONS:
-            raise ConfigError("这些设置属于机器人账号，不能按群单独设置")
+        if section not in allowed:
+            raise ConfigError("这项设置不能在这里单独设置")
         config = body.get("config")
         if config is None:
-            await self.app.store.drop_section(pid, gid, section)
+            await self.app.store.drop_section(pid, scope, section)
         else:
             await self._check_images(config)
-            await self.app.store.save_section(pid, gid, section, config)
+            await self.app.store.save_section(pid, scope, section, config)
         await self.app.images.collect_garbage()
         return {
             "own": config is not None,
             # 键名不能叫 data：页面 SDK 会把响应里的 data 字段直接拆出来
-            "config": self.app.store.section(pid, gid, section),
+            "config": self.app.store.section(pid, scope, section),
         }
 
     async def _check_images(self, config: Any) -> None:
@@ -294,8 +317,10 @@ class WebApi:
                 raise ConfigError("有图片文件已经不存在，请移除后重新上传")
 
     async def reset(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, gid, _ = self._scope(body)
-        await self.app.store.drop_section(pid, gid, None)
+        pid, scope, _ = self._config_scope(body)
+        if not scope:
+            raise ConfigError("请先选择一个群或私聊")
+        await self.app.store.drop_section(pid, scope, None)
         return {"ok": True}
 
     async def delete(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -312,9 +337,12 @@ class WebApi:
         await self.app.store.forget_group(pid, gid)
         return {"ok": True}
 
-    async def reset_groups(self, body: dict[str, Any]) -> dict[str, Any]:
+    async def reset_all(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
-        await self.app.store.drop_all_groups(pid)
+        kind = body.get("kind")
+        if kind not in ("group", "chat"):
+            raise ConfigError("未知的配置范围")
+        await self.app.store.drop_all(pid, chats=kind == "chat")
         return {"ok": True}
 
     async def copy(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -343,7 +371,86 @@ class WebApi:
             raise ConfigError("账号或群号格式错误")
         return ids
 
-    # ---------- 好友与申请 ----------
+    # ---------- 私聊 ----------
+
+    async def chats(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, ops = self._scope(body)
+        store = self.app.store
+        friends: list[dict[str, Any]] | None = None
+        if ops is not None and "friends" in ops.caps:
+            try:
+                friends = await asyncio.wait_for(
+                    ops.friends(Ctx(pid, "", "", "")), PLATFORM_TIMEOUT
+                )
+            except (OpError, TimeoutError) as exc:
+                logger.info("[社交] 获取 %s 的好友列表失败：%s", pid, exc)
+            except Exception:
+                logger.warning("[社交] 获取 %s 的好友列表失败", pid, exc_info=True)
+        rows = {row["id"]: row for row in friends or []}
+        known = store.chats(pid)
+        result = []
+        for uid in {**rows, **known}:
+            row, info = rows.get(uid, {}), known.get(uid, {})
+            avatar = row.get("avatar") or (ops.avatar(uid) if ops else "")
+            result.append(
+                {
+                    "id": uid,
+                    "name": row.get("name") or info.get("name") or "",
+                    "avatar": avatar,
+                    # 平台给不出好友列表时为空，表示不知道
+                    "friend": None if friends is None else uid in rows,
+                    "own": sorted(store.own_sections(pid, chat_scope(uid))),
+                    "paused": store.paused_until(pid, uid),
+                    "last_seen": info.get("last_seen", 0),
+                }
+            )
+        result.sort(
+            key=lambda r: (
+                r["friend"] is False,
+                not (r["own"] or r["paused"]),
+                -r["last_seen"],
+                r["name"] or r["id"],
+            )
+        )
+        return {
+            "chats": result,
+            "listed": friends is not None,
+            "requests": await self._requests(pid),
+        }
+
+    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        """chat_id 为空时返回平台默认。"""
+        pid, _, ops = self._scope(body)
+        store = self.app.store
+        uid = self._chat_id(body) if body.get("chat_id") else ""
+        scope = chat_scope(uid) if uid else ""
+        own = store.own_sections(pid, scope)
+        return {
+            "platform_id": pid,
+            "chat_id": uid,
+            "sections": {
+                name: {
+                    "own": name in own,
+                    "config": store.section(pid, scope, name),
+                    "default": store.section(pid, "", name) if uid else None,
+                }
+                for name in CHAT_SECTIONS
+            },
+            "exempt": bool(uid) and self.app.chat.exempt(pid, uid),
+            "caps": self._caps(ops, ""),
+        }
+
+    async def resume_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        await self.app.store.touch_chat(pid, self._chat_id(body), paused=0)
+        return {"ok": True}
+
+    async def delete_chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        await self.app.store.forget_chat(pid, self._chat_id(body))
+        return {"ok": True}
+
+    # ---------- 机器人账号 ----------
 
     def _account_ops(self, body: dict[str, Any]) -> tuple[str, BaseOps]:
         pid, _, ops = self._scope(body)
@@ -400,7 +507,6 @@ class WebApi:
                 for name in ACCOUNT_SECTIONS
             },
             "blocked": self._blocked(pid),
-            "requests": await self._requests(pid),
             "caps": self._caps(ops, ""),
         }
 
@@ -439,23 +545,6 @@ class WebApi:
         return {
             "message": message,
             "requests": await self._requests(pid),
-            "blocked": self._blocked(pid),
-        }
-
-    async def friends(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, ops = self._account_ops(body)
-        rows = await asyncio.wait_for(
-            ops.friends(Ctx(pid, "", "", "")), PLATFORM_TIMEOUT
-        )
-        return {
-            "friends": [
-                {
-                    "id": row["id"],
-                    "name": row.get("name") or "",
-                    "avatar": row.get("avatar") or "",
-                }
-                for row in rows
-            ]
         }
 
     async def delete_friend(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -466,6 +555,7 @@ class WebApi:
         await asyncio.wait_for(
             ops.delete_friend(Ctx(pid, "", "", ""), uid), PLATFORM_TIMEOUT
         )
+        self.app.chat.forget_friends(pid)
         return {"ok": True}
 
     async def leave(self, body: dict[str, Any]) -> dict[str, Any]:

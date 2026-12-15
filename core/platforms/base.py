@@ -483,6 +483,10 @@ class BaseOps:
         """[{"id", "name"}]"""
         raise Unsupported("查看好友列表")
 
+    def avatar(self, uid: str) -> str:
+        """能直接由账号得出的头像链接。"""
+        return ""
+
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:
         raise Unsupported("删除好友")
 

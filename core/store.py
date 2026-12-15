@@ -1,4 +1,4 @@
-"""SQLite 存储：群配置、黑名单、宵禁、已知群、进群申请与用户名映射。
+"""SQLite 存储：群和私聊配置、黑名单、宵禁、已知群和私聊、申请与用户名映射。
 
 配置、黑名单和宵禁全部缓存在内存里，监听器每条消息都会读，不能每次查库。
 """
@@ -20,7 +20,11 @@ DEFAULT_SCOPE = ""
 USER_SCOPE, GROUP_SCOPE = "*user", "*group"
 # 好友申请和群邀请不属于任何一个已加入的群
 CONTACT_SCOPE = "*contact"
+# 每个私聊的单独设置和群设置存在同一张表，用前缀区分
+CHAT_PREFIX = "*chat:"
 REQUEST_TTL = 30 * 86400
+# 这么久没有私聊过的人不再列出；单独设置过的不受影响
+CHAT_TTL = 90 * 86400
 # 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
     "llm_auth": False,
@@ -41,6 +45,10 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_interval": (0.1, 60),
     "welcome_delay": (0, 60),
 }
+
+
+def chat_scope(uid: str) -> str:
+    return f"{CHAT_PREFIX}{uid}"
 
 
 def clean_settings(values: dict[str, Any]) -> dict[str, Any]:
@@ -96,6 +104,14 @@ CREATE TABLE IF NOT EXISTS groups (
     last_seen INTEGER NOT NULL,
     PRIMARY KEY (platform_id, group_id)
 );
+CREATE TABLE IF NOT EXISTS chats (
+    platform_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    paused_until INTEGER NOT NULL DEFAULT 0,
+    last_seen INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, user_id)
+);
 CREATE TABLE IF NOT EXISTS requests (
     platform_id TEXT NOT NULL,
     flag TEXT NOT NULL,
@@ -127,6 +143,7 @@ class Store:
         self._blacklist: dict[tuple[str, str], dict[str, dict[str, Any]]] = {}
         self._curfews: dict[tuple[str, str], dict[str, Any]] = {}
         self._groups: dict[tuple[str, str], dict[str, Any]] = {}
+        self._chats: dict[tuple[str, str], dict[str, Any]] = {}
         self._users: dict[tuple[str, str], tuple[str, str]] = {}
         self._settings: dict[str, Any] = dict(SETTING_DEFAULTS)
         # 插件配置（AstrBotConfig）；有它时全局设置以它为准
@@ -152,6 +169,9 @@ class Store:
         await self.db.execute(
             "DELETE FROM requests WHERE created_at < ?",
             (int(time.time()) - REQUEST_TTL,),
+        )
+        await self.db.execute(
+            "DELETE FROM chats WHERE last_seen < ?", (int(time.time()) - CHAT_TTL,)
         )
         await self.db.commit()
         await self._load()
@@ -193,6 +213,14 @@ class Store:
             }
         for pid, gid, raw, seen in await self._rows("SELECT * FROM groups"):
             self._groups[(pid, gid)] = {**json.loads(raw), "last_seen": seen}
+        for pid, uid, name, paused, seen in await self._rows(
+            "SELECT platform_id, user_id, name, paused_until, last_seen FROM chats"
+        ):
+            self._chats[(pid, uid)] = {
+                "name": name,
+                "paused": paused,
+                "last_seen": seen,
+            }
         for pid, name, uid, nick in await self._rows("SELECT * FROM usernames"):
             self._users[(pid, name)] = (uid, nick)
         for key, raw in await self._rows("SELECT key, value FROM settings"):
@@ -232,7 +260,7 @@ class Store:
     # ---------- 配置分区 ----------
 
     def section(self, pid: str, gid: str, section: str) -> dict[str, Any]:
-        """返回某群生效的分区配置（副本）：群 → 平台默认 → 内置默认。"""
+        """返回某群或私聊生效的分区配置（副本）：自己 → 平台默认 → 内置默认。"""
         data = self._sections.get((pid, gid, section)) if gid else None
         if data is None:
             data = self._sections.get((pid, DEFAULT_SCOPE, section))
@@ -247,7 +275,7 @@ class Store:
         )
 
     def own_sections(self, pid: str, scope: str) -> set[str]:
-        """返回该群（或平台默认）单独保存过的分区。"""
+        """返回该群、私聊（或平台默认）单独保存过的分区。"""
         return {s for p, g, s in self._sections if p == pid and g == scope}
 
     async def save_section(
@@ -295,13 +323,18 @@ class Store:
         ]:
             del self._sections[key]
 
-    async def drop_all_groups(self, pid: str) -> None:
-        """让某个平台实例的所有群恢复跟随平台默认。"""
-        await self.db.execute(
-            "DELETE FROM sections WHERE platform_id=? AND scope<>''", (pid,)
+    async def drop_all(self, pid: str, chats: bool = False) -> None:
+        """让某个平台实例的所有群（或所有私聊）恢复跟随平台默认。"""
+        keys = [
+            k
+            for k in self._sections
+            if k[0] == pid and k[1] and k[1].startswith(CHAT_PREFIX) == chats
+        ]
+        await self.db.executemany(
+            "DELETE FROM sections WHERE platform_id=? AND scope=? AND section=?", keys
         )
         await self.db.commit()
-        for key in [k for k in self._sections if k[0] == pid and k[1]]:
+        for key in keys:
             del self._sections[key]
 
     async def copy_defaults(self, source: str, target: str) -> None:
@@ -473,7 +506,9 @@ class Store:
 
     def stored_group_ids(self, pid: str) -> set[str]:
         """有任何已存数据的群，用来在机器人离线时仍能列出它们。"""
-        ids = {g for p, g, _ in self._sections if p == pid and g}
+        ids = {
+            g for p, g, _ in self._sections if p == pid and g and not g.startswith("*")
+        }
         ids |= {
             g
             for (p, g), rows in self._blacklist.items()
@@ -487,9 +522,59 @@ class Store:
         return (
             {k[0] for k in self._sections}
             | {k[0] for k in self._groups}
+            | {k[0] for k in self._chats}
             | {k[0] for k in self._curfews}
             | {k[0] for k, entries in self._blacklist.items() if entries}
         )
+
+    # ---------- 已知私聊 ----------
+
+    def chats(self, pid: str) -> dict[str, dict[str, Any]]:
+        """私聊过机器人的人，以及单独设置过的人。"""
+        result = {u: dict(data) for (p, u), data in self._chats.items() if p == pid}
+        for p, scope, _ in self._sections:
+            if p == pid and scope.startswith(CHAT_PREFIX):
+                result.setdefault(scope.removeprefix(CHAT_PREFIX), {})
+        return result
+
+    def paused_until(self, pid: str, uid: str) -> int:
+        """暂停回应到什么时候；没有暂停时为 0。"""
+        until = self._chats.get((pid, uid), {}).get("paused", 0)
+        return until if until > time.time() else 0
+
+    async def touch_chat(
+        self, pid: str, uid: str, name: str = "", paused: int | None = None
+    ) -> None:
+        """更新已知私聊；内容没变且一小时内写过时不落库。"""
+        now = int(time.time())
+        old = self._chats.get((pid, uid), {})
+        new = {
+            "name": name or old.get("name", ""),
+            "paused": old.get("paused", 0) if paused is None else paused,
+        }
+        if (
+            now - old.get("last_seen", 0) < 3600
+            and new["name"] == old["name"]
+            and new["paused"] == old["paused"]
+        ):
+            return
+        # 在页面上恢复回应不算对方来过
+        seen = old.get("last_seen", now) if paused == 0 else now
+        self._chats[(pid, uid)] = {**new, "last_seen": seen}
+        await self.db.execute(
+            "INSERT OR REPLACE INTO chats (platform_id, user_id, name, paused_until,"
+            " last_seen) VALUES (?,?,?,?,?)",
+            (pid, uid, new["name"], new["paused"], seen),
+        )
+        await self.db.commit()
+
+    async def forget_chat(self, pid: str, uid: str) -> None:
+        await self.drop_section(pid, chat_scope(uid), None)
+        await self.db.execute(
+            "DELETE FROM chats WHERE platform_id=? AND user_id=?", (pid, uid)
+        )
+        await self.db.commit()
+        self._chats.pop((pid, uid), None)
 
     # ---------- 进群申请 ----------
 

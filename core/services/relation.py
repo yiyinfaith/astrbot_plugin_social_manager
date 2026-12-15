@@ -173,6 +173,7 @@ class RelationService:
             await ops.delete_friend(ctx, row["id"])
         except OpError as exc:
             return f"删除好友 {self._label(row)} 失败：{exc}"
+        self.app.chat.forget_friends(ctx.platform_id)
         logger.info("[社交] 已删除好友 %s", row["id"])
         return f"已删除好友 {self._label(row)}"
 

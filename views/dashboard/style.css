@@ -1106,7 +1106,8 @@ textarea.input {
   gap: 4px;
   overflow-x: auto;
   margin-bottom: 12px;
-  border-bottom: 1px solid var(--line);
+  /* 分隔线画在里面：用负边距去压线会多出 1 像素，出现竖向滚动条 */
+  box-shadow: inset 0 -1px var(--line);
   scrollbar-width: thin;
 }
 
@@ -1117,7 +1118,6 @@ textarea.input {
   font-weight: 500;
   color: var(--muted);
   border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
 }
 
 .tabs button:hover {
@@ -1259,21 +1259,38 @@ textarea.input {
   flex: none;
 }
 
-.contact-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 4px 8px 10px;
+.perm-note {
+  padding: 8px;
 }
 
-.contact-head .search {
-  flex: 1;
-  max-width: 320px;
+/* 默认配置页里切换群聊、私聊和机器人账号 */
+.scope-bar {
+  margin-bottom: 14px;
 }
 
-.contact-list {
-  max-height: 60vh;
-  overflow-y: auto;
+/* 私聊列表顶部的「待处理的申请」 */
+.group-item.pinned {
+  width: calc(100% - 16px);
+  margin: 0 8px 4px;
+}
+
+.avatar.symbol {
+  background: var(--field);
+}
+
+.count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.detail > .notice {
+  margin: 0 0 12px;
 }
 
 .contact-item {

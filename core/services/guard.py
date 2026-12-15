@@ -65,10 +65,10 @@ class GuardService:
         spam = (
             data["spamming_ban_time"] > 0
             and "mute" in caps
-            and self._is_spam(ctx, uid, data["spamming_ban_time"])
+            and self.is_spam(ctx, uid, data["spamming_ban_time"])
         )
         text = args.plain_text(event, ops.strip_mentions).lower()
-        word = self._match(data, text)
+        word = self.match(data, text)
         if not spam and not word:
             return
         # 管理员和群主不受限制；放在命中之后查，平时不产生接口请求
@@ -82,7 +82,7 @@ class GuardService:
         # 命中后不再交给其他插件和大模型处理
         event.stop_event()
 
-    def _match(self, data: dict[str, Any], text: str) -> str | None:
+    def match(self, data: dict[str, Any], text: str) -> str | None:
         if not text:
             return None
         if data["custom_ban_words"] and (
@@ -115,7 +115,7 @@ class GuardService:
             except OpError as exc:
                 logger.warning("[社交] 违禁词禁言失败：%s", exc)
 
-    def _is_spam(self, ctx: Ctx, uid: str, ban_time: int) -> bool:
+    def is_spam(self, ctx: Ctx, uid: str, ban_time: int) -> bool:
         """连续若干条消息的间隔都小于阈值。按机器人分开计数，避免多号重复累加。"""
         key = (ctx.platform_id, ctx.self_id, ctx.group_id, uid)
         now = time.monotonic()

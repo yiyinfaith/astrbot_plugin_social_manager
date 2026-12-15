@@ -1,6 +1,7 @@
-"""群配置的分区、字段、默认值与清洗规则。
+"""群和私聊配置的分区、字段、默认值与清洗规则。
 
-每个群的配置由若干「分区」组成，每个分区独立决定是跟随平台默认还是使用自己的一份。
+每个群、每个私聊的配置由若干「分区」组成，每个分区独立决定是跟随平台默认还是使用
+自己的一份。
 """
 
 from __future__ import annotations
@@ -9,6 +10,8 @@ import copy
 import re
 from dataclasses import dataclass
 from typing import Any
+
+from .commands import COMMANDS
 
 PLUGIN_NAME = "astrbot_plugin_social_manager"
 
@@ -19,6 +22,11 @@ BAN_TIME_MAX = 30 * 86400
 # 收到好友申请、群邀请时怎么办
 MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE = "人工审核", "自动同意", "自动拒绝", "不处理"
 CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
+
+# 可以按私聊放行的指令；申请审批看的是审批员，不在这里
+CHAT_COMMANDS = tuple(
+    key for key, c in COMMANDS.items() if c.private and c.category == "好友与群"
+)
 
 
 @dataclass(frozen=True)
@@ -96,6 +104,25 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
     },
+    # 以下三个分区用于私聊
+    "chat": {
+        "enabled": _b(True, "回应私聊"),
+        "friend_only": _b(False, "只回应好友"),
+        "quiet": _b(False, "勿扰时段"),
+        "start": Field("clock", "23:00", "勿扰开始时间"),
+        "end": Field("clock", "07:00", "勿扰结束时间"),
+        "text": _t("", "不回应时的提示", 500),
+    },
+    "chat_guard": {
+        "builtin_ban": _b(False, "启用内置禁词"),
+        "custom_ban_words": _w("自定义违禁词"),
+        "word_ban_time": _i(360, 0, BAN_TIME_MAX, "违禁词暂停时长"),
+        "spamming_ban_time": _i(0, 0, BAN_TIME_MAX, "刷屏暂停时长"),
+        "notice": _b(True, "告诉对方原因"),
+    },
+    "chat_perms": {
+        "allow": Field("picks", [], "允许使用的指令", options=CHAT_COMMANDS),
+    },
     # 以下三个分区属于机器人账号，只在平台一级保存
     "audit": {
         "friend": Field("choice", MANUAL, "好友申请", options=CONTACT_MODES),
@@ -125,7 +152,10 @@ SECTIONS: dict[str, dict[str, Field]] = {
 
 # 只在平台一级保存的分区
 ACCOUNT_SECTIONS = ("audit", "alert", "inspect")
-GROUP_SECTIONS = tuple(name for name in SECTIONS if name not in ACCOUNT_SECTIONS)
+CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms")
+GROUP_SECTIONS = tuple(
+    name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
+)
 
 SECTION_LABELS = {
     "welcome": "入群欢迎",
@@ -135,6 +165,9 @@ SECTION_LABELS = {
     "guard": "违禁与刷屏",
     "vote": "禁言",
     "perms": "指令权限",
+    "chat": "私聊回应",
+    "chat_guard": "违禁与刷屏",
+    "chat_perms": "指令权限",
     "audit": "申请审批",
     "alert": "机器人动态",
     "inspect": "抽查聊天记录",
@@ -252,6 +285,16 @@ def clean_value(field: Field, value: Any) -> Any:
         if value not in field.options:
             raise ConfigError(f"{field.label}的选项不对")
         return value
+    if kind == "clock":
+        match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(value).strip(), re.A)
+        if not match or int(match[1]) > 23 or int(match[2]) > 59:
+            raise ConfigError(f"{field.label}应为 24 小时制，如 23:00")
+        return f"{int(match[1]):02d}:{match[2]}"
+    if kind == "picks":
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{field.label}应为列表")
+        # 指令增减后，已保存的旧名称直接忽略
+        return [x for x in field.options if x in value]
     if kind == "words":
         return clean_words(value)
     if kind == "range":

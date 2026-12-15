@@ -430,7 +430,7 @@ async def test_contact_tools(bot, qq):
     member, admin = await call_event(bot, MEMBER), await call_event(bot, SUPER, "")
     stranger = await call_event(bot, MEMBER, "")
     assert "权限" in await plugin.get_contact_list(member, "friend")
-    assert "管理员" in await plugin.get_contact_list(stranger, "friend")
+    assert "权限" in await plugin.get_contact_list(stranger, "friend")
     assert "好友甲" in await plugin.get_contact_list(admin, "friend")
     assert "kind" in await plugin.get_contact_list(admin, "x")
     # 工具只认群号，不认序号
@@ -469,6 +469,7 @@ async def test_account_page(bot, qq):
     await friend(bot)
     page = await post(bot, "account", **scope)
     assert set(page["sections"]) == {"audit", "alert", "inspect"}
+    page = await post(bot, "chats", **scope)
     kinds = {r["kind"]: r for r in page["requests"]}
     assert kinds["join"]["group_id"] == GROUP and kinds["friend"]["user_id"] == FRIEND
     result = await post(
@@ -483,8 +484,6 @@ async def test_account_page(bot, qq):
     assert (await post(bot, "account/blacklist", **scope, kind="x"))[
         "status"
     ] == "error"
-    friends = await post(bot, "account/friends", **scope)
-    assert [f["id"] for f in friends["friends"]] == ["5", "6"]
     await post(bot, "account/friend/delete", **scope, user_id="5")
     assert qq.named("delete_friend")
     await post(bot, "account/leave", **scope, group_id="200")
