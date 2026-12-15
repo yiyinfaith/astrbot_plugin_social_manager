@@ -608,13 +608,13 @@ textarea.input {
 
 /* ---------- 平台与指标 ---------- */
 
+/* 平台多时换行显示，避免被截断又没法拖动 */
 .platform-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  overflow-x: auto;
   padding: 2px;
   margin: -2px -2px 14px;
-  scrollbar-width: none;
 }
 
 .platform-pill {
@@ -1100,7 +1100,7 @@ textarea.input {
   overflow-x: auto;
   margin-bottom: 12px;
   border-bottom: 1px solid var(--line);
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
 
 .tabs button {
@@ -1460,8 +1460,7 @@ textarea.input {
 
   .nav-list {
     flex-direction: row;
-    overflow-x: auto;
-    scrollbar-width: none;
+    flex-wrap: wrap;
   }
 
   .nav-list button {
