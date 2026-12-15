@@ -18,6 +18,7 @@ from astrbot.core.platform.sources.aiocqhttp.aiocqhttp_message_event import (
 )
 
 from .. import clock
+from . import qqpacket
 from .base import (
     PLATFORM_CAPS,
     BaseOps,
@@ -76,7 +77,7 @@ class OneBotOps(BaseOps):
         except OpError:
             raise
         except Exception as exc:
-            logger.debug("[群管] OneBot %s 调用失败", action, exc_info=True)
+            logger.debug("[社交] OneBot %s 调用失败", action, exc_info=True)
             raise OpError(f"协议端没有响应（{type(exc).__name__}）") from exc
 
     @staticmethod
@@ -102,6 +103,8 @@ class OneBotOps(BaseOps):
             return None
         gid, uid = str(raw.get("group_id") or ""), str(raw.get("user_id") or "")
         self_id = str(raw.get("self_id") or event.get_self_id() or "")
+        if raw["post_type"] == "request" and raw.get("request_type") == "friend":
+            return self._contact_event("friend", raw, self_id, event) if uid else None
         if not gid or not uid:
             return None
         ctx = Ctx(self.platform_id, gid, gid, self_id, event)
@@ -110,7 +113,13 @@ class OneBotOps(BaseOps):
             operator = ""
         sub = raw.get("sub_type")
         if raw["post_type"] == "request":
-            if raw.get("request_type") != "group" or sub != "add":
+            if raw.get("request_type") != "group":
+                return None
+            # 群友邀请别人时，有的协议端也报 invite，但会写明被邀请的是谁
+            invited = str(raw.get("invited_id") or self_id)
+            if sub == "invite" and invited == self_id:
+                return self._contact_event("invite", raw, self_id, event)
+            if sub != "add":
                 return None
             return GroupEvent(
                 "request",
@@ -121,18 +130,51 @@ class OneBotOps(BaseOps):
                 extra={"sub_type": "add"},
             )
         if raw.get("notice_type") == "group_increase":
-            if uid == self_id:
-                return None
-            return GroupEvent("join", ctx, uid, operator_id=operator)
+            kind = "bot_joined" if uid == self_id else "join"
+            return GroupEvent(kind, ctx, uid, operator_id=operator)
         if raw.get("notice_type") == "group_decrease":
             if uid == self_id or sub in ("kick_me", "disband"):
-                return GroupEvent("bot_left", ctx, uid, operator_id=operator)
+                kicked = sub == "kick_me" or (
+                    sub != "disband" and operator not in ("", self_id)
+                )
+                kind = "bot_kicked" if kicked else "bot_left"
+                return GroupEvent(
+                    kind,
+                    ctx,
+                    self_id,
+                    operator_id=operator,
+                    extra={"disband": sub == "disband"},
+                )
             # 有的协议端踢人也报 leave，但会带上别人的 operator_id
             kicked = sub == "kick" or (operator and operator != uid)
             return GroupEvent(
                 "kick" if kicked else "leave", ctx, uid, operator_id=operator
             )
+        if uid == self_id and raw.get("notice_type") == "group_ban":
+            return GroupEvent(
+                "bot_mute",
+                ctx,
+                uid,
+                operator_id=operator,
+                extra={
+                    "duration": 0 if sub == "lift_ban" else to_int(raw.get("duration"))
+                },
+            )
+        if uid == self_id and raw.get("notice_type") == "group_admin":
+            return GroupEvent("bot_admin", ctx, uid, extra={"enable": sub == "set"})
         return None
+
+    def _contact_event(
+        self, kind: str, raw: dict[str, Any], self_id: str, event: Any
+    ) -> GroupEvent:
+        gid = str(raw.get("group_id") or "") if kind == "invite" else ""
+        return GroupEvent(
+            kind,
+            Ctx(self.platform_id, gid, gid, self_id, event),
+            str(raw.get("user_id")),
+            comment=str(raw.get("comment") or ""),
+            flag=str(raw.get("flag") or ""),
+        )
 
     # ---------- 查询 ----------
 
@@ -144,7 +186,7 @@ class OneBotOps(BaseOps):
             try:
                 rows = _items(await self.call(ctx, "get_group_list"))
             except OpError as exc:
-                logger.debug("[群管] 获取 %s 的群列表失败：%s", self_id, exc)
+                logger.debug("[社交] 获取 %s 的群列表失败：%s", self_id, exc)
                 continue
             for row in rows:
                 gid = str(row.get("group_id") or "")
@@ -170,9 +212,12 @@ class OneBotOps(BaseOps):
             info = await self.call(ctx, "get_group_info", group_id=self._gid(ctx))
         except OpError:
             return await super().group_info(ctx)
+        # 机器人不在的群，有的协议端返回空名字和 0 人
+        known = await super().group_info(ctx)
+        info = info if isinstance(info, dict) else {}
         return {
-            "name": str(info.get("group_name") or ""),
-            "member_count": info.get("member_count"),
+            "name": str(info.get("group_name") or "") or known["name"],
+            "member_count": info.get("member_count") or known["member_count"],
         }
 
     @staticmethod
@@ -420,6 +465,211 @@ class OneBotOps(BaseOps):
             reason="" if approve else reason,
         )
 
+    # ---------- 好友与群 ----------
+
+    async def leave(self, ctx: Ctx) -> None:
+        await self.call(ctx, "set_group_leave", group_id=self._gid(ctx))
+
+    async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
+        return [
+            {
+                "id": str(row["user_id"]),
+                "name": str(row.get("remark") or row.get("nickname") or ""),
+                "avatar": f"https://q1.qlogo.cn/g?b=qq&nk={row['user_id']}&s=100",
+            }
+            for row in _items(await self.call(ctx, "get_friend_list"), "friends")
+            # 好友列表里有的协议端会带上机器人自己
+            if row.get("user_id") and str(row["user_id"]) != ctx.self_id
+        ]
+
+    async def delete_friend(self, ctx: Ctx, uid: str) -> None:
+        await self.call(ctx, "delete_friend", user_id=self._uid(uid))
+
+    async def add_friend(self, ctx: Ctx, uid: str, text: str, remark: str) -> bool:
+        if not is_id(ctx.self_id):
+            raise OpError("不知道当前是哪个 QQ 号")
+        packet = qqpacket.friend_request(
+            int(ctx.self_id), self._uid(uid), text, remark
+        ).hex()
+        result = await self._send_packet(ctx, qqpacket.FRIEND_COMMAND, packet)
+        if not result:
+            return False
+        try:
+            code, message = qqpacket.friend_result(bytes.fromhex(result))
+        except ValueError:
+            return False
+        if code:
+            raise OpError(brief(message, 120) or f"QQ 拒绝了申请（{code}）")
+        return True
+
+    async def _send_packet(self, ctx: Ctx, command: str, data: str) -> str:
+        """发送原始封包。只有明确是「没有这个接口」才换下一种写法，避免重复发送。"""
+        for action, params in (
+            ("send_packet", {"cmd": command, "data": data, "rsp": True}),
+            ("send_pb", {"cmd": command, "hex": data}),
+        ):
+            try:
+                result = await self.call(ctx, action, **params)
+            except OpError as exc:
+                failed = exc.__cause__
+                info = getattr(failed, "result", None)
+                code = info.get("retcode") if isinstance(info, dict) else None
+                if to_int(code) == 1404 or re.search(
+                    r"not support|unsupported|unknown action|不支持", str(exc), re.I
+                ):
+                    continue
+                raise
+            if isinstance(result, dict):
+                result = result.get("hex") or result.get("data") or ""
+            return result if isinstance(result, str) else ""
+        raise OpError("协议端不支持发送原始封包，没法主动加好友")
+
+    async def handle_contact(
+        self, ctx: Ctx, request: dict[str, Any], approve: bool, text: str
+    ) -> None:
+        flag = str(request["flag"])
+        if request["kind"] == "invite":
+            await self.call(
+                ctx,
+                "set_group_add_request",
+                flag=flag,
+                sub_type="invite",
+                approve=approve,
+                reason="" if approve else text,
+            )
+            return
+        await self.call(
+            ctx,
+            "set_friend_add_request",
+            flag=flag,
+            approve=approve,
+            remark=text if approve else "",
+        )
+        if approve and text:
+            # 有的协议端会忽略上面的备注，再单独设一次
+            try:
+                await self.call(
+                    ctx,
+                    "set_friend_remark",
+                    user_id=self._uid(str(request["user_id"])),
+                    remark=text,
+                )
+            except OpError as exc:
+                logger.info("[社交] 设置好友备注未成功：%s", exc)
+
+    async def share(self, ctx: Ctx, to_user: str, kind: str, target: str) -> None:
+        data = {"type": "qq" if kind == "user" else "group", "id": target}
+        await self._send_to(
+            ctx, to_user, "msg", message=[{"type": "contact", "data": data}]
+        )
+
+    async def _send_to(self, ctx: Ctx, to_user: str, what: str, **params: Any) -> None:
+        if to_user:
+            await self.call(
+                ctx, f"send_private_{what}", user_id=self._uid(to_user), **params
+            )
+        else:
+            await self.call(
+                ctx, f"send_group_{what}", group_id=self._gid(ctx), **params
+            )
+
+    async def chat_log(
+        self, ctx: Ctx, kind: str, target: str, count: int
+    ) -> list[dict[str, Any]]:
+        if kind == "user":
+            data = await self.call(
+                ctx, "get_friend_msg_history", user_id=self._uid(target), count=count
+            )
+        else:
+            data = await self.call(
+                ctx, "get_group_msg_history", group_id=self._uid(target), count=count
+            )
+        rows = _items(data, "messages")
+        rows.sort(key=lambda row: to_int(row.get("time")))
+        return rows[-count:]
+
+    @classmethod
+    def _node(cls, row: dict[str, Any], plain: bool = False) -> dict[str, Any]:
+        """消息 -> 转发节点。收到的消息段有的不能原样发出去，换成文字说明。"""
+        sender = row.get("sender") or {}
+        uid = str(sender.get("user_id") or row.get("user_id") or "")
+        name = str(sender.get("card") or sender.get("nickname") or uid or "未知")
+        message = row.get("message")
+        content: list[dict[str, Any]] = []
+        if isinstance(message, str) or plain:
+            content.append(cls._plain(message))
+        else:
+            for seg in message or []:
+                if not isinstance(seg, dict):
+                    continue
+                kind, data = seg.get("type"), seg.get("data") or {}
+                if kind in ("text", "face"):
+                    content.append({"type": kind, "data": data})
+                elif kind == "image" and (source := data.get("url")):
+                    content.append({"type": "image", "data": {"file": source}})
+                elif kind != "reply":
+                    content.append(cls._plain([seg]))
+        return {
+            "type": "node",
+            "data": {
+                # 两套字段名分别对应 go-cqhttp 和 NapCat 系协议端
+                "name": name,
+                "uin": uid,
+                "nickname": name,
+                "user_id": uid,
+                "content": content or [cls._plain("[消息]")],
+            },
+        }
+
+    @classmethod
+    def _plain(cls, message: Any) -> dict[str, Any]:
+        labels = {
+            "record": "[语音]",
+            "video": "[视频]",
+            "file": "[文件]",
+            "forward": "[合并转发]",
+            "json": "[卡片消息]",
+            "xml": "[卡片消息]",
+            "mface": "[表情]",
+        }
+        if isinstance(message, str):
+            text = cls._text(message)
+        else:
+            parts = []
+            for seg in message or []:
+                kind = seg.get("type") if isinstance(seg, dict) else ""
+                data = (seg.get("data") or {}) if isinstance(seg, dict) else {}
+                if kind == "at":
+                    parts.append(f"@{data.get('name') or data.get('qq') or ''} ")
+                elif kind in labels:
+                    parts.append(labels[kind])
+                else:
+                    parts.append(cls._text([seg]))
+            text = "".join(parts)
+        return {"type": "text", "data": {"text": text or "[消息]"}}
+
+    async def forward(
+        self, ctx: Ctx, to_user: str, rows: list[dict[str, Any]], batch: int
+    ) -> None:
+        for start in range(0, len(rows), max(1, batch)):
+            part = rows[start : start + max(1, batch)]
+            try:
+                await self._send_to(
+                    ctx,
+                    to_user,
+                    "forward_msg",
+                    messages=[self._node(row) for row in part],
+                )
+            except OpError as exc:
+                # 图片过期等原因会让整批发不出去，退回纯文字再发一次
+                logger.info("[社交] 合并转发失败，改发纯文字：%s", exc)
+                await self._send_to(
+                    ctx,
+                    to_user,
+                    "forward_msg",
+                    messages=[self._node(row, plain=True) for row in part],
+                )
+
     # ---------- 群文件 ----------
 
     async def list_files(
@@ -475,8 +725,9 @@ class OneBotOps(BaseOps):
         message = await AiocqhttpMessageEvent._parse_onebot_json(MessageChain(chain))
         await self.call(ctx, "send_group_msg", group_id=self._gid(ctx), message=message)
 
-    async def send_private(self, uid: str, text: str) -> None:
-        online = self.connected_ids()
+    async def send_private(self, uid: str, text: str, self_id: str = "") -> None:
+        # 优先用收到事件的号，不行再换其他在线的号
+        online = sorted(self.connected_ids(), key=lambda x: x != self_id)
         for self_id in online or [""]:
             try:
                 await self.call(

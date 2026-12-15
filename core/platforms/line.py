@@ -1,4 +1,4 @@
-"""LINE。官方账号只能收到入群/退群事件，没有任何群管理接口。"""
+"""LINE。官方账号只能收到入群/退群事件和退出群聊，没有其他群管理接口。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import Any
 
 from astrbot.api import logger
 
-from .base import PLATFORM_CAPS, BaseOps, Ctx, GroupEvent, Member
+from .base import PLATFORM_CAPS, BaseOps, Ctx, GroupEvent, Member, OpError
 
 
 class LineOps(BaseOps):
@@ -55,6 +55,16 @@ class LineOps(BaseOps):
                         GroupEvent(kind, ctx, uid, extra={"type": source.get("type")})
                     )
 
+    async def leave(self, ctx: Ctx) -> None:
+        kind = "room" if ctx.group_id.startswith("R") else "group"
+        done = await self.inst.line_api._post_json(
+            f"https://api.line.me/v2/bot/{kind}/{ctx.group_id}/leave",
+            payload={},
+            op_name="leave",
+        )
+        if not done:
+            raise OpError("LINE 拒绝了这个操作")
+
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
         kind = "room" if ctx.group_id.startswith("R") else "group"
         try:
@@ -62,7 +72,7 @@ class LineOps(BaseOps):
                 kind, ctx.group_id, uid
             )
         except Exception as exc:
-            logger.debug("[群管] 查询 LINE 成员 %s 失败：%s", uid, exc)
+            logger.debug("[社交] 查询 LINE 成员 %s 失败：%s", uid, exc)
             return None
         # LINE 不提供群主/管理员身份
         return (
@@ -81,5 +91,5 @@ class LineOps(BaseOps):
                 or info["member_count"]
             )
         except Exception as exc:
-            logger.debug("[群管] 查询 LINE 群 %s 失败：%s", ctx.group_id, exc)
+            logger.debug("[社交] 查询 LINE 群 %s 失败：%s", ctx.group_id, exc)
         return info

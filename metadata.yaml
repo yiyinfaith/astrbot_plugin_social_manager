@@ -1,17 +1,17 @@
-name: astrbot_plugin_group_admin
-display_name: 群管助手
-desc: 多平台群管理：禁言、踢人、撤回、公告、违禁词、宵禁、进群审核，以及带图片的入群欢迎和退群通知，每个群可以单独设置。
-short_desc: 多平台群管理、进群审核、入群欢迎与退群通知。
+name: astrbot_plugin_social_manager
+display_name: 社交管理
+desc: 多平台社交管理：禁言、踢人、撤回、公告、违禁词、宵禁、进群审核、带图片的入群欢迎和退群通知，以及好友申请与群邀请审批、好友和群列表、自动退群、抽查聊天记录。每个群可以单独设置。
+short_desc: 多平台群管理、好友与群邀请审批、入群欢迎与退群通知。
 version: v1.0.0
 author: "一吟Faith"
 logo: logo.png
 category: utility
-repo: https://github.com/yiyinfaith/astrbot_plugin_group_admin
+repo: https://github.com/yiyinfaith/astrbot_plugin_social_manager
 astrbot_version: ">=4.30.0,<5"
 views:
   - name: dashboard
     target: plugin_page
-    title: 群管助手
+    title: 社交管理
     icon: views/dashboard/icon.svg
 support_platforms:
   - aiocqhttp
@@ -32,4 +32,4 @@ support_platforms:
   - weixin_oc
   - misskey
 help: |
-  在群里发送「群管帮助」查看当前平台能用的指令；欢迎词、图片、审核规则和指令权限在插件详情页的「群管助手」页面设置。
+  发送「社交帮助」查看当前平台能用的指令；欢迎词、图片、审批规则、黑名单和指令权限在插件详情页的「社交管理」页面设置。

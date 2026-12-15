@@ -164,6 +164,9 @@ class SlackOps(BaseOps):
     async def kick(self, ctx: Ctx, uid: str, block: bool = False) -> None:
         await self._call("conversations_kick", channel=ctx.group_id, user=uid)
 
+    async def leave(self, ctx: Ctx) -> None:
+        await self._call("conversations_leave", channel=ctx.group_id)
+
     async def recall(self, ctx: Ctx, message_id: str) -> None:
         await self._call("chat_delete", channel=ctx.group_id, ts=message_id)
 

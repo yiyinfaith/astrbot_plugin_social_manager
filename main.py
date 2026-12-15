@@ -1,4 +1,4 @@
-"""群管助手：指令、监听器与大模型工具的注册入口，具体逻辑都在 core 里。"""
+"""社交管理：指令、监听器与大模型工具的注册入口，具体逻辑都在 core 里。"""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ from .core.web import WebApi
 # 违禁消息要在「判断是否接话」之类的监听器之前拦下
 LISTENER_PRIORITY = 150
 
-# 工具 -> 用到的指令；当前群一条都用不了时，不把这个工具给大模型
+# 工具 -> 用到的指令；当前会话一条都用不了时，不把这个工具给大模型
 TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "set_group_ban": ("ban", "unban", "whole_ban"),
     "set_member_info": ("card", "title"),
@@ -30,6 +30,9 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "set_group_info": ("group_name", "portrait"),
     "manage_group_notice": ("notice_send", "notice_list"),
     "manage_group_file": ("file_view", "file_upload", "file_delete"),
+    "get_contact_list": ("group_list", "friend_list"),
+    "manage_contact": ("friend_add", "friend_delete", "leave", "share"),
+    "check_chat_history": ("chat_log",),
 }
 
 
@@ -58,7 +61,7 @@ def seconds(value: Any) -> int | None:
         raise OpError("禁言时长应为秒数") from None
 
 
-class GroupAdminPlugin(Star):
+class SocialManagerPlugin(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
         super().__init__(context)
         self.app = App(
@@ -85,6 +88,8 @@ class GroupAdminPlugin(Star):
     async def _run(
         self, key: str, event: AstrMessageEvent
     ) -> AsyncGenerator[Any, None]:
+        if not self.app.accepts(key, event):
+            return
         reply = await self.app.run(key, event)
         if isinstance(reply, list):
             yield event.chain_result(reply)
@@ -96,10 +101,11 @@ class GroupAdminPlugin(Star):
     # ---------- 监听 ----------
 
     @filter.event_message_type(
-        filter.EventMessageType.GROUP_MESSAGE, priority=LISTENER_PRIORITY
+        filter.EventMessageType.GROUP_MESSAGE | filter.EventMessageType.PRIVATE_MESSAGE,
+        priority=LISTENER_PRIORITY,
     )
-    async def inspect_group_message(self, event: AstrMessageEvent):
-        """进群退群事件、违禁词与刷屏检测，以及引用消息时的指令识别"""
+    async def inspect_message(self, event: AstrMessageEvent):
+        """进群退群与好友申请等事件、违禁词与刷屏检测，以及引用消息时的指令识别"""
         key = await self.app.on_message(event)
         if key:
             async for result in self._run(key, event):
@@ -107,16 +113,21 @@ class GroupAdminPlugin(Star):
 
     @filter.on_llm_request()
     async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:
-        """移除当前会话用不了的群管工具"""
+        """移除当前会话用不了的社交工具"""
         tools = getattr(req, "func_tool", None)
         if tools is None:
             return
         ops = self.app.ops_for(event)
-        caps: frozenset[str] = frozenset()
-        if ops and event.get_group_id() and not event.is_private_chat():
-            caps = ops.caps_for(ops.context(event))
+        private = event.is_private_chat() or not event.get_group_id()
+        caps: frozenset[str] | None = None
+        if ops and not private:
+            # 平台没有开放任何管理接口的群（如 QQ 官方机器人的群聊）不提供工具
+            caps = ops.caps_for(ops.context(event)) or None
+        elif ops and event.is_admin():
+            caps = ops.caps or None
         for name, keys in TOOL_COMMANDS.items():
-            if not caps or not any(available(COMMANDS[k], caps) for k in keys):
+            usable = [COMMANDS[k] for k in keys if COMMANDS[k].private or not private]
+            if caps is None or not any(available(c, caps) for c in usable):
                 tools.remove_tool(name)
 
     # ---------- 指令 ----------
@@ -279,14 +290,62 @@ class GroupAdminPlugin(Star):
 
     @command("approve")
     async def cmd_approve(self, event: AstrMessageEvent):
-        """同意进群；引用申请通知，不引用则处理最近一条"""
+        """同意进群、好友申请或群邀请；引用通知，不引用则处理最近一条。用法：批准 [好友备注]"""
         async for result in self._run("approve", event):
             yield result
 
     @command("refuse")
     async def cmd_refuse(self, event: AstrMessageEvent):
-        """拒绝进群；引用申请通知，不引用则处理最近一条。用法：驳回 [理由]"""
+        """拒绝申请；引用通知，不引用则处理最近一条。用法：驳回 [理由]"""
         async for result in self._run("refuse", event):
+            yield result
+
+    @command("reject")
+    async def cmd_reject(self, event: AstrMessageEvent):
+        """拒绝并拉黑申请人，群邀请则拉黑那个群；需要引用通知。用法：拉黑 [理由]"""
+        async for result in self._run("reject", event):
+            yield result
+
+    @command("group_list")
+    async def cmd_group_list(self, event: AstrMessageEvent):
+        """查看机器人加入的群"""
+        async for result in self._run("group_list", event):
+            yield result
+
+    @command("leave")
+    async def cmd_leave(self, event: AstrMessageEvent):
+        """退出群聊，可写多个或区间，如 1 3-5。用法：退群 <序号|群号>"""
+        async for result in self._run("leave", event):
+            yield result
+
+    @command("friend_list")
+    async def cmd_friend_list(self, event: AstrMessageEvent):
+        """查看机器人的好友"""
+        async for result in self._run("friend_list", event):
+            yield result
+
+    @command("friend_add")
+    async def cmd_friend_add(self, event: AstrMessageEvent):
+        """发送好友申请；对方设了问题时，验证消息写答案。用法：加好友 <QQ号|@群友> [验证消息] [备注]"""
+        async for result in self._run("friend_add", event):
+            yield result
+
+    @command("friend_delete")
+    async def cmd_friend_delete(self, event: AstrMessageEvent):
+        """删除好友，可写多个或区间。用法：删好友 <序号|QQ号|@群友>"""
+        async for result in self._run("friend_delete", event):
+            yield result
+
+    @command("share")
+    async def cmd_share(self, event: AstrMessageEvent):
+        """发送名片；不写则随机推荐一个好友或群。用法：推荐 [群号|QQ号|@群友]"""
+        async for result in self._run("share", event):
+            yield result
+
+    @command("chat_log")
+    async def cmd_chat_log(self, event: AstrMessageEvent):
+        """转发最近的聊天记录；不写则随机抽一个群。用法：抽查 [群号|QQ号|@群友] [数量]"""
+        async for result in self._run("chat_log", event):
             yield result
 
     # ---------- 大模型工具 ----------
@@ -309,7 +368,7 @@ class GroupAdminPlugin(Star):
         except OpError as exc:
             return f"失败：{exc}"
         except Exception as exc:
-            logger.exception("[群管] 工具执行出错")
+            logger.exception("[社交] 工具执行出错")
             return f"失败：{type(exc).__name__}"
 
     @staticmethod
@@ -578,4 +637,106 @@ class GroupAdminPlugin(Star):
             event,
             lambda call: self.app.files.tool_upload(call, str(url).strip(), path),
             auth=need_auth,
+        )
+
+    @filter.llm_tool(name="get_contact_list")
+    async def get_contact_list(self, event: AstrMessageEvent, kind: str = "group"):
+        """查看机器人加入的群或机器人的好友（始终检查当前用户的权限）。
+
+        Args:
+            kind(string): group 查看群列表，friend 查看好友列表
+        """
+        try:
+            kind = self._action(kind, ("group", "friend"))
+        except OpError:
+            return "失败：kind 只能是 group / friend"
+        return await self._tool(
+            f"{kind}_list", event, lambda call: self.app.relation.listing(call, kind)
+        )
+
+    @filter.llm_tool(name="manage_contact")
+    async def manage_contact(
+        self,
+        event: AstrMessageEvent,
+        action: str,
+        target_id: str = "",
+        target_type: str = "user",
+        message: str = "",
+        remark: str = "",
+        need_auth: bool = True,
+    ):
+        """管理机器人的好友和群：加好友、删好友、退群，或把好友、群的名片发到当前会话。
+
+        Args:
+            action(string): add_friend 申请加好友，delete_friend 删除好友，leave_group 退出群聊，share_card 发送名片
+            target_id(string): 对方的 QQ 号或群号；leave_group 留空为当前群，share_card 留空为随机推荐
+            target_type(string): 只用于 share_card，user 为个人名片，group 为群名片
+            message(string): 只用于 add_friend，验证消息；对方设了问题时填答案
+            remark(string): 只用于 add_friend，好友备注
+            need_auth(boolean): 只用于 share_card，是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；其他操作始终检查
+        """
+        relation, target = self.app.relation, str(target_id or "").strip()
+        if target and not is_ref(target):
+            return "失败：target_id 格式不对"
+        try:
+            action = self._action(
+                action, ("share_card", "add_friend", "delete_friend", "leave_group")
+            )
+            if action == "share_card":
+                kind = self._action(target_type, ("user", "group"))
+                return await self._tool(
+                    "share",
+                    event,
+                    lambda call: relation.tool_share(call, kind, target),
+                    auth=need_auth,
+                )
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action == "leave_group":
+            return await self._tool(
+                "leave", event, lambda call: relation.tool_leave(call, target)
+            )
+        if not target:
+            return "失败：请填写 target_id"
+        if action == "add_friend":
+            return await self._tool(
+                "friend_add",
+                event,
+                lambda call: relation.add_friend(
+                    call, target, str(message or "").strip(), str(remark or "").strip()
+                ),
+            )
+        return await self._tool(
+            "friend_delete", event, lambda call: relation.tool_delete(call, target)
+        )
+
+    @filter.llm_tool(name="check_chat_history")
+    async def check_chat_history(
+        self,
+        event: AstrMessageEvent,
+        target_id: str = "",
+        target_type: str = "group",
+        count: int | None = None,
+    ):
+        """把指定群或好友最近的聊天记录合并转发到当前会话（始终检查当前用户的权限）。
+
+        Args:
+            target_id(string): 群号或好友的 QQ 号，留空则随机抽一个群
+            target_type(string): group 为群聊，user 为好友私聊
+            count(number): 消息条数，不填则使用配置的条数
+        """
+        target = str(target_id or "").strip()
+        if target and not is_ref(target):
+            return "失败：target_id 格式不对"
+        try:
+            kind = self._action(target_type, ("group", "user"))
+            limit = int(float(count or 0))
+        except OpError:
+            return "失败：target_type 只能是 group / user"
+        except (TypeError, ValueError, OverflowError):
+            return "失败：count 应为数字"
+        return await self._tool(
+            "chat_log",
+            event,
+            lambda call: self.app.relation.tool_chat_log(call, kind, target, limit),
         )

@@ -63,7 +63,7 @@ async def test_recall_count_uses_quoted_sender(bot):
 async def test_commands_do_not_bypass_banned_words(bot, quoted):
     await configure(bot, "guard", custom_ban_words=["脏话"])
     head = [reply(bot.remember(OTHER, "hi")), at(OTHER)] if quoted else []
-    for text in ("/撤回 脏话", "/群管帮助 脏话"):
+    for text in ("/撤回 脏话", "/社交帮助 脏话"):
         assert not await bot.say(MEMBER, *head, text)
         assert bot.qq.named("delete_msg"), text
 

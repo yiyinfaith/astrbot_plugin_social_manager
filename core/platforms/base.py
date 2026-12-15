@@ -11,7 +11,7 @@ import base64
 import ipaddress
 import re
 import socket
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -44,6 +44,13 @@ CAPS: dict[str, str] = {
     "members": "成员列表",
     "clean": "清理不活跃成员",
     "files": "群文件",
+    "leave": "退出群聊",
+    "bot_events": "机器人进群、被踢等动态",
+    "friends": "好友列表 / 删除好友",
+    "contact_request": "好友申请 / 群邀请审核",
+    "add_friend": "主动加好友",
+    "share": "推荐好友和群",
+    "chat_log": "抽查聊天记录",
 }
 
 # 各平台接口真正开放的能力。集中写在这里，展示能力表时就不用加载所有平台的 SDK
@@ -51,6 +58,8 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
     "aiocqhttp": frozenset(CAPS),
     "telegram": frozenset(
         {
+            "leave",
+            "bot_events",
             "events",
             "kick_event",
             "join_request",
@@ -68,6 +77,8 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
     ),
     "discord": frozenset(
         {
+            "leave",
+            "bot_events",
             "events",
             "kick_event",
             "mute",
@@ -83,10 +94,20 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
         }
     ),
     "slack": frozenset(
-        {"events", "kick", "recall", "essence", "group_name", "notice", "members"}
+        {
+            "leave",
+            "events",
+            "kick",
+            "recall",
+            "essence",
+            "group_name",
+            "notice",
+            "members",
+        }
     ),
     "lark": frozenset(
         {
+            "leave",
             "events",
             "kick_event",
             "whole_mute",
@@ -100,9 +121,10 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
             "members",
         }
     ),
-    "kook": frozenset({"events", "kick", "recall", "card", "members"}),
+    "kook": frozenset({"leave", "events", "kick", "recall", "card", "members"}),
     "mattermost": frozenset(
         {
+            "leave",
             "events",
             "kick_event",
             "kick",
@@ -115,10 +137,21 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
         }
     ),
     "satori": frozenset(
-        {"events", "kick_event", "join_request", "mute", "kick", "recall", "members"}
+        {
+            "bot_events",
+            "friends",
+            "contact_request",
+            "events",
+            "kick_event",
+            "join_request",
+            "mute",
+            "kick",
+            "recall",
+            "members",
+        }
     ),
     "qq_official": frozenset({"mute", "whole_mute", "kick", "recall", "essence"}),
-    "line": frozenset({"events"}),
+    "line": frozenset({"leave", "events"}),
 }
 PLATFORM_CAPS["qq_official_webhook"] = PLATFORM_CAPS["qq_official"]
 
@@ -178,7 +211,12 @@ class Quote:
 
 @dataclass
 class GroupEvent:
-    """平台无关的群事件。kind: join / leave / kick / request / bot_left。"""
+    """平台无关的事件。
+
+    成员：join / leave / kick / request（进群申请）
+    机器人自己：bot_joined / bot_kicked / bot_left / bot_mute / bot_admin
+    联系人：friend（好友申请）/ invite（群邀请），此时 ctx.group_id 可能为空
+    """
 
     kind: str
     ctx: Ctx
@@ -292,9 +330,12 @@ class BaseOps:
 
     def emit(self, event: GroupEvent) -> None:
         """在后台派发事件，避免阻塞或打断平台自身的消息处理。"""
-        if self._emit is None:
-            return
-        task = asyncio.get_running_loop().create_task(self._emit(event))
+        if self._emit is not None:
+            self.spawn(self._emit(event))
+
+    def spawn(self, coro: Coroutine[Any, Any, None]) -> None:
+        """跟随平台实例的后台任务，平台停用时一起取消。"""
+        task = asyncio.get_running_loop().create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -305,7 +346,7 @@ class BaseOps:
             try:
                 observer(data)
             except Exception:
-                logger.exception("[群管] 解析 %s 的成员事件出错", self.name)
+                logger.exception("[社交] 解析 %s 的成员事件出错", self.name)
             return await original(data)
 
         return wrapped
@@ -422,6 +463,55 @@ class BaseOps:
     ) -> None:
         raise Unsupported("进群审核")
 
+    # ---------- 好友与群 ----------
+
+    async def own_groups(self, ctx: Ctx) -> list[dict[str, Any]] | None:
+        """当前这个机器人账号所在的群；同一个平台实例可能连着多个账号。"""
+        rows = await self.groups()
+        if rows is None:
+            return None
+        return [
+            row
+            for row in rows
+            if not row.get("self_ids") or ctx.self_id in row["self_ids"]
+        ]
+
+    async def leave(self, ctx: Ctx) -> None:
+        raise Unsupported("退出群聊")
+
+    async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
+        """[{"id", "name"}]"""
+        raise Unsupported("查看好友列表")
+
+    async def delete_friend(self, ctx: Ctx, uid: str) -> None:
+        raise Unsupported("删除好友")
+
+    async def add_friend(self, ctx: Ctx, uid: str, text: str, remark: str) -> bool:
+        """发起好友申请；返回 QQ 是否明确表示已接受。"""
+        raise Unsupported("主动加好友")
+
+    async def handle_contact(
+        self, ctx: Ctx, request: dict[str, Any], approve: bool, text: str
+    ) -> None:
+        """处理好友申请（text 为备注或理由）或群邀请。"""
+        raise Unsupported("审核好友申请和群邀请")
+
+    async def share(self, ctx: Ctx, to_user: str, kind: str, target: str) -> None:
+        """发送名片；kind 为 user 或 group，to_user 为空时发到 ctx 的群。"""
+        raise Unsupported("推荐名片")
+
+    async def chat_log(
+        self, ctx: Ctx, kind: str, target: str, count: int
+    ) -> list[dict[str, Any]]:
+        """最近的聊天记录，旧的在前，元素可以直接交给 forward。"""
+        raise Unsupported("抽查聊天记录")
+
+    async def forward(
+        self, ctx: Ctx, to_user: str, rows: list[dict[str, Any]], batch: int
+    ) -> None:
+        """合并转发到 ctx 的群，to_user 不为空时发给这个人。"""
+        raise Unsupported("转发聊天记录")
+
     # ---------- 发送 ----------
 
     async def send(self, ctx: Ctx, chain: list[Any]) -> None:
@@ -433,7 +523,7 @@ class BaseOps:
     def at(self, uid: str, name: str) -> Any:
         return At(qq=uid, name=name)
 
-    async def send_private(self, uid: str, text: str) -> None:
+    async def send_private(self, uid: str, text: str, self_id: str = "") -> None:
         await self.inst.send_by_session(
             MessageSesion(self.platform_id, MessageType.FRIEND_MESSAGE, uid),
             MessageChain(chain=[Plain(text)]),

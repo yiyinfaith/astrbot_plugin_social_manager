@@ -63,13 +63,13 @@ class GreetService:
                 try:
                     await ops.kick(ctx, event.user_id, block=True)
                     logger.info(
-                        "[群管] 已移出进群的黑名单用户 %s（群 %s）",
+                        "[社交] 已移出进群的黑名单用户 %s（群 %s）",
                         event.user_id,
                         ctx.group_id,
                     )
                 except OpError as exc:
                     logger.warning(
-                        "[群管] 移出黑名单用户 %s 失败：%s", event.user_id, exc
+                        "[社交] 移出黑名单用户 %s 失败：%s", event.user_id, exc
                     )
             return
         data = store.section(ctx.platform_id, ctx.group_id, "welcome")
@@ -77,7 +77,7 @@ class GreetService:
             try:
                 await ops.mute(ctx, event.user_id, data["mute_time"])
             except OpError as exc:
-                logger.warning("[群管] 群 %s 进群禁言失败：%s", ctx.group_id, exc)
+                logger.warning("[社交] 群 %s 进群禁言失败：%s", ctx.group_id, exc)
         if data["enabled"]:
             await asyncio.sleep(
                 max(0.0, float(self.app.store.settings()["welcome_delay"]))

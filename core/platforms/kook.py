@@ -201,6 +201,9 @@ class KookOps(BaseOps):
         params = {"guild_id": ctx.group_id, "target_id": uid}
         await self._api("POST", "blacklist/create" if block else "guild/kick", params)
 
+    async def leave(self, ctx: Ctx) -> None:
+        await self._api("POST", "guild/leave", {"guild_id": ctx.group_id})
+
     async def unblock(self, ctx: Ctx, uid: str) -> None:
         params = {"guild_id": ctx.group_id, "target_id": uid}
         await self._api("POST", "blacklist/delete", params)

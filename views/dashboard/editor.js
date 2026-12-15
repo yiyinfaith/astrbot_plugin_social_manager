@@ -1,6 +1,6 @@
 // 分区编辑器：群详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-1";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -22,8 +22,25 @@ const TABS = [
   { key: "perms", label: "指令权限", cards: ["perms"] },
 ];
 
+/** 「好友与申请」页面：这些设置属于机器人账号，每个平台一份，不分群。 */
+export const ACCOUNT_TABS = [
+  { key: "requests", label: "待处理", cards: ["requests"] },
+  { key: "friends", label: "好友", cards: ["friends"] },
+  { key: "audit", label: "申请审批", cards: ["audit"] },
+  { key: "alert", label: "机器人动态", cards: ["alert"] },
+  { key: "inspect", label: "抽查", cards: ["inspect"] },
+  { key: "blocked", label: "黑名单", cards: ["block_users", "block_groups"] },
+];
+
 // 满足任意一项能力即可用
 const NEEDS = {
+  requests: ["join_request", "contact_request"],
+  friends: ["friends"],
+  audit: ["contact_request"],
+  alert: ["bot_events"],
+  inspect: ["chat_log"],
+  block_users: ["contact_request", "bot_events"],
+  block_groups: ["contact_request", "bot_events"],
   welcome: ["events"],
   leave: ["events"],
   kick: ["events"],
@@ -36,6 +53,13 @@ const NEEDS = {
 };
 
 const CARD_INFO = {
+  requests: ["待处理的申请", "进群申请、好友申请和群邀请都在这里"],
+  friends: ["好友列表", "机器人账号的好友"],
+  audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑名单里的始终拒绝"],
+  alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
+  inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
+  block_users: ["用户黑名单", "名单里的人加机器人好友或拉机器人进群会被拒绝；和各群的进群黑名单是分开的"],
+  block_groups: ["群黑名单", "邀请机器人加入这些群会被拒绝，已经被拉进去的会自动退出"],
   welcome: ["入群欢迎", "新成员进群时发送"],
   leave: ["主动退群", "成员自己退出时发送"],
   kick: ["被踢出群", "成员被管理员移出时发送"],
@@ -46,6 +70,9 @@ const CARD_INFO = {
   vote: ["禁言", "「禁言」指令不写时长时的随机范围"],
   perms: ["指令权限", "每条指令至少需要什么身份才能用"],
 };
+
+// 卡片 -> 后端的名单名称
+const BLOCKED = { block_users: "users", block_groups: "groups" };
 
 const clone = (value) => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -58,14 +85,18 @@ export class Editor {
    * @param api  后端调用 (path, body) => Promise
    * @param meta bootstrap 返回的字段说明
    * @param onsaved 保存成功后的回调，用来刷新列表
+   * @param tabs   要显示的标签页，默认是群设置
+   * @param panels 自己渲染内容的卡片：名称 -> (卡片元素) => void
    */
-  constructor(root, { api, upload, meta, onsaved }) {
+  constructor(root, { api, upload, meta, onsaved, tabs = TABS, panels = {} }) {
     this.root = root;
     this.api = api;
     this.uploadFile = upload;
     this.meta = meta;
     this.onsaved = onsaved;
-    this.tab = "welcome";
+    this.tabs = tabs;
+    this.panels = panels;
+    this.tab = tabs[0].key;
     this.clear();
   }
 
@@ -86,8 +117,8 @@ export class Editor {
     this.caps = new Set(detail.caps);
     this.drafts = {};
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    this.resetDraft("blacklist");
-    this.resetDraft("curfew");
+    if (detail.blocked) Object.keys(BLOCKED).forEach((name) => this.resetDraft(name));
+    else ["blacklist", "curfew"].forEach((name) => this.resetDraft(name));
     this.render();
   }
 
@@ -95,6 +126,7 @@ export class Editor {
 
   base(name) {
     if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
+    if (BLOCKED[name]) return { own: true, config: this.detail.blocked[BLOCKED[name]].map((x) => x.id) };
     if (name === "curfew") {
       const curfew = this.detail.curfew;
       return { own: true, config: { enable: Boolean(curfew), start: curfew?.start ?? "23:00", end: curfew?.end ?? "06:00" } };
@@ -134,16 +166,17 @@ export class Editor {
   }
 
   render() {
-    if (!this.caps.size) {
+    const usable = this.tabs.map((tab) => ({ ...tab, cards: tab.cards.filter((c) => this.supported(c)) })).filter((t) => t.cards.length);
+    const account = this.tabs === ACCOUNT_TABS;
+    if (!this.caps.size || !usable.length) {
       this.root.replaceChildren(
         empty(
-          this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : "这个平台没有开放群管理接口，没有可以设置的内容",
+          account ? "这个平台没有开放好友和申请相关的接口" : this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : "这个平台没有开放群管理接口，没有可以设置的内容",
           h("p", { class: "muted" }, "各平台支持的功能见左侧「平台能力」"),
         ),
       );
       return;
     }
-    const usable = TABS.map((tab) => ({ ...tab, cards: tab.cards.filter((c) => this.supported(c)) })).filter((t) => t.cards.length);
     const current = usable.find((t) => t.key === this.tab) ?? usable[0];
     this.tab = current.key;
     this.tabButtons = {};
@@ -170,7 +203,7 @@ export class Editor {
         return btn;
       }),
     );
-    const missing = TABS.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
+    const missing = this.tabs.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
     this.root.replaceChildren(
       bar,
       h(
@@ -188,12 +221,19 @@ export class Editor {
 
   syncDots() {
     for (const { btn, cards } of Object.values(this.tabButtons ?? {})) {
-      btn.classList.toggle("dirty", cards.some((name) => this.dirty(name)));
+      btn.classList.toggle("dirty", cards.some((name) => this.drafts[name] && this.dirty(name)));
     }
   }
 
   card(name) {
     const el = h("section", { class: "card", "data-section": name });
+    if (this.panels[name]) {
+      const [title, desc] = CARD_INFO[name];
+      const body = h("div", { class: "card-body" });
+      el.append(h("header", { class: "card-head" }, h("div", {}, h("h3", {}, title), h("p", {}, desc))), body);
+      this.panels[name](body, this.detail);
+      return el;
+    }
     const draw = () => {
       const draft = this.drafts[name];
       const [title, desc] = CARD_INFO[name];
@@ -269,7 +309,7 @@ export class Editor {
         iconName: "undo",
         small: true,
         onclick: async () => {
-          if (!(await confirm("恢复内置默认？", `「${CARD_INFO[name][0]}」会变回插件自带的设置，跟随默认的群都会受影响。`, "恢复"))) return;
+          if (!(await confirm("恢复内置默认？", `「${CARD_INFO[name][0]}」会变回插件自带的设置${this.detail.blocked ? "" : "，跟随默认的群都会受影响"}。`, "恢复"))) return;
           await busy(btn, () => this.saveSection(name, null, draw));
         },
       });
@@ -308,6 +348,11 @@ export class Editor {
       await this.run(async () => {
         const { blacklist } = await this.api("blacklist", { ...this.scope(), users: draft.config });
         this.detail.blacklist = blacklist;
+      }, name, draw);
+    } else if (BLOCKED[name]) {
+      await this.run(async () => {
+        const { blocked } = await this.api("account/blacklist", { platform_id: this.detail.platform_id, kind: BLOCKED[name], users: draft.config });
+        this.detail.blocked[BLOCKED[name]] = blocked[BLOCKED[name]];
       }, name, draw);
     } else if (name === "curfew") {
       await this.run(async () => {
@@ -475,6 +520,78 @@ export class Editor {
       ),
       { stack: true },
     );
+  }
+
+  blocked(name, data, update, placeholder) {
+    const info = new Map(this.detail.blocked[BLOCKED[name]].map((x) => [x.id, x.reason]));
+    return row(
+      CARD_INFO[name][0],
+      null,
+      tags(
+        data,
+        (value) => {
+          this.drafts[name].config = value;
+          update();
+        },
+        { label: CARD_INFO[name][0], placeholder, describe: (id) => (info.get(id) ? `${id}：${info.get(id)}` : id) },
+      ),
+      { stack: true },
+    );
+  }
+
+  body_block_users(data, set, update) {
+    return this.blocked("block_users", data, update, "输入账号后按回车，可一次粘贴多个");
+  }
+
+  body_block_groups(data, set, update) {
+    return this.blocked("block_groups", data, update, "输入群号后按回车，可一次粘贴多个");
+  }
+
+  body_audit(data, set) {
+    const modes = this.meta.contact_modes.map((x) => ({ value: x, label: x }));
+    const group = h("input", { class: "input", type: "text", maxlength: 64, placeholder: "留空则私聊审批员", "aria-label": "审批群", oninput: () => set("group")(group.value.trim()) });
+    group.value = data.group;
+    const greet = h("textarea", { class: "input", rows: 2, maxlength: 2000, placeholder: "留空则不发送", "aria-label": "加好友后发送的消息", oninput: () => set("greet")(greet.value) });
+    greet.value = data.greet;
+    return [
+      row("好友申请", "人工审核会发通知给审批员，引用通知发「批准」「驳回」或「拉黑」", select(modes, data.friend, set("friend"), { label: "好友申请", width: 140 })),
+      row("群邀请", "有人邀请机器人进群时", select(modes, data.invite, set("invite"), { label: "群邀请", width: 140 })),
+      row("审批群", "填群号后通知都发到这个群，机器人要在群里", h("span", { class: "with-suffix", style: "--w:200px" }, group)),
+      row("审批员", "能处理好友申请和群邀请；机器人管理员始终是审批员，不用填", tags(data.users, set("users"), { label: "审批员", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
+      row("加好友后发送的消息", "同意好友申请后私聊发给对方", greet, { stack: true }),
+    ];
+  }
+
+  body_alert(data, set) {
+    const leave = this.caps.has("leave");
+    const qq = this.platform.name === "aiocqhttp";
+    return [
+      row("通知审批员", "发到审批群，没有填审批群就私聊审批员", toggle(data.enabled, set("enabled"), "通知审批员")),
+      row("在群里回应", "成为管理员、按规则退群等情况先在群里说一声", toggle(data.reply, set("reply"), "在群里回应")),
+      row("被踢后拉黑群", "以后邀请机器人进这个群会被拒绝", toggle(data.block_group, set("block_group"), "被踢后拉黑群")),
+      row("被踢后拉黑操作者", "审批员不会被拉黑", toggle(data.block_user, set("block_user"), "被踢后拉黑操作者")),
+      leave &&
+        h(
+          "div",
+          { class: "perm-group" },
+          h("h4", {}, "自动退群"),
+          h("p", { class: "config-hint" }, "数值填 0 表示不限制。审批员拉进去的、人工批准过的群不受进群规则影响。"),
+        ),
+      leave && row("最少群人数", "进群时人数少于这个值就退出", number(data.min_size, set("min_size"), { max: 100000, label: "最少群人数", suffix: "人" })),
+      leave && row("最多群人数", "进群时人数超过这个值就退出", number(data.max_size, set("max_size"), { max: 100000, label: "最多群人数", suffix: "人" })),
+      leave && row("最多加入的群数", "已经加满时，新进的群会退出", number(data.max_groups, set("max_groups"), { max: 100000, label: "最多加入的群数", suffix: "个" })),
+      leave && qq && row("被禁言多久就退群", "禁言时长超过这个值就退出", duration(data.ban_time, set("ban_time"), { label: "被禁言多久就退群" })),
+      leave && this.caps.has("members") && row("互斥成员", "新进的群里有这些账号就退出，可以填你的其他机器人", tags(data.mutual, set("mutual"), { label: "互斥成员", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
+    ];
+  }
+
+  body_inspect(data, set) {
+    return [
+      row("抽查条数", "指令没写数量时取最近多少条", number(data.count, set("count"), { min: 1, max: 200, label: "抽查条数", suffix: "条" })),
+      row("每批转发条数", "超过时分成多个合并转发", number(data.batch, set("batch"), { min: 1, max: 100, label: "每批转发条数", suffix: "条" })),
+      row("自动抽查新群", "机器人进新群后，把聊天记录转发给审批员", toggle(data.new_group, set("new_group"), "自动抽查新群")),
+      row("进群后等待", "等群里有新消息再抽查", number(data.delay, set("delay"), { max: 3600, label: "进群后等待", suffix: "秒" })),
+    ];
   }
 
   body_guard(data, set) {

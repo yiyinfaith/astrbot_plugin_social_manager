@@ -22,6 +22,10 @@ _EVENTS = {
     "guild-member-added": "join",
     "guild-member-removed": "leave",
     "guild-member-request": "request",
+    "guild-added": "bot_joined",
+    "guild-removed": "bot_left",
+    "friend-request": "friend",
+    "guild-request": "invite",
 }
 
 
@@ -99,12 +103,19 @@ class SatoriOps(BaseOps):
         user = data.get("user") or member.get("user") or {}
         me = str(((data.get("login") or {}).get("user") or {}).get("id") or "")
         uid, gid = str(user.get("id") or ""), str(guild.get("id") or "")
-        if not uid or not gid or (uid == me and kind != "leave"):
+        if kind in ("bot_joined", "bot_left"):
+            uid = me
+        elif kind in ("friend", "invite"):
+            if not uid or (kind == "invite" and not gid):
+                return
+        elif not uid or not gid or (uid == me and kind != "leave"):
+            return
+        if not (uid and gid) and kind != "friend":
             return
         operator = data.get("operator") or {}
         op_id = str(operator.get("id") or "")
-        if uid == me:
-            kind = "bot_left"
+        if kind == "bot_left" or (kind == "leave" and uid == me):
+            kind = "bot_kicked" if op_id and op_id != me else "bot_left"
         elif kind == "leave" and op_id and op_id != uid:
             kind = "kick"
         message = data.get("message") or {}
@@ -262,4 +273,29 @@ class SatoriOps(BaseOps):
                 "approve": approve,
                 "comment": reason,
             },
+        )
+
+    # ---------- 好友与群 ----------
+
+    async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
+        rows = await self._pages(ctx, "friend.list", {})
+        result = []
+        for row in rows:
+            user = row.get("user") or row
+            if uid := str(user.get("id") or ""):
+                name = row.get("nick") or user.get("nick") or user.get("name") or ""
+                result.append({"id": uid, "name": str(name)})
+        return result
+
+    async def delete_friend(self, ctx: Ctx, uid: str) -> None:
+        await self._api(ctx, "friend.delete", {"user_id": uid})
+
+    async def handle_contact(
+        self, ctx: Ctx, request: dict[str, Any], approve: bool, text: str
+    ) -> None:
+        path = "friend.approve" if request["kind"] == "friend" else "guild.approve"
+        await self._api(
+            ctx,
+            path,
+            {"message_id": str(request["flag"]), "approve": approve, "comment": text},
         )

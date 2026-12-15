@@ -193,7 +193,7 @@ async def test_discord(store):
     ops = make(store, "discord", client=client)
     collect(ops)
     collect(ops)
-    assert client.add_listener.call_count == 2
+    assert client.add_listener.call_count == 4
 
     ctx = Ctx("discord", "1", "2")
     await ops.mute(ctx, "5", 60)
@@ -204,7 +204,7 @@ async def test_discord(store):
     member.ban.assert_awaited_once()
 
     ops.detach()
-    assert client.remove_listener.call_count == 2
+    assert client.remove_listener.call_count == 4
 
 
 async def test_discord_kick_detection(store):

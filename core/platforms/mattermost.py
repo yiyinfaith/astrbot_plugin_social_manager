@@ -186,6 +186,9 @@ class MattermostOps(BaseOps):
     async def kick(self, ctx: Ctx, uid: str, block: bool = False) -> None:
         await self._api("DELETE", f"channels/{ctx.group_id}/members/{uid}")
 
+    async def leave(self, ctx: Ctx) -> None:
+        await self._api("DELETE", f"channels/{ctx.group_id}/members/me")
+
     async def admin(self, ctx: Ctx, uid: str, enable: bool) -> None:
         await self._api(
             "PUT",

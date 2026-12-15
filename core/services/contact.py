@@ -1,0 +1,483 @@
+"""好友申请、群邀请的审批，以及机器人自己进群、被踢、被禁言时的处理。"""
+
+from __future__ import annotations
+
+import asyncio
+import re
+import time
+from typing import TYPE_CHECKING, Any
+
+from astrbot.api import logger
+from astrbot.api.message_components import Plain
+
+from .. import args
+from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
+from ..schema import AUTO_AGREE, AUTO_REJECT, IGNORE
+from ..store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
+from .join import NOTICE_HEAD
+
+if TYPE_CHECKING:
+    from ..app import App, Call
+
+FRIEND_HEAD = "【好友申请】"
+INVITE_HEAD = "【群邀请】"
+HEADS = {FRIEND_HEAD: "friend", INVITE_HEAD: "invite"}
+HOW_TO = {
+    "friend": "引用本条发送「批准 备注」「驳回」或「拉黑」，备注可以不写",
+    "invite": "引用本条发送「批准」「驳回 理由」或「拉黑」，拉黑的是这个群",
+}
+DEDUP_SECONDS = 15
+# 人工同意的群邀请，在这段时间内进群不再按规则退出
+TRUST_SECONDS = 86400
+LEAVE_DELAY = 3
+GREET_DELAY = 2
+
+
+class ContactService:
+    def __init__(self, app: App) -> None:
+        self.app = app
+        self._seen: dict[tuple[str, ...], float] = {}
+        self._trusted: dict[tuple[str, str], float] = {}
+
+    def handlers(self) -> dict[str, Any]:
+        return {
+            "approve": self.cmd_approve,
+            "refuse": self.cmd_refuse,
+            "reject": self.cmd_reject,
+        }
+
+    # ---------- 公共 ----------
+
+    def is_auditor(self, pid: str, uid: str) -> bool:
+        """审批员；超管始终是。"""
+        audit = self.app.store.peek(pid, "", "audit")
+        return uid in audit["users"] or uid in self.app.superusers()
+
+    def _first(self, *key: str) -> bool:
+        """协议端会重复上报同一事件。"""
+        now = time.monotonic()
+        self._seen = {k: t for k, t in self._seen.items() if now - t < DEDUP_SECONDS}
+        if key in self._seen:
+            return False
+        self._seen[key] = now
+        return True
+
+    def recipients(self, pid: str) -> tuple[str, list[str]]:
+        """(审批群, 审批员)；审批群发不出去时改为私聊审批员。"""
+        audit = self.app.store.peek(pid, "", "audit")
+        users = dict.fromkeys([*self.app.superusers(), *audit["users"]])
+        return audit["group"].strip(), list(users)
+
+    @staticmethod
+    def audit_ctx(ops: BaseOps, group: str, self_id: str) -> Ctx:
+        ctx = ops.stored_context(group)
+        return Ctx(ctx.platform_id, group, ctx.channel_id, self_id or ctx.self_id)
+
+    async def notify(self, ops: BaseOps, self_id: str, text: str) -> None:
+        group, users = self.recipients(ops.platform_id)
+        if group:
+            try:
+                await ops.send(self.audit_ctx(ops, group, self_id), [Plain(text)])
+                return
+            except Exception as exc:
+                logger.warning(
+                    "[社交] 发送到审批群 %s 失败，改为私聊审批员：%s", group, exc
+                )
+        failed = []
+        for uid in users:
+            try:
+                await ops.send_private(uid, text, self_id)
+            except Exception as exc:
+                failed.append(f"{uid}（{exc}）")
+        if failed and len(failed) == len(users):
+            logger.warning("[社交] 没有审批员收到通知：%s", "、".join(failed))
+
+    # ---------- 好友申请与群邀请 ----------
+
+    async def on_request(self, ops: BaseOps, event: GroupEvent) -> None:
+        ctx, store, pid = event.ctx, self.app.store, event.ctx.platform_id
+        if not self._first("request", pid, ctx.self_id, event.flag):
+            return
+        friend = event.kind == "friend"
+        mode = store.peek(pid, "", "audit")[event.kind]
+        reason = ""
+        if store.listed(pid, USER_SCOPE, event.user_id):
+            reason = "对方在黑名单里"
+        elif not friend and store.listed(pid, GROUP_SCOPE, ctx.group_id):
+            reason = "群在黑名单里"
+        if not reason and mode == IGNORE:
+            return
+        nickname = event.nickname or (await ops.user_level(ctx, event.user_id))[0]
+        request: dict[str, Any] = {
+            "kind": event.kind,
+            "user_id": event.user_id,
+            "nickname": nickname or "未知昵称",
+            "comment": event.comment,
+            "self_id": ctx.self_id,
+            "flag": event.flag,
+        }
+        if friend:
+            lines = [
+                FRIEND_HEAD,
+                f"昵称：{request['nickname']}",
+                f"账号：{event.user_id}",
+            ]
+        else:
+            info = await ops.group_info(ctx)
+            name = event.extra.get("group_name") or info.get("name") or "未知群名"
+            request.update(target=ctx.group_id, target_name=name)
+            lines = [
+                INVITE_HEAD,
+                f"账号：{event.user_id}",
+                f"群号：{ctx.group_id}",
+                f"邀请人：{request['nickname']}",
+                f"群名：{name}",
+            ]
+            if info.get("member_count"):
+                lines.append(f"人数：{info['member_count']}")
+        if event.comment:
+            lines.append(f"验证信息：{event.comment}")
+
+        approve = None
+        if reason or mode == AUTO_REJECT:
+            approve = False
+        elif mode == AUTO_AGREE:
+            approve = True
+        if approve is not None:
+            verb = "同意" if approve else "拒绝"
+            try:
+                await ops.handle_contact(ctx, request, approve, "")
+                lines.append(f"已自动{verb}" + (f"：{reason}" if reason else ""))
+            except OpError as exc:
+                logger.warning("[社交] 自动%s失败：%s", verb, exc)
+                lines.append(f"自动{verb}失败：{exc}")
+                approve = None
+        if approve is None:
+            await store.save_request(pid, event.flag, CONTACT_SCOPE, request)
+            lines.append(HOW_TO[event.kind])
+            if not friend:
+                await self._tell(
+                    ops, event.user_id, "群邀请已收到，审批通过后我会加入", ctx.self_id
+                )
+        await self.notify(ops, ctx.self_id, "\n".join(lines))
+        if approve and friend:
+            await self._greet(ops, ctx, event.user_id)
+
+    @staticmethod
+    async def _tell(ops: BaseOps, uid: str, text: str, self_id: str) -> None:
+        """对方不是好友时发不出去，不影响审批。"""
+        try:
+            await ops.send_private(uid, text, self_id)
+        except Exception as exc:
+            logger.debug("[社交] 私聊 %s 失败：%s", uid, exc)
+
+    async def _greet(self, ops: BaseOps, ctx: Ctx, uid: str) -> None:
+        text = self.app.store.peek(ctx.platform_id, "", "audit")["greet"].strip()
+        if text:
+            # 刚通过时好友关系还没同步，马上发会失败
+            await asyncio.sleep(GREET_DELAY)
+            await self._tell(ops, uid, text, ctx.self_id)
+
+    async def find(self, call: Call) -> dict[str, Any] | None:
+        """指令要处理的申请：引用通知时按内容找，否则取最近一条。"""
+        pid, store = call.ctx.platform_id, self.app.store
+        private = call.event.is_private_chat()
+        uid = str(call.event.get_sender_id())
+        scope = None if private else call.ctx.group_id
+        if call.quote is not None:
+            text = call.quote.text or "".join(
+                str(getattr(seg, "text", "")) for seg in call.quote.chain
+            )
+            # 昵称和验证信息由申请人填写，里面可能写着别的标题，只认最前面的
+            heads = [h for h in (NOTICE_HEAD, *HEADS) if h in text]
+            if not heads:
+                raise OpError("引用的不是申请通知")
+            head = min(heads, key=text.index)
+            if head != NOTICE_HEAD:
+                return await self._find_contact(pid, HEADS[head], text)
+            if private and not call.event.is_admin():
+                raise OpError("只有机器人管理员能在私聊里处理进群申请")
+            return await self.app.join.find(pid, text, scope)
+        if call.command.key == "reject":
+            raise OpError("请引用要拉黑的申请通知")
+        if private:
+            rows = await store.pending_requests(pid)
+            if not call.event.is_admin():
+                rows = [r for r in rows if r["group_id"] == CONTACT_SCOPE]
+        else:
+            rows = await store.pending_requests(pid, scope)
+            if scope == self.recipients(pid)[0] and self.is_auditor(pid, uid):
+                rows += await store.pending_requests(pid, CONTACT_SCOPE)
+        return max(rows, key=lambda r: r["created_at"], default=None)
+
+    async def _find_contact(
+        self, pid: str, kind: str, text: str
+    ) -> dict[str, Any] | None:
+        # 群邀请的账号和群号写在最前面，好友申请的账号在昵称之后、验证信息之前；
+        # 昵称不会换行，所以每个字段都取第一次出现的
+        first: dict[str, str] = {}
+        for match in re.finditer(r"^(账号|群号)：\s*(\S+)\s*$", text, re.M):
+            first.setdefault(match.group(1), match.group(2))
+        if "账号" not in first:
+            raise OpError("引用的通知不完整，找不到账号")
+        for row in await self.app.store.pending_requests(pid, CONTACT_SCOPE):
+            if row["kind"] != kind or str(row["user_id"]) != first["账号"]:
+                continue
+            if kind == "invite" and str(row["target"]) != first.get("群号"):
+                continue
+            return row
+        return None
+
+    async def handle(
+        self,
+        ops: BaseOps,
+        request: dict[str, Any],
+        approve: bool,
+        text: str = "",
+        block: bool = False,
+    ) -> str:
+        """人工处理一条申请，返回结果说明。"""
+        if request["group_id"] != CONTACT_SCOPE:
+            return await self.app.join.handle(
+                ops, request, approve, "" if approve else text, block
+            )
+        store, pid = self.app.store, ops.platform_id
+        friend = request["kind"] == "friend"
+        uid = str(request["user_id"])
+        gid = "" if friend else str(request["target"])
+        ctx = Ctx(pid, gid, gid, str(request.get("self_id") or ""))
+        scope, value = (USER_SCOPE, uid) if friend else (GROUP_SCOPE, gid)
+        who = (
+            f"{request['nickname']}（{uid}）的好友申请"
+            if friend
+            else f"{request['target_name']}（{gid}）的群邀请"
+        )
+        if block:
+            # 先拉黑：申请可能已经失效，但「以后都拒绝」仍然有效
+            await store.block(pid, scope, value, text or "审批时拉黑")
+        elif approve:
+            await store.unblock(pid, scope, value)
+            if not friend:
+                # 同意后协议端可能马上上报进群，要在处理之前记下
+                self._trusted[(pid, gid)] = time.monotonic()
+        try:
+            await ops.handle_contact(ctx, request, approve, text)
+        except OpError as exc:
+            self._trusted.pop((pid, gid), None)
+            await store.close_request(pid, request["flag"], "failed")
+            if approve and await self._already(ops, ctx, friend, uid):
+                return "已经是好友了" if friend else "我已经在这个群里了"
+            done = "已拉黑，但" if block else ""
+            return f"{done}处理 {who}失败：{exc}"
+        status = "approved" if approve else "refused"
+        await store.close_request(pid, request["flag"], status)
+        if approve and friend:
+            # 放到后台，不让回复等着
+            ops.spawn(self._greet(ops, ctx, uid))
+            return f"已同意 {who}" + (f"，备注：{text}" if text else "")
+        if approve:
+            return f"已同意 {who}"
+        verb = "已拒绝并拉黑" if block else "已拒绝"
+        return f"{verb} {who}" + (f"，理由：{text}" if text else "")
+
+    @staticmethod
+    async def _already(ops: BaseOps, ctx: Ctx, friend: bool, uid: str) -> bool:
+        try:
+            if friend:
+                return any(f["id"] == uid for f in await ops.friends(ctx))
+            rows = await ops.own_groups(ctx) or []
+            return any(g["id"] == ctx.group_id for g in rows)
+        except OpError:
+            return False
+
+    async def _command(self, call: Call, approve: bool, block: bool = False) -> str:
+        if call.request is None:
+            return "没有待处理的申请（可能已经处理过了）"
+        return await self.handle(call.ops, call.request, approve, call.args, block)
+
+    async def cmd_approve(self, call: Call) -> str:
+        return await self._command(call, True)
+
+    async def cmd_refuse(self, call: Call) -> str:
+        return await self._command(call, False)
+
+    async def cmd_reject(self, call: Call) -> str:
+        return await self._command(call, False, block=True)
+
+    # ---------- 机器人动态 ----------
+
+    async def on_bot(self, ops: BaseOps, event: GroupEvent) -> None:
+        ctx, pid = event.ctx, event.ctx.platform_id
+        detail = str(event.extra.get("duration", event.extra.get("enable", "")))
+        if event.kind == "bot_left" or not self._first(
+            event.kind, pid, ctx.self_id, ctx.group_id, detail
+        ):
+            return
+        data = self.app.store.peek(pid, "", "alert")
+        name = event.extra.get("group_name")
+        name = name or (await ops.group_info(ctx)).get("name") or "未知群"
+        group = f"{name}（{ctx.group_id}）"
+        by = await self._operator(ops, event)
+        stay = False
+        if event.kind == "bot_joined":
+            text, stay = await self._joined(ops, event, data, group, by)
+        elif event.kind == "bot_kicked":
+            text = await self._kicked(event, data, group, by)
+        elif event.kind == "bot_mute":
+            text = await self._muted(ops, event, data, group, by)
+        else:
+            text = await self._admin(ops, event, data, group)
+        if data["enabled"]:
+            await self.notify(ops, ctx.self_id, text)
+        if stay:
+            await self._inspect(ops, ctx, group)
+
+    async def _operator(self, ops: BaseOps, event: GroupEvent) -> str:
+        uid = event.operator_id
+        if not uid or uid == event.ctx.self_id:
+            return ""
+        # 已经不在群里时查不到群成员，所以先用账号资料的昵称
+        name = event.operator_name or (await ops.user_level(event.ctx, uid))[0]
+        name = name or await self.app.name_of(ops, event.ctx, uid)
+        return uid if name == uid else f"{name}（{uid}）"
+
+    @staticmethod
+    async def _say(ops: BaseOps, ctx: Ctx, data: dict[str, Any], text: str) -> None:
+        if not data["reply"]:
+            return
+        try:
+            if ops.has_channels:
+                channel = await ops.default_channel(ctx.group_id)
+                ctx = Ctx(ctx.platform_id, ctx.group_id, channel, ctx.self_id)
+            await ops.send(ctx, [Plain(text)])
+        except Exception as exc:
+            logger.info("[社交] 在群 %s 发言失败：%s", ctx.group_id, exc)
+
+    @staticmethod
+    async def _leave(ops: BaseOps, ctx: Ctx) -> str:
+        """按规则退群，返回写进通知的结果。"""
+        if "leave" not in ops.caps:
+            return "但这个平台不支持自动退群，请手动处理"
+        await asyncio.sleep(LEAVE_DELAY)
+        try:
+            await ops.leave(ctx)
+        except OpError as exc:
+            logger.warning("[社交] 自动退出群 %s 失败：%s", ctx.group_id, exc)
+            return f"自动退群失败：{exc}"
+        return "已自动退群"
+
+    async def _admin(
+        self, ops: BaseOps, event: GroupEvent, data: dict[str, Any], group: str
+    ) -> str:
+        if event.extra["enable"]:
+            await self._say(ops, event.ctx, data, "收到，我现在是管理员了")
+            return f"我成为了 {group} 的管理员"
+        await self._say(ops, event.ctx, data, "我的管理员身份被取消了")
+        return f"我在 {group} 的管理员身份被取消了"
+
+    async def _muted(
+        self,
+        ops: BaseOps,
+        event: GroupEvent,
+        data: dict[str, Any],
+        group: str,
+        by: str,
+    ) -> str:
+        by, seconds = by or "管理员", event.extra["duration"]
+        if seconds <= 0:
+            return f"{by} 在 {group} 解除了我的禁言"
+        text = f"我在 {group} 被 {by} 禁言了 {args.format_duration(seconds)}"
+        if 0 < data["ban_time"] < seconds:
+            limit = args.format_duration(data["ban_time"])
+            text += f"\n超过了设定的 {limit}，{await self._leave(ops, event.ctx)}"
+        return text
+
+    async def _kicked(
+        self, event: GroupEvent, data: dict[str, Any], group: str, by: str
+    ) -> str:
+        store, pid, uid = self.app.store, event.ctx.platform_id, event.operator_id
+        done = []
+        if data["block_group"]:
+            await store.block(pid, GROUP_SCOPE, event.ctx.group_id, "把机器人移出了群")
+            done.append("这个群")
+        if data["block_user"] and by and not self.is_auditor(pid, uid):
+            await store.block(pid, USER_SCOPE, uid, f"把机器人移出了 {group}")
+            done.append("操作者")
+        text = f"我被 {by or '管理员'} 移出了 {group}"
+        return text + (f"\n已拉黑{'和'.join(done)}" if done else "")
+
+    async def _joined(
+        self,
+        ops: BaseOps,
+        event: GroupEvent,
+        data: dict[str, Any],
+        group: str,
+        by: str,
+    ) -> tuple[str, bool]:
+        """返回 (通知, 是否留在群里)。"""
+        ctx, pid = event.ctx, event.ctx.platform_id
+        text = f"{by} 把我拉进了 {group}" if by else f"我加入了 {group}"
+        approved = self._trusted.pop((pid, ctx.group_id), None)
+        if approved is not None and time.monotonic() - approved < TRUST_SECONDS:
+            return text, True
+        if by and self.is_auditor(pid, event.operator_id):
+            return text, True
+        if not (reason := await self._refusal(ops, event, data)):
+            return text, True
+        await self._say(ops, ctx, data, f"{reason}，我先退群了")
+        return f"{text}\n{reason}，{await self._leave(ops, ctx)}", False
+
+    async def _refusal(
+        self, ops: BaseOps, event: GroupEvent, data: dict[str, Any]
+    ) -> str:
+        """不该留在这个群的原因，没有则返回空。查询失败时宁可留下。"""
+        ctx, store = event.ctx, self.app.store
+        if store.listed(ctx.platform_id, GROUP_SCOPE, ctx.group_id):
+            return "这个群在黑名单里"
+        if store.listed(ctx.platform_id, USER_SCOPE, event.operator_id):
+            return "拉我进群的人在黑名单里"
+        if data["min_size"] or data["max_size"]:
+            count = (await ops.group_info(ctx)).get("member_count")
+            if count and count < data["min_size"]:
+                return f"群人数 {count} 少于 {data['min_size']}"
+            if count and 0 < data["max_size"] < count:
+                return f"群人数 {count} 超过 {data['max_size']}"
+        if data["max_groups"]:
+            rows = await ops.own_groups(ctx)
+            if rows and len(rows) > data["max_groups"]:
+                return f"我加的群已经超过 {data['max_groups']} 个"
+        if mutual := set(data["mutual"]) - {ctx.self_id}:
+            try:
+                members = await ops.members(ctx)
+            except OpError as exc:
+                logger.info("[社交] 查询群 %s 的成员失败：%s", ctx.group_id, exc)
+                return ""
+            if found := next((m for m in members if m.user_id in mutual), None):
+                return f"群里有互斥成员 {found.name}（{found.user_id}）"
+        return ""
+
+    async def _inspect(self, ops: BaseOps, ctx: Ctx, group: str) -> None:
+        """进新群后把聊天记录转给审批员。"""
+        data = self.app.store.peek(ctx.platform_id, "", "inspect")
+        if not data["new_group"] or "chat_log" not in ops.caps:
+            return
+        await asyncio.sleep(data["delay"])
+        rows = await ops.chat_log(ctx, "group", ctx.group_id, data["count"])
+        if not rows:
+            return
+        title = f"{group} 最近的聊天记录："
+        audit_group, users = self.recipients(ctx.platform_id)
+        if audit_group:
+            try:
+                target = self.audit_ctx(ops, audit_group, ctx.self_id)
+                await ops.send(target, [Plain(title)])
+                await ops.forward(target, "", rows, data["batch"])
+                return
+            except OpError as exc:
+                logger.warning("[社交] 转发到审批群失败，改为私聊审批员：%s", exc)
+        for uid in users:
+            try:
+                await ops.send_private(uid, title, ctx.self_id)
+                await ops.forward(ctx, uid, rows, data["batch"])
+            except OpError as exc:
+                logger.info("[社交] 转发聊天记录给 %s 失败：%s", uid, exc)

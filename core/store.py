@@ -13,9 +13,13 @@ from typing import Any
 
 import aiosqlite
 
-from .schema import SECTIONS, clean_section, default_section
+from .schema import ACCOUNT_SECTIONS, SECTIONS, clean_section, default_section
 
 DEFAULT_SCOPE = ""
+# 加好友、拉机器人进群用的黑名单，和各群的进群黑名单存在同一张表；群号不会以 * 开头
+USER_SCOPE, GROUP_SCOPE = "*user", "*group"
+# 好友申请和群邀请不属于任何一个已加入的群
+CONTACT_SCOPE = "*contact"
 REQUEST_TTL = 30 * 86400
 # 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
@@ -302,6 +306,9 @@ class Store:
 
     async def copy_defaults(self, source: str, target: str) -> None:
         for section in SECTIONS:
+            if section in ACCOUNT_SECTIONS:
+                # 审批群、审批员等都是账号，换个平台就没有意义
+                continue
             data = self._sections.get((source, DEFAULT_SCOPE, section))
             if data is None:
                 await self.drop_section(target, DEFAULT_SCOPE, section)
@@ -325,6 +332,9 @@ class Store:
         return uid in self._blacklist.get((pid, gid), {}) or uid in self._blacklist.get(
             (pid, DEFAULT_SCOPE), {}
         )
+
+    def listed(self, pid: str, scope: str, value: str) -> bool:
+        return value in self._blacklist.get((pid, scope), {})
 
     async def block(self, pid: str, scope: str, uid: str, reason: str = "") -> bool:
         entries = self._blacklist.setdefault((pid, scope), {})
@@ -465,7 +475,9 @@ class Store:
         """有任何已存数据的群，用来在机器人离线时仍能列出它们。"""
         ids = {g for p, g, _ in self._sections if p == pid and g}
         ids |= {
-            g for (p, g), rows in self._blacklist.items() if p == pid and g and rows
+            g
+            for (p, g), rows in self._blacklist.items()
+            if p == pid and g and rows and not g.startswith("*")
         }
         ids |= {g for p, g in self._curfews if p == pid}
         ids |= {g for p, g in self._groups if p == pid}

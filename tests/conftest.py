@@ -27,7 +27,7 @@ from astrbot.core.star.star import star_map  # noqa: E402
 
 PACKAGE = ROOT.name
 main = importlib.import_module(f"{PACKAGE}.main")
-star_map[main.__name__].name = "astrbot_plugin_group_admin"
+star_map[main.__name__].name = "astrbot_plugin_social_manager"
 
 BOT, OWNER, ADMIN, MEMBER, OTHER, SUPER = "10000", "1", "2", "3", "4", "9"
 GROUP = "100"
@@ -138,7 +138,7 @@ class Harness:
             get_registered_star=lambda name: None,
         )
         main.get_astrbot_plugin_data_path = lambda: str(data)
-        self.plugin = main.GroupAdminPlugin(self.context)
+        self.plugin = main.SocialManagerPlugin(self.context)
         self.app = self.plugin.app
         self.sent: list[Any] = []
         self.stopped = False

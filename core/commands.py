@@ -21,7 +21,7 @@ class Command:
     bot: str = "admin"
     # 对 @ 目标的检查：none 不查；bot 机器人要管得动；both 发指令的人身份也不能比目标低
     check: str = "none"
-    # 是否允许私聊使用（仅机器人管理员）
+    # 是否允许私聊使用（仅机器人管理员；申请审批还包括审批员）
     private: bool = False
     # 参数中的「@群友」可以用引用消息代替
     quote: bool = False
@@ -37,7 +37,15 @@ _C = Command
 COMMANDS: dict[str, Command] = {
     c.key: c
     for c in (
-        _C("help", "群管帮助", "基础", "", "查看当前平台能用的指令", bot="member"),
+        _C(
+            "help",
+            "社交帮助",
+            "基础",
+            "",
+            "查看当前平台能用的指令",
+            ("群管帮助",),
+            bot="member",
+        ),
         # 成员管理
         _C(
             "ban",
@@ -299,27 +307,115 @@ COMMANDS: dict[str, Command] = {
             caps=("whole_mute",),
             perm="curfew",
         ),
-        # 进群审核
+        # 申请审批：进群申请、好友申请和群邀请共用
         _C(
             "approve",
             "批准",
-            "进群审核",
-            "",
-            "同意进群；引用申请通知，不引用则处理最近一条",
-            ("同意进群",),
-            caps=("join_request",),
+            "申请审批",
+            "[好友备注]",
+            "同意进群、好友申请或群邀请；引用通知，不引用则处理最近一条",
+            ("同意", "同意进群"),
+            caps=("join_request", "contact_request"),
             perm="approve",
             private=True,
         ),
         _C(
             "refuse",
             "驳回",
-            "进群审核",
+            "申请审批",
             "[理由]",
-            "拒绝进群；引用申请通知，不引用则处理最近一条",
-            ("拒绝进群", "不批准"),
-            caps=("join_request",),
+            "拒绝申请；引用通知，不引用则处理最近一条",
+            ("拒绝", "拒绝进群", "不批准"),
+            caps=("join_request", "contact_request"),
             perm="approve",
+            private=True,
+        ),
+        _C(
+            "reject",
+            "拉黑",
+            "申请审批",
+            "[理由]",
+            "拒绝并拉黑申请人，群邀请则拉黑那个群；需要引用通知",
+            caps=("join_request", "contact_request"),
+            perm="set_group_block",
+            private=True,
+        ),
+        # 好友与群
+        _C(
+            "group_list",
+            "群列表",
+            "好友与群",
+            "",
+            "查看机器人加入的群",
+            perm="get_group_list",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "leave",
+            "退群",
+            "好友与群",
+            "<序号|群号>",
+            "退出群聊，可写多个或区间，如 1 3-5",
+            caps=("leave",),
+            perm="set_group_leave",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "friend_list",
+            "好友列表",
+            "好友与群",
+            "",
+            "查看机器人的好友",
+            caps=("friends",),
+            perm="get_friend_list",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "friend_add",
+            "加好友",
+            "好友与群",
+            "<QQ号|@群友> [验证消息] [备注]",
+            "发送好友申请；对方设了问题时，验证消息写答案",
+            caps=("add_friend",),
+            perm="add_friend",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "friend_delete",
+            "删好友",
+            "好友与群",
+            "<序号|QQ号|@群友>",
+            "删除好友，可写多个或区间",
+            ("删除好友",),
+            caps=("friends",),
+            perm="delete_friend",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "share",
+            "推荐",
+            "好友与群",
+            "[群号|QQ号|@群友]",
+            "发送名片；不写则随机推荐一个好友或群",
+            caps=("share",),
+            perm="send_contact",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "chat_log",
+            "抽查",
+            "好友与群",
+            "[群号|QQ号|@群友] [数量]",
+            "转发最近的聊天记录；不写则随机抽一个群",
+            caps=("chat_log",),
+            perm="get_msg_history",
+            bot="member",
             private=True,
         ),
     )

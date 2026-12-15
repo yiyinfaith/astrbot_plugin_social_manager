@@ -10,13 +10,15 @@ from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
 from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
+from ..store import CONTACT_SCOPE
 
 if TYPE_CHECKING:
-    from ..app import App, Call
+    from ..app import App
 
 DEDUP_SECONDS = 15
 NOTICE_HEAD = "【进群申请】"
 FROM_GROUP = "来自群："
+HOW_TO = "引用本条发送「批准」「驳回 理由」或「拉黑」"
 
 
 class JoinService:
@@ -25,12 +27,6 @@ class JoinService:
         # 未通过次数只防短期反复申请，重启清零即可
         self._fails: dict[tuple[str, str, str], int] = {}
         self._seen: dict[tuple[str, str, str], tuple[float, str, str]] = {}
-
-    def handlers(self) -> dict[str, Any]:
-        return {
-            "approve": self.cmd_approve,
-            "refuse": self.cmd_refuse,
-        }
 
     # ---------- 自动审核 ----------
 
@@ -83,7 +79,7 @@ class JoinService:
         if store.is_blocked(ctx.platform_id, ctx.group_id, event.user_id):
             await ops.handle_request(ctx, request, False, "黑名单用户")
             logger.info(
-                "[群管] 已驳回黑名单用户 %s 申请进群 %s", event.user_id, ctx.group_id
+                "[社交] 已驳回黑名单用户 %s 申请进群 %s", event.user_id, ctx.group_id
             )
             return
         data = store.section(ctx.platform_id, ctx.group_id, "join")
@@ -105,7 +101,7 @@ class JoinService:
             lines.append(event.comment)
         if approve is None:
             await store.save_request(ctx.platform_id, event.flag, ctx.group_id, request)
-            lines.append("引用本条发送「批准」或「驳回 理由」")
+            lines.append(HOW_TO)
         else:
             verb = "批准" if approve else "驳回"
             try:
@@ -114,13 +110,13 @@ class JoinService:
                 if approve:
                     self._fails.pop(key, None)
             except OpError as exc:
-                logger.warning("[群管] 自动%s失败：%s", verb, exc)
+                logger.warning("[社交] 自动%s失败：%s", verb, exc)
                 lines.append(f"自动{verb}失败（{reason}）：{exc}")
                 # 留给人工处理，否则这条申请在群里就再也处理不了
                 await store.save_request(
                     ctx.platform_id, event.flag, ctx.group_id, request
                 )
-                lines.append("引用本条发送「批准」或「驳回 理由」")
+                lines.append(HOW_TO)
         await self._notify(ops, ctx, data, lines)
 
     async def _notify(
@@ -133,7 +129,7 @@ class JoinService:
                 try:
                     await ops.send_private(uid, text)
                 except Exception as exc:
-                    logger.warning("[群管] 私聊通知管理员 %s 失败：%s", uid, exc)
+                    logger.warning("[社交] 私聊通知管理员 %s 失败：%s", uid, exc)
             return
         if ops.has_channels:
             channel = ctx.channel_id or await ops.default_channel(ctx.group_id)
@@ -142,56 +138,54 @@ class JoinService:
 
     # ---------- 人工处理 ----------
 
-    async def _find(self, call: Call) -> dict[str, Any] | None:
-        gid = None if call.event.is_private_chat() else call.ctx.group_id
-        rows = await self.app.store.pending_requests(call.ctx.platform_id, gid)
-        if call.quote is None:
-            return rows[0] if rows else None
-        text = call.quote.text or "".join(
-            str(getattr(seg, "text", "")) for seg in call.quote.chain
-        )
+    async def find(self, pid: str, text: str, gid: str | None) -> dict[str, Any] | None:
+        """按引用的通知内容找到对应的申请；gid 为 None 表示不限群（私聊）。"""
         # 优先按行首匹配：昵称由申请人自己填，里面可能写着别人的「账号：」
         match = re.search(r"^账号[:：]\s*(\S+)", text, re.M) or re.search(
             r"账号[:：]\s*(\S+)", text
         )
-        if not match or NOTICE_HEAD not in text:
-            raise OpError("引用的不是进群申请通知")
-        rows = [r for r in rows if str(r["user_id"]) == match.group(1)]
+        if not match:
+            raise OpError("引用的不是申请通知")
+        rows = [
+            r
+            for r in await self.app.store.pending_requests(pid, gid)
+            if str(r["user_id"]) == match.group(1) and r["group_id"] != CONTACT_SCOPE
+        ]
         # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分
         if where := re.search(rf"^{FROM_GROUP}.*（(\S+?)）\s*$", text, re.M):
             rows = [r for r in rows if str(r["group_id"]) == where.group(1)]
         return rows[0] if rows else None
 
-    async def handle(self, call: Call, approve: bool, reason: str) -> str:
-        request = await self._find(call)
-        if request is None:
-            return "没有待处理的进群申请（可能已经处理过了）"
-        pid, gid, uid = (
-            call.ctx.platform_id,
-            str(request["group_id"]),
-            str(request["user_id"]),
-        )
-        ctx = Ctx(pid, gid, gid, str(request.get("self_id") or call.ctx.self_id))
+    async def handle(
+        self,
+        ops: BaseOps,
+        request: dict[str, Any],
+        approve: bool,
+        reason: str,
+        block: bool = False,
+    ) -> str:
+        pid, store = ops.platform_id, self.app.store
+        gid, uid = str(request["group_id"]), str(request["user_id"])
+        ctx = Ctx(pid, gid, gid, str(request.get("self_id") or ""))
         who = f"{request.get('nickname') or ''}（{uid}）"
+        if block:
+            # 先拉黑：申请可能已在别处处理，但「以后都拒绝」仍然有效
+            await store.block(pid, gid, uid, reason or "审批时拉黑")
         try:
-            await call.ops.handle_request(ctx, request, approve, reason)
+            await ops.handle_request(ctx, request, approve, reason)
         except OpError as exc:
             # 申请可能已在别处处理；标记掉，免得一直挡在最前面
-            await self.app.store.close_request(pid, request["flag"], "failed")
-            return f"处理 {who} 的申请失败：{exc}"
+            await store.close_request(pid, request["flag"], "failed")
+            done = "已拉黑，但" if block else ""
+            return f"{done}处理 {who} 的申请失败：{exc}"
         status = "approved" if approve else "refused"
-        await self.app.store.close_request(pid, request["flag"], status)
+        await store.close_request(pid, request["flag"], status)
         if approve:
             self._fails.pop((pid, gid, uid), None)
-            await self.app.store.unblock(pid, gid, uid)
+            await store.unblock(pid, gid, uid)
             return f"已同意 {who} 进群"
-        return f"已拒绝 {who} 进群" + (f"，理由：{reason}" if reason else "")
-
-    async def cmd_approve(self, call: Call) -> str:
-        return await self.handle(call, True, "")
-
-    async def cmd_refuse(self, call: Call) -> str:
-        return await self.handle(call, False, call.args)
+        verb = f"已拒绝并拉黑 {who}" if block else f"已拒绝 {who} 进群"
+        return verb + (f"，理由：{reason}" if reason else "")
 
     # ---------- 黑名单 ----------
 
@@ -211,5 +205,5 @@ class JoinService:
                 try:
                     await ops.unblock(ops.stored_context(scope), uid)
                 except Exception as exc:
-                    logger.info("[群管] 解除平台侧封禁 %s 未成功：%s", uid, exc)
+                    logger.info("[社交] 解除平台侧封禁 %s 未成功：%s", uid, exc)
         return added, removed

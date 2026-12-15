@@ -1,4 +1,4 @@
-"""群管帮助。配置只在插件页面里修改，没有配置类指令。"""
+"""社交帮助。配置只在插件页面里修改，没有配置类指令。"""
 
 from __future__ import annotations
 
@@ -51,15 +51,18 @@ class SettingService:
             label = LABELS.get(ops.name, ops.name)
             scope = f"当前平台 {label}，可用 {total} 条指令"
         subtitle = f"{scope}｜在群里发送，{f'加上「{prefix}」或' if prefix else '需要'} @ 机器人"
-        footer = "提示：<参数> 表示必填，[参数] 表示可选｜@群友 可以用引用消息代替"
+        footer = (
+            "<参数> 必填，[参数] 可选｜@群友 可以用引用消息代替"
+            "｜申请审批、好友与群的指令也能私聊用"
+        )
         if caps is not None and len(caps) < 3:
             footer = "当前平台没有开放群管理接口，大部分指令用不了"
         try:
             data = await asyncio.to_thread(help_image, sections, subtitle, footer)
             return [Image.fromBytes(data)]
         except Exception:
-            logger.warning("[群管] 帮助图片生成失败，改发文本", exc_info=True)
-        lines = ["群管助手 · 指令帮助", subtitle]
+            logger.warning("[社交] 帮助图片生成失败，改发文本", exc_info=True)
+        lines = ["社交管理 · 指令帮助", subtitle]
         for title, rows in sections:
             lines.append(f"\n【{title}】")
             lines += [f"· {name}：{desc}" for name, desc in rows]

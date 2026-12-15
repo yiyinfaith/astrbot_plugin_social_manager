@@ -17,6 +17,9 @@ from .commands import COMMANDS
 from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError
 from .schema import (
+    ACCOUNT_SECTIONS,
+    CONTACT_MODES,
+    GROUP_SECTIONS,
     LEVELS,
     PERMS,
     PLACEHOLDERS,
@@ -28,12 +31,15 @@ from .schema import (
     clean_words,
     default_section,
 )
+from .store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
 
 if TYPE_CHECKING:
     from .app import App
 
 PLATFORM_TIMEOUT = 15
 GREET_SECTIONS = ("welcome", "leave", "kick")
+# 加好友、拉机器人进群用的两份黑名单
+ACCOUNT_LISTS = {"users": USER_SCOPE, "groups": GROUP_SCOPE}
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -57,6 +63,12 @@ class WebApi:
             ("image", self.image, "POST", "图片预览"),
             ("test", self.test, "POST", "发送测试消息"),
             ("settings", self.settings, "POST", "保存全局设置"),
+            ("account", self.account, "POST", "好友与申请"),
+            ("account/blacklist", self.account_blacklist, "POST", "保存申请黑名单"),
+            ("account/request", self.account_request, "POST", "处理一条申请"),
+            ("account/friends", self.friends, "POST", "好友列表"),
+            ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
+            ("account/leave", self.leave, "POST", "退出群聊"),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -80,7 +92,7 @@ class WebApi:
             except TimeoutError:
                 return error_response("平台响应超时，请稍后再试")
             except Exception as exc:
-                logger.exception("[群管] 页面接口出错")
+                logger.exception("[社交] 页面接口出错")
                 return error_response(f"操作失败（{type(exc).__name__}），详情见日志")
 
         return view
@@ -173,6 +185,7 @@ class WebApi:
                 for commands in [[c for c in COMMANDS.values() if c.perm == key]]
             ],
             "levels": LEVELS,
+            "contact_modes": CONTACT_MODES,
             "placeholders": PLACEHOLDERS,
             "settings": self._settings(),
         }
@@ -187,7 +200,7 @@ class WebApi:
             except (OpError, TimeoutError):
                 live = None
             except Exception:
-                logger.warning("[群管] 获取 %s 的群列表失败", pid, exc_info=True)
+                logger.warning("[社交] 获取 %s 的群列表失败", pid, exc_info=True)
         rows: dict[str, dict[str, Any]] = {
             row["id"]: {**row, "joined": True} for row in live or []
         }
@@ -234,7 +247,7 @@ class WebApi:
             try:
                 channels = await asyncio.wait_for(ops.channels(gid), PLATFORM_TIMEOUT)
             except Exception as exc:
-                logger.info("[群管] 获取 %s 的频道失败：%s", gid, exc)
+                logger.info("[社交] 获取 %s 的频道失败：%s", gid, exc)
         return {
             "platform_id": pid,
             "group_id": gid,
@@ -244,7 +257,7 @@ class WebApi:
                     "config": store.section(pid, gid, name),
                     "default": store.section(pid, "", name) if gid else None,
                 }
-                for name in SECTIONS
+                for name in GROUP_SECTIONS
             },
             "blacklist": [
                 {"id": uid, **info} for uid, info in store.blacklist(pid, gid).items()
@@ -259,6 +272,8 @@ class WebApi:
         section = str(body.get("section") or "")
         if section not in SECTIONS:
             raise ConfigError("未知的配置分区")
+        if gid and section in ACCOUNT_SECTIONS:
+            raise ConfigError("这些设置属于机器人账号，不能按群单独设置")
         config = body.get("config")
         if config is None:
             await self.app.store.drop_section(pid, gid, section)
@@ -293,7 +308,7 @@ class WebApi:
                 await self.app.curfew.clear(pid, gid)
             except OpError as exc:
                 # 机器人多半已经不在群里，解除不了也要允许删除
-                logger.info("[群管] 删除群 %s 时解除宵禁失败：%s", gid, exc)
+                logger.info("[社交] 删除群 %s 时解除宵禁失败：%s", gid, exc)
         await self.app.store.forget_group(pid, gid)
         return {"ok": True}
 
@@ -312,9 +327,7 @@ class WebApi:
 
     async def blacklist(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, gid, ops = self._scope(body)
-        wanted = clean_words(body.get("users") or [])
-        if any(re.search(r"\s", x) or len(x) > 128 for x in wanted):
-            raise ConfigError("用户 ID 格式错误")
+        wanted = self._ids(body.get("users"))
         await self.app.join.replace_blacklist(ops, pid, gid, wanted, "页面添加")
         return {
             "blacklist": [
@@ -322,6 +335,147 @@ class WebApi:
                 for uid, info in self.app.store.blacklist(pid, gid).items()
             ]
         }
+
+    @staticmethod
+    def _ids(value: Any) -> list[str]:
+        ids = clean_words(value or [])
+        if any(re.search(r"\s", x) or len(x) > 128 for x in ids):
+            raise ConfigError("账号或群号格式错误")
+        return ids
+
+    # ---------- 好友与申请 ----------
+
+    def _account_ops(self, body: dict[str, Any]) -> tuple[str, BaseOps]:
+        pid, _, ops = self._scope(body)
+        if ops is None:
+            raise OpError("平台没有运行")
+        return pid, ops
+
+    def _blocked(self, pid: str) -> dict[str, list[dict[str, Any]]]:
+        return {
+            kind: [
+                {"id": value, **info}
+                for value, info in self.app.store.blacklist(pid, scope).items()
+            ]
+            for kind, scope in ACCOUNT_LISTS.items()
+        }
+
+    async def _requests(self, pid: str) -> list[dict[str, Any]]:
+        known = self.app.store.groups(pid)
+        result = []
+        for row in await self.app.store.pending_requests(pid):
+            gid = str(row["group_id"])
+            kind = "join"
+            name = known.get(gid, {}).get("name") or ""
+            if gid == CONTACT_SCOPE:
+                kind = row["kind"]
+                gid, name = str(row.get("target") or ""), row.get("target_name") or ""
+            result.append(
+                {
+                    "flag": row["flag"],
+                    "kind": kind,
+                    "user_id": str(row["user_id"]),
+                    "nickname": row.get("nickname") or "",
+                    "comment": row.get("comment") or "",
+                    "group_id": gid,
+                    "group_name": name,
+                    "time": row["created_at"],
+                }
+            )
+        return result
+
+    async def account(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, ops = self._scope(body)
+        store = self.app.store
+        own = store.own_sections(pid, "")
+        return {
+            "platform_id": pid,
+            "group_id": "",
+            "sections": {
+                name: {
+                    "own": name in own,
+                    "config": store.section(pid, "", name),
+                    "default": None,
+                }
+                for name in ACCOUNT_SECTIONS
+            },
+            "blocked": self._blocked(pid),
+            "requests": await self._requests(pid),
+            "caps": self._caps(ops, ""),
+        }
+
+    async def account_blacklist(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        scope = ACCOUNT_LISTS.get(str(body.get("kind") or ""))
+        if scope is None:
+            raise ConfigError("未知的黑名单")
+        # 这两份名单只用来判断申请，没有平台侧的封禁需要解除，所以不传 ops
+        await self.app.join.replace_blacklist(
+            None, pid, scope, self._ids(body.get("users")), "页面添加"
+        )
+        return {"blocked": self._blocked(pid)}
+
+    async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, ops = self._account_ops(body)
+        action = str(body.get("action") or "")
+        if action not in ("approve", "refuse", "reject"):
+            raise ConfigError("未知的操作")
+        flag = str(body.get("flag") or "")
+        rows = await self.app.store.pending_requests(pid)
+        request_row = next((r for r in rows if r["flag"] == flag), None)
+        if request_row is None:
+            message = "这条申请已经处理过了"
+        else:
+            message = await asyncio.wait_for(
+                self.app.contact.handle(
+                    ops,
+                    request_row,
+                    action == "approve",
+                    str(body.get("text") or "").strip()[:100],
+                    action == "reject",
+                ),
+                PLATFORM_TIMEOUT,
+            )
+        return {
+            "message": message,
+            "requests": await self._requests(pid),
+            "blocked": self._blocked(pid),
+        }
+
+    async def friends(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, ops = self._account_ops(body)
+        rows = await asyncio.wait_for(
+            ops.friends(Ctx(pid, "", "", "")), PLATFORM_TIMEOUT
+        )
+        return {
+            "friends": [
+                {
+                    "id": row["id"],
+                    "name": row.get("name") or "",
+                    "avatar": row.get("avatar") or "",
+                }
+                for row in rows
+            ]
+        }
+
+    async def delete_friend(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, ops = self._account_ops(body)
+        uid = str(body.get("user_id") or "")
+        if not uid:
+            raise ConfigError("请选择一个好友")
+        await asyncio.wait_for(
+            ops.delete_friend(Ctx(pid, "", "", ""), uid), PLATFORM_TIMEOUT
+        )
+        return {"ok": True}
+
+    async def leave(self, body: dict[str, Any]) -> dict[str, Any]:
+        _, gid, ops = self._group_scope(body)
+        if "leave" not in ops.caps:
+            raise OpError("当前平台不支持让机器人退群")
+        await asyncio.wait_for(ops.leave(ops.stored_context(gid)), PLATFORM_TIMEOUT)
+        return {"ok": True}
+
+    # ---------- 其他 ----------
 
     async def curfew(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, gid, ops = self._group_scope(body)
@@ -345,7 +499,7 @@ class WebApi:
             upload = (await request.files()).get("file")
             if upload is None:
                 return error_response("没有收到文件")
-            temp = Path(get_astrbot_temp_path()) / f"group_admin_{uuid.uuid4().hex}"
+            temp = Path(get_astrbot_temp_path()) / f"social_manager_{uuid.uuid4().hex}"
             temp.parent.mkdir(parents=True, exist_ok=True)
             await upload.save(temp)
             ref = await self.app.images.save(await asyncio.to_thread(temp.read_bytes))
@@ -355,7 +509,7 @@ class WebApi:
         except OpError as exc:
             return error_response(str(exc))
         except Exception as exc:
-            logger.exception("[群管] 上传图片出错")
+            logger.exception("[社交] 上传图片出错")
             return error_response(f"上传失败（{type(exc).__name__}），详情见日志")
         finally:
             if temp is not None:

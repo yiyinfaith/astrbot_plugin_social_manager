@@ -126,7 +126,7 @@ class CurfewService:
                 self._warned.add(key)
                 action = "开启" if enable else "解除"
                 logger.warning(
-                    "[群管] 群 %s %s宵禁失败，会继续重试：%s", gid, action, exc
+                    "[社交] 群 %s %s宵禁失败，会继续重试：%s", gid, action, exc
                 )
             return False
         self._warned.discard(key)
@@ -138,7 +138,7 @@ class CurfewService:
         try:
             await ops.send(ctx, [Plain(text)])
         except Exception:
-            logger.warning("[群管] 群 %s 宵禁通知发送失败", gid, exc_info=True)
+            logger.warning("[社交] 群 %s 宵禁通知发送失败", gid, exc_info=True)
         return True
 
     async def set(self, pid: str, gid: str, start: str, end: str) -> bool:

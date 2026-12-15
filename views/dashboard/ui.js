@@ -20,6 +20,10 @@ export function h(tag, props = {}, ...children) {
 const PATHS = {
   groups:
     '<path d="M16 20v-1.500a4 4 0 0 0-4-4H6.500a4 4 0 0 0-4 4V20"/><circle cx="9.250" cy="7.500" r="3.500"/><path d="M21.500 20v-1.500a4 4 0 0 0-3-3.850M15.500 4.150a3.500 3.500 0 0 1 0 6.700"/>',
+  contacts:
+    '<circle cx="9.500" cy="8" r="3.500"/><path d="M3 20v-1.500a4 4 0 0 1 4-4h5a4 4 0 0 1 4 4V20M18.500 8v6M15.500 11h6"/>',
+  exit: '<path d="M10 4H6a1.500 1.500 0 0 0-1.500 1.500v13A1.500 1.500 0 0 0 6 20h4M15 8l4 4-4 4M19 12H9.500"/>',
+  block: '<circle cx="12" cy="12" r="8.500"/><path d="m6 6 12 12"/>',
   sliders:
     '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
   grid: '<rect x="4" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="13.500" y="4" width="6.500" height="6.500" rx="1.500"/><rect x="4" y="13.500" width="6.500" height="6.500" rx="1.500"/><path d="m14 17 2 2 4-4.500"/>',

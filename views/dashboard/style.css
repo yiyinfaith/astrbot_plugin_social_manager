@@ -1,4 +1,4 @@
-/* 群管助手页面：颜色、圆角和控件与 AstrBot 面板（v4.30）一致，亮暗色跟随面板 */
+/* 社交管理页面：颜色、圆角和控件与 AstrBot 面板（v4.30）一致，亮暗色跟随面板 */
 
 :root {
   --primary: var(--astrbot-color-primary, #3c96ca);
@@ -1259,6 +1259,57 @@ textarea.input {
   flex: none;
 }
 
+.contact-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 8px 10px;
+}
+
+.contact-head .search {
+  flex: 1;
+  max-width: 320px;
+}
+
+.contact-list {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.contact-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 8px;
+  border-radius: var(--r-control);
+}
+
+.contact-item:hover {
+  background: var(--hover);
+}
+
+.contact-copy {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contact-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--tonal);
+  color: var(--primary);
+  font-size: 12px;
+}
+
 .table-card {
   overflow: hidden;
 }
@@ -1509,6 +1560,14 @@ textarea.input {
 }
 
 @media (max-width: 560px) {
+  .contact-item:has(.contact-actions) {
+    flex-wrap: wrap;
+  }
+
+  .contact-item:has(.contact-actions) .contact-copy {
+    flex-basis: 100%;
+  }
+
   .masthead {
     align-items: flex-start;
   }

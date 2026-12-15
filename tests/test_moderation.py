@@ -9,7 +9,7 @@ COMMANDS = main.COMMANDS
 
 
 async def test_help_is_image_and_covers_every_command(bot):
-    await bot.say(MEMBER, "/群管帮助")
+    await bot.say(MEMBER, "/社交帮助")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
     assert bot.stopped
     assert set(bot.app.command_names()) == set(COMMANDS)
@@ -20,7 +20,7 @@ async def test_help_falls_back_to_text(bot, monkeypatch):
         raise OSError("字体丢失")
 
     monkeypatch.setitem(bot.app.setting.cmd_help.__globals__, "help_image", broken)
-    text = await bot.say(MEMBER, "/群管帮助")
+    text = await bot.say(MEMBER, "/社交帮助")
     assert all(c.name in text for c in COMMANDS.values())
 
 
@@ -185,13 +185,13 @@ async def test_every_command_survives_bare_call(bot):
 async def test_private_chat(bot):
     assert "群里" in await bot.say(MEMBER, "/禁言 60", group="")
     assert "没有待处理" in await bot.say(SUPER, "/批准", group="")
-    await bot.say(MEMBER, "/群管帮助", group="")
+    await bot.say(MEMBER, "/社交帮助", group="")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
 
 
 async def test_webchat_gets_an_answer(bot, monkeypatch):
     """WebChat 不是群平台，没有对应的操作对象，也不能一声不吭。"""
     monkeypatch.setattr(bot.app, "ops_for", lambda event: None)
-    await bot.say(MEMBER, "/群管帮助", group="")
+    await bot.say(MEMBER, "/社交帮助", group="")
     assert [type(x).__name__ for x in bot.components] == ["Image"]
     assert "群里" in await bot.say(SUPER, "/批准", group="")

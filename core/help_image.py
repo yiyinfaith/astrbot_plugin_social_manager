@@ -1,4 +1,4 @@
-"""群管帮助图片，与同系列插件的帮助图风格一致。"""
+"""社交帮助图片，与同系列插件的帮助图风格一致。"""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ def _render(sections: Sections, subtitle: str, footer: str) -> Image.Image:
     img.paste(logo, (MARGIN, HEADER_Y), logo)
 
     x = MARGIN + LOGO + 22
-    draw.text((x, HEADER_Y + 22), "群管助手 · 指令帮助", fill=TITLE, font=title_font)
+    draw.text((x, HEADER_Y + 22), "社交管理 · 指令帮助", fill=TITLE, font=title_font)
     draw.text((x, HEADER_Y + 68), subtitle, fill=MUTED, font=sub_font)
     draw.line([(MARGIN, line_y), (WIDTH - MARGIN, line_y)], fill=BORDER, width=1)
 

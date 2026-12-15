@@ -140,7 +140,18 @@ class TelegramOps(BaseOps):
         operator = getattr(message, "from_user", None)
         op_id = str(operator.id) if operator else ""
         op_name = operator.full_name if operator else ""
-        joined = [u for u in message.new_chat_members or () if u.id != self.bot.id]
+        members = message.new_chat_members or ()
+        joined = [u for u in members if u.id != self.bot.id]
+        if len(joined) < len(members):
+            self.emit(
+                GroupEvent(
+                    "bot_joined",
+                    ctx,
+                    str(self.bot.id),
+                    operator_id=op_id,
+                    operator_name=op_name,
+                )
+            )
         if joined:
             first = joined[0]
             return GroupEvent(
@@ -156,7 +167,14 @@ class TelegramOps(BaseOps):
         if left is None:
             return None
         if left.id == self.bot.id:
-            return GroupEvent("bot_left", ctx, str(left.id), operator_id=op_id)
+            kicked = op_id and op_id != str(left.id)
+            return GroupEvent(
+                "bot_kicked" if kicked else "bot_left",
+                ctx,
+                str(left.id),
+                operator_id=op_id,
+                operator_name=op_name,
+            )
         kicked = op_id and op_id != str(left.id)
         return GroupEvent(
             "kick" if kicked else "leave",
@@ -301,6 +319,9 @@ class TelegramOps(BaseOps):
             # 普通群没有封禁列表，移出就已经完成了
             if "supergroup" not in str(exc).lower():
                 raise OpError("已移出，但没能解除封禁，对方暂时无法再次加入") from exc
+
+    async def leave(self, ctx: Ctx) -> None:
+        await self._call(self.bot.leave_chat(ctx.group_id))
 
     async def unblock(self, ctx: Ctx, uid: str) -> None:
         await self._call(

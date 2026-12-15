@@ -21,6 +21,7 @@ from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
 from .platforms.base import Quote, is_ref
 from .schema import ConfigError
+from .services.contact import ContactService
 from .services.curfew import CurfewService
 from .services.files import FileService
 from .services.greet import GreetService
@@ -29,12 +30,15 @@ from .services.images import ImageService
 from .services.join import JoinService
 from .services.members import MemberService
 from .services.moderation import ModerationService
+from .services.relation import RelationService
 from .services.setting import SettingService
-from .store import Store
+from .store import CONTACT_SCOPE, Store
 
 TICK_SECONDS = 20
 COMMAND_PREFIX = "cmd_"
 MAX_TARGETS = 20
+# 处理申请的指令：先找到是哪条申请，再决定按什么权限检查
+REVIEW_COMMANDS = ("approve", "refuse", "reject")
 
 
 @dataclass
@@ -61,6 +65,8 @@ class Call:
     targets: list[Target] = field(default_factory=list)
     quote: Quote | None = None
     level: Level = Level.UNKNOWN
+    # 要处理的申请，只有审批类指令才有
+    request: dict[str, Any] | None = None
 
 
 class App:
@@ -78,7 +84,7 @@ class App:
         self.plugin_dir = plugin_dir
         self.render = render
         self.module = module
-        self.store = Store(data_dir / "group_admin.db")
+        self.store = Store(data_dir / "social_manager.db")
         self.store.config = config
         self.ops: dict[str, BaseOps] = {}
         self.recent: dict[tuple[str, str], deque[tuple[str, str]]] = {}
@@ -93,6 +99,8 @@ class App:
         self.moderation = ModerationService(self)
         self.files = FileService(self)
         self.members = MemberService(self)
+        self.contact = ContactService(self)
+        self.relation = RelationService(self)
         self.setting = SettingService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
@@ -101,7 +109,8 @@ class App:
             self.files,
             self.members,
             self.curfew,
-            self.join,
+            self.contact,
+            self.relation,
         ):
             self._handlers.update(service.handlers())
 
@@ -131,7 +140,7 @@ class App:
         try:
             func(*params)
         except Exception:
-            logger.warning("[群管] 平台事件挂接处理失败", exc_info=True)
+            logger.warning("[社交] 平台事件挂接处理失败", exc_info=True)
 
     async def _loop(self) -> None:
         while True:
@@ -141,7 +150,7 @@ class App:
                 await self.curfew.tick()
                 self.guard.prune()
             except Exception:
-                logger.exception("[群管] 后台任务出错")
+                logger.exception("[社交] 后台任务出错")
             await asyncio.sleep(TICK_SECONDS)
 
     def refresh_ops(self) -> None:
@@ -338,6 +347,18 @@ class App:
                 targets.append(Target(quote.user_id, quote.name))
         return targets[:MAX_TARGETS]
 
+    def accepts(self, key: str, event: Any) -> bool:
+        """发指令的人能不能在当前会话用这条指令；只有私聊需要判断。
+
+        「同意」「推荐」这类指令是日常用语，普通用户私聊时说到它们应该照常聊天。
+        """
+        private = event.is_private_chat() or not event.get_group_id()
+        if not private or not COMMANDS[key].private or event.is_admin():
+            return True
+        return key in REVIEW_COMMANDS and self.contact.is_auditor(
+            event.get_platform_id(), str(event.get_sender_id())
+        )
+
     async def run(self, key: str, event: Any) -> str | list[Any] | None:
         """执行指令，返回要回复的文本或消息组件。"""
         command = COMMANDS[key]
@@ -346,7 +367,7 @@ class App:
         except (OpError, ConfigError) as exc:
             return str(exc)
         except Exception as exc:
-            logger.exception("[群管] 执行「%s」出错", command.name)
+            logger.exception("[社交] 执行「%s」出错", command.name)
             return f"执行失败（{type(exc).__name__}），详情见日志"
 
     async def _run(self, command: Command, event: Any) -> str | list[Any] | None:
@@ -354,8 +375,12 @@ class App:
         private = event.is_private_chat() or not event.get_group_id()
         if command.key == "help" and (private or ops is None):
             return await self.setting.help(ops, event, ops.caps if ops else None)
-        if ops is None or (private and not (command.private and event.is_admin())):
+        if ops is None or (private and not command.private):
             return f"「{command.name}」只能在群里使用"
+        if not self.accepts(command.key, event):
+            return f"私聊里只有机器人管理员能用「{command.name}」"
+        sender = str(event.get_sender_id())
+        review = command.key in REVIEW_COMMANDS
         ctx = ops.context(event)
         caps = ops.caps if private else ops.caps_for(ctx)
         if not available(command, caps):
@@ -370,13 +395,19 @@ class App:
             await self._targets(command, ops, event, quote),
             quote,
         )
-        if private:
+        if review:
+            call.request = await self.contact.find(call)
+        if call.request and call.request["group_id"] == CONTACT_SCOPE:
+            # 好友申请和群邀请是机器人账号的事，不看这个群的指令权限
+            if not (
+                event.is_admin() or self.contact.is_auditor(ops.platform_id, sender)
+            ):
+                return "只有审批员能处理好友申请和群邀请"
+        elif private:
             call.level = Level.SUPERUSER
         else:
             if command.perm:
-                call.level = await self.level(
-                    ops, ctx, event, str(event.get_sender_id())
-                )
+                call.level = await self.level(ops, ctx, event, sender)
             for target in call.targets:
                 if not target.name:
                     target.name = await self.name_of(ops, ctx, target.user_id)
@@ -392,16 +423,22 @@ class App:
         """LLM 工具的前置检查，返回 (调用对象, 错误)。"""
         command = COMMANDS[key]
         ops = self.ops_for(event)
-        if ops is None or event.is_private_chat() or not event.get_group_id():
+        private = event.is_private_chat() or not event.get_group_id()
+        if ops is None or (private and not command.private):
             return None, "该工具只能在群聊中使用"
+        if private and not event.is_admin():
+            return None, "私聊里只有机器人管理员能使用该工具"
         ctx = ops.context(event)
-        if not available(command, ops.caps_for(ctx)):
+        if not available(command, ops.caps if private else ops.caps_for(ctx)):
             return None, f"当前平台不支持「{command.name}」"
         targets = []
         if uid and not is_ref(uid):
             return None, "用户 ID 格式不对"
         if uid:
             targets = [Target(uid, await self.name_of(ops, ctx, uid))]
+        if private:
+            level = Level.SUPERUSER
+            return Call(command, event, ops, ctx, "", targets, None, level), ""
         if self.store.settings()["llm_auth"]:
             auth = True
         sender = str(event.get_sender_id())
@@ -417,7 +454,7 @@ class App:
     # ---------- 事件 ----------
 
     async def on_message(self, event: Any) -> str | None:
-        """处理群消息，返回需要补执行的指令。"""
+        """处理消息和平台事件，返回需要补执行的指令。"""
         ops = self.ops_for(event)
         if ops is None:
             return None
@@ -453,13 +490,17 @@ class App:
         if ops is None:
             return
         try:
-            if event.kind == "bot_left":
-                return
-            if name := event.extra.get("group_name"):
+            # 邀请机器人加入的群还没有加入，不记到已知群里
+            name = event.extra.get("group_name")
+            if name and event.kind not in ("bot_left", "bot_kicked", "invite"):
                 await self.store.touch_group(
                     event.ctx.platform_id, event.ctx.group_id, name=name
                 )
-            if event.kind == "request":
+            if event.kind.startswith("bot_"):
+                await self.contact.on_bot(ops, event)
+            elif event.kind in ("friend", "invite"):
+                await self.contact.on_request(ops, event)
+            elif event.kind == "request":
                 await self.join.on_request(ops, event)
             elif event.kind == "join":
                 await self.greet.on_join(ops, event)
@@ -467,11 +508,11 @@ class App:
                 await self.greet.on_leave(ops, event)
         except OpError as exc:
             logger.warning(
-                "[群管] 处理 %s 群 %s 的%s事件失败：%s",
+                "[社交] 处理 %s 群 %s 的%s事件失败：%s",
                 event.ctx.platform_id,
                 event.ctx.group_id,
                 event.kind,
                 exc,
             )
         except Exception:
-            logger.exception("[群管] 处理群事件出错")
+            logger.exception("[社交] 处理群事件出错")

@@ -40,7 +40,7 @@ class SenderFilter(SessionFilter):
     """只拦截发起人自己的消息；默认的过滤器会在等待期间吞掉整个群的消息。"""
 
     def filter(self, event: Any) -> str:
-        return f"group_admin:{event.unified_msg_origin}:{event.get_sender_id()}"
+        return f"social_manager:{event.unified_msg_origin}:{event.get_sender_id()}"
 
 
 def day(timestamp: int | None) -> str:
@@ -70,7 +70,7 @@ class MemberService:
             url = str(await self.app.render(_TEMPLATE, data))
             return [Image.fromURL(url) if url.startswith("http") else Image(file=url)]
         except Exception as exc:
-            logger.warning("[群管] 渲染成员图片失败，改发文本：%s", exc)
+            logger.warning("[社交] 渲染成员图片失败，改发文本：%s", exc)
             lines = [title, note, *(" | ".join(r) for r in rows[:60])]
             if len(rows) > 60:
                 lines.append(f"……还有 {len(rows) - 60} 人")

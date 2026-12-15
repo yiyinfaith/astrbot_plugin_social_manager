@@ -131,14 +131,36 @@ class DiscordOps(BaseOps):
             return
         client.add_listener(self._on_join, "on_member_join")
         client.add_listener(self._on_remove, "on_member_remove")
+        client.add_listener(self._on_guild_join, "on_guild_join")
+        client.add_listener(self._on_guild_remove, "on_guild_remove")
         self._client = client
 
     def detach(self) -> None:
         if self._client is not None:
             self._client.remove_listener(self._on_join, "on_member_join")
             self._client.remove_listener(self._on_remove, "on_member_remove")
+            self._client.remove_listener(self._on_guild_join, "on_guild_join")
+            self._client.remove_listener(self._on_guild_remove, "on_guild_remove")
             self._client = None
         super().detach()
+
+    async def _on_guild_join(self, guild: discord.Guild) -> None:
+        self._emit_self("bot_joined", guild)
+
+    async def _on_guild_remove(self, guild: discord.Guild) -> None:
+        # 不告诉是谁移出的，也分不清是被移出还是主动退出
+        self._emit_self("bot_left", guild)
+
+    def _emit_self(self, kind: str, guild: discord.Guild) -> None:
+        me = str(self.client.user.id)
+        self.emit(
+            GroupEvent(
+                kind,
+                Ctx(self.platform_id, str(guild.id), "", me),
+                me,
+                extra={"group_name": guild.name},
+            )
+        )
 
     async def _on_join(self, member: discord.Member) -> None:
         if member.id == self.client.user.id:
@@ -157,7 +179,6 @@ class DiscordOps(BaseOps):
         gid = str(member.guild.id)
         ctx = Ctx(self.platform_id, gid, "", str(self.client.user.id))
         if member.id == self.client.user.id:
-            self.emit(GroupEvent("bot_left", ctx, str(member.id)))
             return
         await asyncio.sleep(AUDIT_DELAY)
         operator = await self._kicked_by(member)
@@ -295,6 +316,9 @@ class DiscordOps(BaseOps):
         await self._call(
             member.ban(delete_message_seconds=0) if block else member.kick()
         )
+
+    async def leave(self, ctx: Ctx) -> None:
+        await self._call(self._guild(ctx.group_id).leave())
 
     async def unblock(self, ctx: Ctx, uid: str) -> None:
         if not is_id(uid):

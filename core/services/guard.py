@@ -39,7 +39,7 @@ class GuardService:
             try:
                 words = json.loads(path.read_text(encoding="utf-8"))["words"]
             except (OSError, ValueError, KeyError) as exc:
-                logger.error("[群管] 读取内置词库失败：%s", exc)
+                logger.error("[社交] 读取内置词库失败：%s", exc)
                 words = []
             self._builtin = self._compile(words)
         return self._builtin
@@ -103,17 +103,17 @@ class GuardService:
         word: str,
     ) -> None:
         caps = ops.caps_for(ctx)
-        logger.info("[群管] 群 %s 的 %s 触发违禁词「%s」", ctx.group_id, uid, word)
+        logger.info("[社交] 群 %s 的 %s 触发违禁词「%s」", ctx.group_id, uid, word)
         if "recall" in caps and (mid := ops.message_id(event)):
             try:
                 await ops.recall(ctx, mid)
             except OpError as exc:
-                logger.warning("[群管] 撤回违禁消息失败：%s", exc)
+                logger.warning("[社交] 撤回违禁消息失败：%s", exc)
         if data["word_ban_time"] > 0 and "mute" in caps:
             try:
                 await ops.mute(ctx, uid, data["word_ban_time"])
             except OpError as exc:
-                logger.warning("[群管] 违禁词禁言失败：%s", exc)
+                logger.warning("[社交] 违禁词禁言失败：%s", exc)
 
     def _is_spam(self, ctx: Ctx, uid: str, ban_time: int) -> bool:
         """连续若干条消息的间隔都小于阈值。按机器人分开计数，避免多号重复累加。"""
@@ -142,7 +142,7 @@ class GuardService:
         try:
             await ops.mute(ctx, uid, seconds)
         except OpError as exc:
-            logger.warning("[群管] 刷屏禁言失败：%s", exc)
+            logger.warning("[社交] 刷屏禁言失败：%s", exc)
             return
         name = event.get_sender_name() or uid
         await event.send(

@@ -11,7 +11,7 @@ from conftest import ADMIN, GROUP, MEMBER, OTHER
 from PIL import Image
 from starlette.requests import Request
 
-PREFIX = "/astrbot_plugin_group_admin/"
+PREFIX = "/astrbot_plugin_social_manager/"
 
 
 def make_request(body: bytes, content_type: str) -> PluginRequest:
@@ -67,7 +67,11 @@ async def test_bootstrap_groups_and_detail(bot):
     assert groups["listed"]
     assert groups["groups"][0]["name"] == "测试群"
     detail = await post(bot, "group", **SCOPE)
-    assert set(detail["sections"]) == set(meta["sections"])
+    assert set(detail["sections"]) == set(meta["sections"]) - {
+        "audit",
+        "alert",
+        "inspect",
+    }
     assert not any(s["own"] for s in detail["sections"].values())
     assert (await post(bot, "group", platform_id="没有"))["status"] == "error"
 

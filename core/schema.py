@@ -10,11 +10,15 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-PLUGIN_NAME = "astrbot_plugin_group_admin"
+PLUGIN_NAME = "astrbot_plugin_social_manager"
 
 LEVELS = ("超管", "群主", "管理员", "高等级成员", "成员")
 
 BAN_TIME_MAX = 30 * 86400
+
+# 收到好友申请、群邀请时怎么办
+MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE = "人工审核", "自动同意", "自动拒绝", "不处理"
+CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,7 @@ class Field:
     low: int = 0
     high: int = 0
     limit: int = 2000
+    options: tuple[str, ...] = ()
 
 
 def _b(default: bool, label: str) -> Field:
@@ -91,7 +96,36 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
     },
+    # 以下三个分区属于机器人账号，只在平台一级保存
+    "audit": {
+        "friend": Field("choice", MANUAL, "好友申请", options=CONTACT_MODES),
+        "invite": Field("choice", MANUAL, "群邀请", options=CONTACT_MODES),
+        "group": _t("", "审批群", 64),
+        "users": _w("审批员"),
+        "greet": _t("", "加好友后发送的消息"),
+    },
+    "alert": {
+        "enabled": _b(True, "通知审批员"),
+        "reply": _b(True, "在群里回应"),
+        "min_size": _i(0, 0, 100000, "最少群人数"),
+        "max_size": _i(0, 0, 100000, "最多群人数"),
+        "max_groups": _i(0, 0, 100000, "最多加入的群数"),
+        "ban_time": _i(0, 0, BAN_TIME_MAX, "被禁言多久就退群"),
+        "mutual": _w("互斥成员"),
+        "block_group": _b(True, "被踢后拉黑群"),
+        "block_user": _b(True, "被踢后拉黑操作者"),
+    },
+    "inspect": {
+        "count": _i(20, 1, 200, "抽查条数"),
+        "batch": _i(40, 1, 100, "每批转发条数"),
+        "new_group": _b(False, "自动抽查新群"),
+        "delay": _i(30, 0, 3600, "新群抽查延迟"),
+    },
 }
+
+# 只在平台一级保存的分区
+ACCOUNT_SECTIONS = ("audit", "alert", "inspect")
+GROUP_SECTIONS = tuple(name for name in SECTIONS if name not in ACCOUNT_SECTIONS)
 
 SECTION_LABELS = {
     "welcome": "入群欢迎",
@@ -101,6 +135,9 @@ SECTION_LABELS = {
     "guard": "违禁与刷屏",
     "vote": "禁言",
     "perms": "指令权限",
+    "audit": "申请审批",
+    "alert": "机器人动态",
+    "inspect": "抽查聊天记录",
 }
 
 # 权限键 -> (名称, 默认等级)。默认等级与原插件一致，只有「撤回」收紧为管理员。
@@ -112,7 +149,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "set_group_special_title": ("改头衔", "管理员"),
     "set_group_special_title_me": ("我要头衔", "成员"),
     "set_group_kick": ("踢了", "管理员"),
-    "set_group_block": ("群拉黑", "管理员"),
+    "set_group_block": ("群拉黑 / 拉黑", "管理员"),
     "admin": ("上管 / 下管", "群主"),
     "essence": ("设精 / 移精", "成员"),
     "get_essence_msg_list": ("群精华", "成员"),
@@ -128,6 +165,13 @@ PERMS: dict[str, tuple[str, str]] = {
     "upload_group_file": ("上传群文件", "成员"),
     "delete_group_file": ("删除群文件", "管理员"),
     "view_group_file": ("查看群文件", "成员"),
+    "get_group_list": ("群列表", "超管"),
+    "set_group_leave": ("退群", "超管"),
+    "get_friend_list": ("好友列表", "超管"),
+    "add_friend": ("加好友", "超管"),
+    "delete_friend": ("删好友", "超管"),
+    "send_contact": ("推荐", "管理员"),
+    "get_msg_history": ("抽查", "超管"),
 }
 
 PLACEHOLDERS = (
@@ -204,6 +248,10 @@ def clean_value(field: Field, value: Any) -> Any:
         if len(text) > field.limit:
             raise ConfigError(f"{field.label}不能超过 {field.limit} 个字符")
         return text
+    if kind == "choice":
+        if value not in field.options:
+            raise ConfigError(f"{field.label}的选项不对")
+        return value
     if kind == "words":
         return clean_words(value)
     if kind == "range":

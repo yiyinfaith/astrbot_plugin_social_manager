@@ -237,6 +237,14 @@ class LarkOps(BaseOps):
         if uid in (data.get("invalid_id_list") or []):
             raise OpError("这个用户不在群里")
 
+    async def leave(self, ctx: Ctx) -> None:
+        await self._api(
+            "DELETE",
+            f"chats/{ctx.group_id}/members",
+            {"member_id_type": "app_id"},
+            {"id_list": [str(self.inst.appid)]},
+        )
+
     async def admin(self, ctx: Ctx, uid: str, enable: bool) -> None:
         action = "add_managers" if enable else "delete_managers"
         await self._api(
