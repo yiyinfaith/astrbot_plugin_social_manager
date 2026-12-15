@@ -6,7 +6,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
-from astrbot.api import logger
+from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star
 from astrbot.api.util import get_astrbot_plugin_data_path
@@ -59,7 +59,7 @@ def seconds(value: Any) -> int | None:
 
 
 class GroupAdminPlugin(Star):
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: Context, config: AstrBotConfig | None = None) -> None:
         super().__init__(context)
         self.app = App(
             context,
@@ -67,6 +67,7 @@ class GroupAdminPlugin(Star):
             Path(__file__).parent,
             self.html_render,
             __name__,
+            config,
         )
         WebApi(self.app).register()
 

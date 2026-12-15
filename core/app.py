@@ -71,6 +71,7 @@ class App:
         plugin_dir: Path,
         render: Callable[..., Any],
         module: str,
+        config: Any = None,
     ) -> None:
         self.context = context
         self.data_dir = data_dir
@@ -78,6 +79,7 @@ class App:
         self.render = render
         self.module = module
         self.store = Store(data_dir / "group_admin.db")
+        self.store.config = config
         self.ops: dict[str, BaseOps] = {}
         self.recent: dict[tuple[str, str], deque[tuple[str, str]]] = {}
         self._task: asyncio.Task | None = None

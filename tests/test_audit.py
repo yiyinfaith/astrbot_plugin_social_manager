@@ -166,3 +166,30 @@ async def test_tools_reject_path_like_ids(bot):
     text = await bot.plugin.manage_essence_message(event, "set", "1/../x")
     assert "格式" in text
     assert not bot.qq.named("set_essence_msg")
+
+
+async def test_settings_live_in_plugin_config(bot):
+    class Config(dict):
+        saved = 0
+
+        def save_config(self):
+            Config.saved += 1
+
+    config = Config(
+        spam={"count": 999, "interval": "abc"}, llm_tools={"llm_auth": True}
+    )
+    bot.app.store.config = config
+    try:
+        settings = bot.app.store.settings()
+        assert settings["spam_count"] == 50  # 配置页填超了，收回上限
+        assert settings["spam_interval"] == 0.5
+        assert settings["llm_auth"] is True
+        assert settings["welcome_delay"] == 1.5
+        # 面板保存写回插件配置
+        await bot.app.store.save_settings({"welcome_delay": 3, "spam_count": 8})
+        assert config["welcome"] == {"delay": 3}
+        assert config["spam"]["count"] == 8
+        assert Config.saved == 1
+        assert bot.app.store.settings()["welcome_delay"] == 3
+    finally:
+        bot.app.store.config = None

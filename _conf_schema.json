@@ -1,0 +1,47 @@
+{
+  "llm_tools": {
+    "description": "大模型工具",
+    "type": "object",
+    "hint": "让机器人在对话里帮忙管理群，比如「把他禁言 10 分钟」。也可以在插件页面的「全局设置」里改。",
+    "items": {
+      "llm_auth": {
+        "description": "bot使用工具前对发言人鉴权",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后只有发言人自己有权限时才会执行，权限和各群的指令权限设置一致；关闭时机器人可以自己决定禁言、改名片等。踢人和拉黑始终鉴权。"
+      }
+    }
+  },
+  "spam": {
+    "description": "刷屏判定",
+    "type": "object",
+    "hint": "同一个人连续多条消息都发得很快就算刷屏，禁言时长在各群的「违禁与刷屏」里设置。",
+    "items": {
+      "count": {
+        "description": "连续消息条数",
+        "type": "int",
+        "default": 5,
+        "hint": "2～50 条"
+      },
+      "interval": {
+        "description": "消息间隔（秒）",
+        "type": "float",
+        "default": 0.5,
+        "hint": "相邻两条的间隔小于这个值才算，0.1～60 秒"
+      }
+    }
+  },
+  "welcome": {
+    "description": "入群欢迎",
+    "type": "object",
+    "hint": "所有群共用",
+    "items": {
+      "delay": {
+        "description": "延迟发送（秒）",
+        "type": "float",
+        "default": 1.5,
+        "hint": "等新成员加载完聊天界面再发，避免看不到，0～60 秒"
+      }
+    }
+  }
+}

@@ -17,13 +17,46 @@ from .schema import SECTIONS, clean_section, default_section
 
 DEFAULT_SCOPE = ""
 REQUEST_TTL = 30 * 86400
-# 对所有平台和群生效的设置，在面板「全局设置」里改
+# 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
     "llm_auth": False,
     "spam_count": 5,
     "spam_interval": 0.5,
     "welcome_delay": 1.5,
 }
+# 设置项在插件配置（_conf_schema.json）里的位置
+SETTING_PATHS: dict[str, tuple[str, str]] = {
+    "llm_auth": ("llm_tools", "llm_auth"),
+    "spam_count": ("spam", "count"),
+    "spam_interval": ("spam", "interval"),
+    "welcome_delay": ("welcome", "delay"),
+}
+# (最小值, 最大值)；配置页可以随便填，读取时收回范围内
+SETTING_RANGES: dict[str, tuple[float, float]] = {
+    "spam_count": (2, 50),
+    "spam_interval": (0.1, 60),
+    "welcome_delay": (0, 60),
+}
+
+
+def clean_settings(values: dict[str, Any]) -> dict[str, Any]:
+    result = dict(SETTING_DEFAULTS)
+    for key, default in SETTING_DEFAULTS.items():
+        value = values.get(key, default)
+        if isinstance(default, bool):
+            result[key] = value if isinstance(value, bool) else default
+            continue
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if number != number:  # NaN
+            continue
+        low, high = SETTING_RANGES[key]
+        number = min(max(number, low), high)
+        result[key] = int(number) if isinstance(default, int) else number
+    return result
+
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS sections (
@@ -92,6 +125,8 @@ class Store:
         self._groups: dict[tuple[str, str], dict[str, Any]] = {}
         self._users: dict[tuple[str, str], tuple[str, str]] = {}
         self._settings: dict[str, Any] = dict(SETTING_DEFAULTS)
+        # 插件配置（AstrBotConfig）；有它时全局设置以它为准
+        self.config: Any = None
 
     @property
     def db(self) -> aiosqlite.Connection:
@@ -163,10 +198,26 @@ class Store:
     # ---------- 全局设置 ----------
 
     def settings(self) -> dict[str, Any]:
-        return dict(self._settings)
+        if self.config is None:
+            return dict(self._settings)
+        values = {}
+        for key, (group, name) in SETTING_PATHS.items():
+            section = self.config.get(group)
+            if isinstance(section, dict) and name in section:
+                values[key] = section[name]
+        return clean_settings(values)
 
     async def save_settings(self, values: dict[str, Any]) -> None:
         values = {k: v for k, v in values.items() if k in SETTING_DEFAULTS}
+        if self.config is not None:
+            for key, value in values.items():
+                group, name = SETTING_PATHS[key]
+                section = self.config.get(group)
+                if not isinstance(section, dict):
+                    section = self.config[group] = {}
+                section[name] = value
+            self.config.save_config()
+            return
         await self.db.executemany(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
             [(k, json.dumps(v)) for k, v in values.items()],
