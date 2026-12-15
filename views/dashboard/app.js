@@ -1,15 +1,16 @@
-// 社交管理页面入口：导航、群聊与私聊列表、默认配置、能力表、全局设置
+// 社交管理页面入口：导航、群聊与私聊列表、其他管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-3";
+import { Editor } from "./editor.js?v=1.0.0-4";
 import { LOGOS } from "./logos.js?v=1.0.0";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-2";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-3";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
 
 const VIEWS = {
   groups: { label: "群聊管理", icon: "groups", desc: "每个群可以跟随平台默认，也可以单独设置" },
-  chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置；收到的申请也在这里处理" },
+  chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
+  others: { label: "其他管理", icon: "layers", desc: "不属于某个群或私聊的事项，按平台分开处理" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
@@ -80,7 +81,7 @@ function render() {
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), others: renderOthers, defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
 function makeEditor(root, kind, onsaved) {
@@ -131,13 +132,11 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口
  *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
- *   pinned 固定在列表顶部的条目 { id, icon, title, desc, item(), draw(body, tools) }
  */
 function renderBench(spec) {
   if (!state.meta.platforms.length) return noPlatform();
   const metrics = h("div", { class: "metrics" });
   const list = h("div", { class: "group-list" });
-  const pinned = h("div", {});
   const search = h("input", {
     type: "search",
     placeholder: spec.search,
@@ -154,7 +153,7 @@ function renderBench(spec) {
   const bench = h(
     "div",
     { class: "workbench" },
-    h("aside", { class: "card list-panel" }, h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), pinned, note, list),
+    h("aside", { class: "card list-panel" }, h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), note, list),
     detail,
   );
   // 重画当前详情的标题和按钮，不动正在编辑的内容
@@ -194,7 +193,6 @@ function renderBench(spec) {
         ),
       ),
     );
-    pinned.replaceChildren(spec.pinned?.item(() => open(spec.pinned.id)) || "");
     note.textContent = spec.unlisted;
     note.hidden = state.listed;
     const query = state.query.trim().toLowerCase();
@@ -235,7 +233,6 @@ function renderBench(spec) {
     state.current = "";
     state.items = [];
     metrics.replaceChildren();
-    pinned.replaceChildren();
     list.replaceChildren(loading());
     note.hidden = true;
     drawDetail();
@@ -250,9 +247,8 @@ function renderBench(spec) {
       if (mine !== ticket) return undefined;
       state.items = result[spec.list];
       state.listed = result.listed;
-      spec.loaded?.(result);
       drawAll();
-      if (before && (before === spec.pinned?.id || state.items.some((item) => item.id === before))) await show(before);
+      if (before && state.items.some((item) => item.id === before)) await show(before);
     } catch (error) {
       if (mine !== ticket) return undefined;
       list.replaceChildren(empty(error.message));
@@ -282,13 +278,6 @@ function renderBench(spec) {
     drawHead = () => {};
     drawList();
     drawDetail();
-    if (id === spec.pinned?.id) {
-      const card = h("div", { class: "card-body" });
-      const { title, desc } = spec.pinned;
-      frame(h("span", { class: "avatar symbol", style: "width:44px;height:44px" }, icon(spec.pinned.icon, 22)), h("div", { class: "detail-copy" }, h("h3", {}, title), h("p", {}, desc)), h("section", { class: "card" }, card));
-      spec.pinned.draw(card, drawAll);
-      return;
-    }
     const item = state.items.find((x) => x.id === id);
     const body = h("div", {}, loading());
     const hint = h("p", { class: "notice", hidden: true });
@@ -428,175 +417,268 @@ const groupBench = () => ({
 
 // ---------- 私聊管理 ----------
 
-const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 const timeText = (seconds) => new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false });
 const dateText = (seconds) => new Date(seconds * 1000).toLocaleDateString("zh-CN");
 
-function chatBench() {
-  const REQUESTS = "*requests";
-  let requests = [];
+const chatBench = () => ({
+  kind: "chat",
+  noun: "私聊",
+  key: "chat_id",
+  list: "chats",
+  detail: "chat",
+  search: "搜索昵称或账号",
+  none: "还没有好友，也没有人私聊过机器人",
+  unlisted: "没有拿到好友列表，私聊过机器人的人才会出现在这里",
+  resetText: "这个私聊单独设置的内容会被清除。",
+  metrics: (items) => [
+    state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
+    ["单独设置", items.filter((c) => c.own.length).length, "个私聊"],
+    ["暂停回应", items.filter((c) => c.paused).length, "个私聊"],
+    ["近 7 天活跃", items.filter((c) => c.last_seen * 1000 > Date.now() - 7 * 86400000).length, "个私聊"],
+  ],
+  filters: (items) => [
+    ["all", "全部", () => true],
+    ["own", "单独设置", (c) => c.own.length || c.paused],
+    items.some((c) => c.friend === false) && ["stranger", "非好友", (c) => c.friend === false],
+  ],
+  faded: () => false,
+  sub: (c) => [c.friend === false && "非好友"],
+  marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
+  about: (c) => [c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
+  note: (result) => (result.exempt ? "TA 是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对 TA 不生效。" : ""),
+  actions: (c, { act, remove }) => [
+    c.paused &&
+      button("恢复回应", {
+        iconName: "play",
+        small: true,
+        onclick: () =>
+          act(c, "chat/resume", "已恢复", () => {
+            c.paused = 0;
+          }),
+      }),
+    c.friend &&
+      button("删除好友", {
+        iconName: "trash",
+        small: true,
+        kind: "text-danger",
+        onclick: async () => {
+          if (!(await confirm("删除这个好友？", `会从机器人的好友里删除 ${c.name || "未命名"}（${c.id}），单独设置的内容会保留。`, "删除", true))) return;
+          const done = () => {
+            c.friend = false;
+          };
+          await act(c, "account/friend/delete", "已删除", done, { user_id: c.id });
+        },
+      }),
+    !c.friend &&
+      button("删除数据", {
+        iconName: "trash",
+        small: true,
+        kind: "text-danger",
+        onclick: async () => {
+          if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
+        },
+      }),
+  ],
+});
 
-  const ask = (title, hint, label) => {
-    const input = h("input", { class: "input", type: "text", maxlength: 100, placeholder: hint, "aria-label": title });
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !event.isComposing) input.closest(".dialog").querySelector(".dialog-actions .btn:last-child").click();
-    });
-    return dialog({
-      title,
-      body: input,
-      actions: [
-        { label: "取消", value: null },
-        { label, value: () => input.value.trim(), kind: "primary" },
-      ],
-    });
-  };
+// ---------- 其他管理 ----------
 
-  function drawRequests(root, drawAll) {
-    const { id: pid, online } = platform();
-    const send = (btn, item, action, text = "") =>
-      busy(btn, async () => {
-        try {
-          const result = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
-          toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
-          if (state.view !== "chats" || state.platform !== pid) return;
-          requests = result.requests;
-          drawAll();
-          if (root.isConnected) draw();
-        } catch (error) {
-          toast(error.message, "error");
-        }
-      });
-    const draw = () => {
-      if (!requests.length) return root.replaceChildren(empty("没有待处理的申请"));
-      return root.replaceChildren(
-        ...requests.map((item) => {
-          const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
-          const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
-          const approve = button("批准", {
-            kind: "tonal",
-            small: true,
-            disabled: !online,
-            onclick: async () => {
-              let remark = "";
-              if (item.kind === "friend") remark = await ask("同意好友申请", "好友备注，可以不写", "同意");
-              if (remark !== null) await send(approve, item, "approve", remark);
-            },
-          });
-          const refuse = button("驳回", {
-            small: true,
-            disabled: !online,
-            onclick: async () => {
-              // 好友申请的接口不支持附带理由
-              const reason = item.kind === "friend" ? "" : await ask("驳回申请", "理由，可以不写", "驳回");
-              if (reason !== null) await send(refuse, item, "refuse", reason);
-            },
-          });
-          const reject = button("拉黑", {
-            small: true,
-            kind: "text-danger",
-            disabled: !online,
-            onclick: async () => {
-              const target = item.kind === "invite" ? `群 ${where}` : who;
-              const effect = { join: "以后申请进这个群会自动驳回", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
-              if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject");
-            },
-          });
-          return h(
-            "div",
-            { class: "contact-item" },
-            h(
-              "div",
-              { class: "contact-copy" },
-              h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), who),
-              h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, timeText(item.time)].filter(Boolean).join(" · ")),
-            ),
-            h("div", { class: "contact-actions" }, approve, refuse, reject),
-          );
-        }),
-      );
-    };
-    draw();
+const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
+
+/**
+ * 左边竖排的板块，新增板块在这里加一项：
+ *   caps 平台支持其中一项才显示；load(platformId) 读取数据；count(data) 待处理的数量；sub(data) 列表小字
+ *   draw(root, data, changed) 画右边的内容，数据变化后调用 changed(新数据)
+ */
+const PANELS = [
+  {
+    id: "requests",
+    icon: "contacts",
+    title: "待处理的申请",
+    desc: "进群申请、好友申请和群邀请都在这里",
+    caps: ["join_request", "contact_request"],
+    load: async (pid) => (await api("account/requests", { platform_id: pid })).requests,
+    count: (requests) => requests.length,
+    sub: (requests) => (requests.length ? "进群、好友和群邀请" : "没有新的申请"),
+    draw: drawRequests,
+  },
+];
+
+function renderOthers() {
+  if (!state.meta.platforms.length) return noPlatform();
+  const list = h("div", { class: "group-list" });
+  const detail = h("div", { class: "detail" });
+  const bench = h("div", { class: "workbench" }, h("aside", { class: "card list-panel panel-nav" }, list), detail);
+  const data = new Map();
+  let panels = [];
+  let current = "";
+  $("view").append(platformBar(load), bench);
+  $("page-actions").append(button("刷新", { iconName: "refresh", onclick: (event) => busy(event.target.closest("button"), () => load(true)) }));
+
+  function drawList() {
+    list.replaceChildren(
+      ...panels.map((panel) => {
+        const count = panel.count(data.get(panel.id));
+        return h(
+          "button",
+          { type: "button", class: `group-item${panel.id === current ? " active" : ""}`, "aria-current": panel.id === current ? "true" : undefined, onclick: () => open(panel.id) },
+          h("span", { class: "avatar symbol", style: "width:34px;height:34px" }, icon(panel.icon, 18)),
+          h("span", { class: "group-copy" }, h("span", { class: "group-name" }, panel.title), h("span", { class: "group-sub" }, panel.sub(data.get(panel.id)))),
+          count ? h("span", { class: "count" }, count) : null,
+        );
+      }),
+    );
   }
 
-  return {
-    kind: "chat",
-    noun: "私聊",
-    key: "chat_id",
-    list: "chats",
-    detail: "chat",
-    search: "搜索昵称或账号",
-    none: "还没有好友，也没有人私聊过机器人",
-    unlisted: "没有拿到好友列表，私聊过机器人的人才会出现在这里",
-    resetText: "这个私聊单独设置的内容会被清除。",
-    loaded: (result) => {
-      requests = result.requests;
-    },
-    metrics: (items) => [
-      state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
-      ["单独设置", items.filter((c) => c.own.length).length, "个私聊"],
-      ["暂停回应", items.filter((c) => c.paused).length, "个私聊"],
-      ["待处理申请", requests.length, "条"],
+  function drawDetail() {
+    const panel = panels.find((x) => x.id === current);
+    const body = h("div", { class: "card-body" });
+    detail.replaceChildren(
+      h(
+        "section",
+        { class: "card detail-head" },
+        h("span", { class: "back" }, button("", { iconName: "back", title: "返回板块列表", onclick: () => bench.classList.remove("opened") })),
+        h("span", { class: "avatar symbol", style: "width:44px;height:44px" }, icon(panel.icon, 22)),
+        h("div", { class: "detail-copy" }, h("h3", {}, panel.title), h("p", {}, panel.desc)),
+      ),
+      h("section", { class: "card" }, body),
+    );
+    panel.draw(body, data.get(panel.id), (value) => {
+      data.set(panel.id, value);
+      drawList();
+    });
+  }
+
+  // 宽屏左右都显示，手机上点开板块后只留右边
+  function open(id) {
+    current = id;
+    bench.classList.add("opened");
+    drawList();
+    drawDetail();
+    if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
+  }
+
+  async function load(fresh = false) {
+    ticket += 1;
+    const mine = ticket;
+    const pid = state.platform;
+    if (fresh !== true) bench.replaceChildren(h("section", { class: "card bench-empty" }, loading()));
+    try {
+      if (fresh === true) {
+        const meta = await bridge.apiGet("bootstrap");
+        if (mine !== ticket) return undefined;
+        state.meta = meta;
+        if (!platform()) {
+          state.platform = meta.platforms[0]?.id ?? "";
+          return render();
+        }
+        document.querySelector(".platform-bar").replaceWith(platformBar(load));
+      }
+      const usable = PANELS.filter((panel) => panel.caps.some((cap) => platform().caps.includes(cap)));
+      const loaded = await Promise.all(usable.map((panel) => panel.load(pid)));
+      if (mine !== ticket) return undefined;
+      panels = usable;
+      usable.forEach((panel, i) => data.set(panel.id, loaded[i]));
+      if (!panels.length) {
+        bench.classList.remove("opened");
+        bench.replaceChildren(h("section", { class: "card bench-empty" }, empty("这个平台没有可以在这里处理的内容")));
+        return undefined;
+      }
+      if (!panels.some((panel) => panel.id === current)) current = panels[0].id;
+      bench.replaceChildren(list.parentElement, detail);
+      drawList();
+      drawDetail();
+    } catch (error) {
+      if (mine !== ticket) return undefined;
+      bench.classList.remove("opened");
+      bench.replaceChildren(h("section", { class: "card bench-empty" }, empty(error.message)));
+    }
+    return undefined;
+  }
+
+  return load();
+}
+
+const ask = (title, hint, label) => {
+  const input = h("input", { class: "input", type: "text", maxlength: 100, placeholder: hint, "aria-label": title });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) input.closest(".dialog").querySelector(".dialog-actions .btn:last-child").click();
+  });
+  return dialog({
+    title,
+    body: input,
+    actions: [
+      { label: "取消", value: null },
+      { label, value: () => input.value.trim(), kind: "primary" },
     ],
-    filters: (items) => [
-      ["all", "全部", () => true],
-      ["own", "单独设置", (c) => c.own.length || c.paused],
-      items.some((c) => c.friend === false) && ["stranger", "非好友", (c) => c.friend === false],
-    ],
-    faded: () => false,
-    sub: (c) => [c.friend === false && "非好友"],
-    marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
-    about: (c) => [c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
-    note: (result) => (result.exempt ? "TA 是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对 TA 不生效。" : ""),
-    actions: (c, { act, remove }) => [
-      c.paused &&
-        button("恢复回应", {
-          iconName: "play",
+  });
+};
+
+function drawRequests(root, requests, changed) {
+  const { id: pid, online } = platform();
+  const send = (btn, item, action, text = "") =>
+    busy(btn, async () => {
+      try {
+        const result = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
+        toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
+        if (!root.isConnected || state.platform !== pid) return;
+        requests = result.requests;
+        changed(requests);
+        draw();
+      } catch (error) {
+        toast(error.message, "error");
+      }
+    });
+  const draw = () => {
+    if (!requests.length) return root.replaceChildren(empty("没有待处理的申请"));
+    return root.replaceChildren(
+      ...requests.map((item) => {
+        const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
+        const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
+        const approve = button("批准", {
+          kind: "tonal",
           small: true,
-          onclick: () =>
-            act(c, "chat/resume", "已恢复", () => {
-              c.paused = 0;
-            }),
-        }),
-      c.friend &&
-        button("删除好友", {
-          iconName: "trash",
+          disabled: !online,
+          onclick: async () => {
+            let remark = "";
+            if (item.kind === "friend") remark = await ask("同意好友申请", "好友备注，可以不写", "同意");
+            if (remark !== null) await send(approve, item, "approve", remark);
+          },
+        });
+        const refuse = button("驳回", {
+          small: true,
+          disabled: !online,
+          onclick: async () => {
+            // 好友申请的接口不支持附带理由
+            const reason = item.kind === "friend" ? "" : await ask("驳回申请", "理由，可以不写", "驳回");
+            if (reason !== null) await send(refuse, item, "refuse", reason);
+          },
+        });
+        const reject = button("拉黑", {
           small: true,
           kind: "text-danger",
+          disabled: !online,
           onclick: async () => {
-            if (!(await confirm("删除这个好友？", `会从机器人的好友里删除 ${c.name || "未命名"}（${c.id}），单独设置的内容会保留。`, "删除", true))) return;
-            const done = () => {
-              c.friend = false;
-            };
-            await act(c, "account/friend/delete", "已删除", done, { user_id: c.id });
+            const target = item.kind === "invite" ? `群 ${where}` : who;
+            const effect = { join: "以后申请进这个群会自动驳回", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
+            if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject");
           },
-        }),
-      !c.friend &&
-        button("删除数据", {
-          iconName: "trash",
-          small: true,
-          kind: "text-danger",
-          onclick: async () => {
-            if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
-          },
-        }),
-    ],
-    pinned: {
-      id: REQUESTS,
-      icon: "contacts",
-      title: "待处理的申请",
-      desc: "进群申请、好友申请和群邀请都在这里",
-      item: (open) =>
-        ["join_request", "contact_request"].some((cap) => platform().caps.includes(cap)) &&
-        h(
-          "button",
-          { type: "button", class: `group-item pinned${state.current === REQUESTS ? " active" : ""}`, onclick: open },
-          h("span", { class: "avatar symbol", style: "width:34px;height:34px" }, icon("contacts", 18)),
-          h("span", { class: "group-copy" }, h("span", { class: "group-name" }, "待处理的申请"), h("span", { class: "group-sub" }, requests.length ? "进群、好友和群邀请" : "没有新的申请")),
-          requests.length ? h("span", { class: "count" }, requests.length) : null,
-        ),
-      draw: drawRequests,
-    },
+        });
+        return h(
+          "div",
+          { class: "contact-item" },
+          h(
+            "div",
+            { class: "contact-copy" },
+            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), who),
+            h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, timeText(item.time)].filter(Boolean).join(" · ")),
+          ),
+          h("div", { class: "contact-actions" }, approve, refuse, reject),
+        );
+      }),
+    );
   };
+  draw();
 }
 
 // ---------- 默认配置 ----------

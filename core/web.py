@@ -65,12 +65,13 @@ class WebApi:
             ("image", self.image, "POST", "图片预览"),
             ("test", self.test, "POST", "发送测试消息"),
             ("settings", self.settings, "POST", "保存全局设置"),
-            ("chats", self.chats, "POST", "某个平台的私聊列表与待处理申请"),
+            ("chats", self.chats, "POST", "某个平台的私聊列表"),
             ("chat", self.chat, "POST", "私聊配置详情"),
             ("chat/resume", self.resume_chat, "POST", "恢复回应"),
             ("chat/delete", self.delete_chat, "POST", "删除私聊数据"),
             ("account", self.account, "POST", "申请审批、机器人动态等账号设置"),
             ("account/blacklist", self.account_blacklist, "POST", "保存申请黑名单"),
+            ("account/requests", self.account_requests, "POST", "待处理的申请"),
             ("account/request", self.account_request, "POST", "处理一条申请"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
@@ -415,7 +416,6 @@ class WebApi:
         return {
             "chats": result,
             "listed": friends is not None,
-            "requests": await self._requests(pid),
         }
 
     async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -520,6 +520,10 @@ class WebApi:
             None, pid, scope, self._ids(body.get("users")), "页面添加"
         )
         return {"blocked": self._blocked(pid)}
+
+    async def account_requests(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        return {"requests": await self._requests(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, ops = self._account_ops(body)

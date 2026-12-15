@@ -469,7 +469,7 @@ async def test_account_page(bot, qq):
     await friend(bot)
     page = await post(bot, "account", **scope)
     assert set(page["sections"]) == {"audit", "alert", "inspect"}
-    page = await post(bot, "chats", **scope)
+    page = await post(bot, "account/requests", **scope)
     kinds = {r["kind"]: r for r in page["requests"]}
     assert kinds["join"]["group_id"] == GROUP and kinds["friend"]["user_id"] == FRIEND
     result = await post(

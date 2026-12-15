@@ -1268,10 +1268,13 @@ textarea.input {
   margin-bottom: 14px;
 }
 
-/* 私聊列表顶部的「待处理的申请」 */
-.group-item.pinned {
-  width: calc(100% - 16px);
-  margin: 0 8px 4px;
+/* 其他管理：左侧只有板块，没有搜索 */
+.panel-nav .group-list {
+  padding-top: 8px;
+}
+
+.bench-empty {
+  grid-column: 1 / -1;
 }
 
 .avatar.symbol {
