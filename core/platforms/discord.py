@@ -293,6 +293,17 @@ class DiscordOps(BaseOps):
             duration = dt.timedelta(seconds=min(seconds, TIMEOUT_MAX))
             await self._call(member.timeout_for(duration))
 
+    async def muted(self, ctx: Ctx) -> list[tuple[str, str, int]]:
+        guild = self._guild(ctx.group_id)
+        if not guild.chunked:
+            await self._call(guild.chunk())
+        now = discord.utils.utcnow()
+        return [
+            (str(m.id), m.display_name, int(until.timestamp()))
+            for m in guild.members
+            if (until := m.communication_disabled_until) and until > now
+        ]
+
     async def whole_mute(self, ctx: Ctx, enable: bool) -> None:
         """改服务器的 @everyone 发言权限；频道单独允许发言的身份组不受影响。"""
         role = self._guild(ctx.group_id).default_role

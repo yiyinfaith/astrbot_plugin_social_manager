@@ -28,7 +28,7 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "kick_group_member": ("kick", "block"),
     "manage_essence_message": ("essence_on", "essence_list"),
     "set_group_info": ("group_name", "portrait"),
-    "manage_group_notice": ("notice_send", "notice_list"),
+    "manage_group_notice": ("notice_send", "notice_list", "notice_delete"),
     "manage_group_file": ("file_view", "file_upload", "file_delete"),
     "get_contact_list": ("group_list", "friend_list"),
     "manage_contact": ("friend_add", "friend_delete", "leave", "share"),
@@ -160,6 +160,12 @@ class SocialManagerPlugin(Star):
         async for result in self._run("whole_ban", event):
             yield result
 
+    @command("ban_list")
+    async def cmd_ban_list(self, event: AstrMessageEvent):
+        """查看谁在禁言、什么时候解除"""
+        async for result in self._run("ban_list", event):
+            yield result
+
     @command("card")
     async def cmd_card(self, event: AstrMessageEvent):
         """修改群昵称；不 @ 则改自己的，不写昵称则清除。用法：改名 <新昵称> @群友"""
@@ -248,6 +254,12 @@ class SocialManagerPlugin(Star):
     async def cmd_notice_list(self, event: AstrMessageEvent):
         """查看公告"""
         async for result in self._run("notice_list", event):
+            yield result
+
+    @command("notice_delete")
+    async def cmd_notice_delete(self, event: AstrMessageEvent):
+        """序号见「群公告」，可写多个。用法：删除群公告 <序号>"""
+        async for result in self._run("notice_delete", event):
             yield result
 
     @command("portrait")
@@ -568,18 +580,20 @@ class SocialManagerPlugin(Star):
         action: str = "list",
         content: str = "",
         image_url: str = "",
+        index: int = 0,
         need_auth: bool = True,
     ):
-        """查看或发布群公告（没有公告功能的平台为发送并置顶）。
+        """查看、发布或删除群公告（没有公告功能的平台为发送并置顶，不能删除）。
 
         Args:
-            action(string): list 查看公告，send 发布公告
+            action(string): list 查看公告，send 发布公告，delete 删除公告（始终检查当前用户的权限）
             content(string): 公告正文，action 为 send 时必填
             image_url(string): 可选，公告图片的 http(s) 链接
+            index(number): 要删除的公告在列表里的序号，action 为 delete 时必填，先用 list 查看
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
         try:
-            action = self._action(action, ("list", "send"))
+            action = self._action(action, ("list", "send", "delete"))
         except OpError as exc:
             return f"失败：{exc}"
         if action == "list":
@@ -588,6 +602,14 @@ class SocialManagerPlugin(Star):
                 event,
                 self.app.moderation.cmd_notice_list,
                 auth=need_auth,
+            )
+        if action == "delete":
+            return await self._tool(
+                "notice_delete",
+                event,
+                lambda call: self.app.moderation.notice_delete(
+                    call, [str(index).removesuffix(".0")]
+                ),
             )
         return await self._tool(
             "notice_send",

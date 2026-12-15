@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import random
+import time
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api.message_components import Image
 
-from .. import args
-from ..platforms.base import OpError, fetch_public
+from .. import args, clock
+from ..platforms.base import OpError, brief, fetch_public
 from ..schema import BAN_TIME_MAX, parse_range
 
 if TYPE_CHECKING:
@@ -17,17 +18,24 @@ if TYPE_CHECKING:
 
 RECALL_DEFAULT = 10
 RECALL_MAX = 100
+# 公告列表发出后这么久之内，序号都以发出的那份为准
+LIST_SECONDS = 600
 
 
 class ModerationService:
     def __init__(self, app: App) -> None:
         self.app = app
+        # (平台, 群, 发送者) -> (时间, 公告)，删除时的序号以看到的那份为准
+        self._notices: dict[
+            tuple[str, str, str], tuple[float, list[tuple[str, str]]]
+        ] = {}
 
     def handlers(self) -> dict[str, Any]:
         return {
             "ban": self.cmd_ban,
             "unban": self.cmd_unban,
             "whole_ban": self.cmd_whole_ban,
+            "ban_list": self.cmd_ban_list,
             "card": self.cmd_card,
             "title": self.cmd_title,
             "title_me": self.cmd_title_me,
@@ -41,6 +49,7 @@ class ModerationService:
             "essence_list": self.cmd_essence_list,
             "notice_send": self.cmd_notice_send,
             "notice_list": self.cmd_notice_list,
+            "notice_delete": self.cmd_notice_delete,
             "portrait": self.cmd_portrait,
             "group_name": self.cmd_group_name,
         }
@@ -124,6 +133,22 @@ class ModerationService:
         if mode is None and call.args:
             return "用法：全禁 开 / 关"
         return await self.whole_ban(call, mode is not False)
+
+    async def cmd_ban_list(self, call: Call) -> str:
+        rows = sorted(await call.ops.muted(call.ctx), key=lambda row: row[2])
+        if not rows:
+            return "现在没有人被禁言"
+        now = time.time()
+        lines = [f"正在禁言的有 {len(rows)} 人"]
+        for index, (uid, name, until) in enumerate(rows[:50], 1):
+            left = args.format_duration(max(60, int(until - now)) // 60 * 60)
+            lines.append(
+                f"{index}. {brief(name, 30) or uid}（{uid}）还剩 {left}，"
+                f"{clock.local(until):%m-%d %H:%M} 解除"
+            )
+        if len(rows) > 50:
+            lines.append(f"……还有 {len(rows) - 50} 人")
+        return "\n".join(lines)
 
     async def card(self, call: Call, card: str) -> str:
         done = f"已把 {{}} 的群昵称改为「{card}」" if card else "已清除 {} 的群昵称"
@@ -289,11 +314,53 @@ class ModerationService:
         return await self.notice(call, call.args, self.find_image(call))
 
     async def cmd_notice_list(self, call: Call) -> str:
-        rows = await call.ops.notice_list(call.ctx)
+        if "notice_delete" in call.ops.caps:
+            notices = await call.ops.notices(call.ctx)
+            now = time.monotonic()
+            self._notices = {
+                k: v for k, v in self._notices.items() if now - v[0] < LIST_SECONDS
+            }
+            self._notices[self._notice_key(call)] = (now, notices)
+            rows = [f"{i}. {text}" for i, (_, text) in enumerate(notices, 1)]
+        else:
+            rows = await call.ops.notice_list(call.ctx)
         if not rows:
             return "当前没有群公告"
         shown = "\n\n".join(rows[:10])
         return shown if len(rows) <= 10 else f"{shown}\n\n……还有 {len(rows) - 10} 条"
+
+    @staticmethod
+    def _notice_key(call: Call) -> tuple[str, str, str]:
+        sender = str(call.event.get_sender_id())
+        return (call.ctx.platform_id, call.ctx.group_id, sender)
+
+    async def notice_delete(self, call: Call, tokens: list[str]) -> str:
+        current = await call.ops.notices(call.ctx)
+        shown = self._notices.get(self._notice_key(call))
+        fresh = shown and time.monotonic() - shown[0] < LIST_SECONDS
+        numbered = shown[1] if fresh else current
+        numbers = list(dict.fromkeys(args.number(t) for t in tokens if t.isdecimal()))
+        if len(numbers) != len(set(tokens)) or not numbers:
+            return f"用法：删除群公告 {call.command.usage}，序号见「群公告」"
+        if bad := [n for n in numbers if not 1 <= n <= len(numbered)]:
+            return f"没有第 {bad[0]} 条公告"
+        alive = {notice_id for notice_id, _ in current}
+        lines = []
+        for number in numbers:
+            notice_id, text = numbered[number - 1]
+            label = f"第 {number} 条公告「{brief(text.partition(chr(10))[2], 30)}」"
+            if not notice_id or notice_id not in alive:
+                lines.append(f"{label}已经不在了")
+                continue
+            try:
+                await call.ops.notice_delete(call.ctx, notice_id)
+                lines.append(f"已删除{label}")
+            except OpError as exc:
+                lines.append(f"删除{label}失败：{exc}")
+        return "\n".join(lines)
+
+    async def cmd_notice_delete(self, call: Call) -> str:
+        return await self.notice_delete(call, call.args.split())
 
     async def portrait(self, call: Call, image: str) -> str:
         if not image:

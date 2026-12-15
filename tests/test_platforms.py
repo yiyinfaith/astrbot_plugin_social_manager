@@ -86,6 +86,7 @@ def test_declared_caps_are_implemented():
     """声明了能力就必须真的实现对应方法。"""
     methods = {
         "mute": "mute",
+        "mute_list": "muted",
         "whole_mute": "whole_mute",
         "kick": "kick",
         "recall": "recall",
@@ -96,6 +97,7 @@ def test_declared_caps_are_implemented():
         "group_name": "rename",
         "portrait": "portrait",
         "notice": "notice",
+        "notice_delete": "notice_delete",
         "members": "members",
         "join_request": "handle_request",
     }

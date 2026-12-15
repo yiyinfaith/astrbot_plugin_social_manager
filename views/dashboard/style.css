@@ -1336,6 +1336,11 @@ textarea.input {
   font-size: 12px;
 }
 
+.badge.warn {
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
 .table-card {
   overflow: hidden;
 }

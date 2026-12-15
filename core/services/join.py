@@ -149,7 +149,7 @@ class JoinService:
             raise OpError("引用的不是申请通知")
         rows = [
             r
-            for r in await self.app.store.pending_requests(pid, gid)
+            for r in await self.app.store.notified_requests(pid, gid)
             if str(r["user_id"]) == match.group(1) and r["group_id"] != CONTACT_SCOPE
         ]
         # 私聊收到的通知末尾写着群号，同一个人申请了多个群时按它区分；

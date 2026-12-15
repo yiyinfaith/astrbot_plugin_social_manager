@@ -80,6 +80,16 @@ COMMANDS: dict[str, Command] = {
             perm="whole_ban",
         ),
         _C(
+            "ban_list",
+            "禁言列表",
+            "成员管理",
+            "",
+            "查看谁在禁言、什么时候解除",
+            caps=("mute_list",),
+            perm="get_group_shut_list",
+            bot="member",
+        ),
+        _C(
             "card",
             "改名",
             "成员管理",
@@ -239,6 +249,15 @@ COMMANDS: dict[str, Command] = {
             caps=("notice",),
             perm="get_group_notice",
             bot="member",
+        ),
+        _C(
+            "notice_delete",
+            "删除群公告",
+            "消息与群资料",
+            "<序号>",
+            "序号见「群公告」，可写多个",
+            caps=("notice_delete",),
+            perm="del_group_notice",
         ),
         _C(
             "portrait",

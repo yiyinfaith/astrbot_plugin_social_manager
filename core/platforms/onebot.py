@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from typing import Any
 
 from aiocqhttp import ActionFailed
@@ -32,6 +33,9 @@ from .base import (
     read_media,
     to_int,
 )
+
+# 一次最多读取的可疑好友申请
+MAX_DOUBT = 50
 
 
 def _items(data: Any, *keys: str) -> list[dict]:
@@ -288,6 +292,18 @@ class OneBotOps(BaseOps):
             duration=seconds,
         )
 
+    async def muted(self, ctx: Ctx) -> list[tuple[str, str, int]]:
+        rows = await self.call(ctx, "get_group_shut_list", group_id=self._gid(ctx))
+        result = []
+        for row in _items(rows):
+            # 有的协议端直接返回 QQ 内部的字段名
+            uid = str(row.get("user_id") or row.get("uin") or "")
+            name = row.get("cardName") or row.get("nickname") or row.get("nick") or ""
+            until = to_int(row.get("shut_up_time") or row.get("shutUpTime"))
+            if uid and until > time.time():
+                result.append((uid, str(name), until))
+        return result
+
     async def whole_mute(self, ctx: Ctx, enable: bool) -> None:
         await self.call(
             ctx, "set_group_whole_ban", group_id=self._gid(ctx), enable=enable
@@ -447,6 +463,14 @@ class OneBotOps(BaseOps):
             await self.call(ctx, "_send_group_notice", **params)
 
     async def notice_list(self, ctx: Ctx) -> list[str]:
+        return [text for _, text in await self.notices(ctx)]
+
+    async def notice_delete(self, ctx: Ctx, notice_id: str) -> None:
+        await self.call(
+            ctx, "_del_group_notice", group_id=self._gid(ctx), notice_id=notice_id
+        )
+
+    async def notices(self, ctx: Ctx) -> list[tuple[str, str]]:
         rows = _items(
             await self.call(ctx, "_get_group_notice", group_id=self._gid(ctx)),
             "notices",
@@ -458,7 +482,8 @@ class OneBotOps(BaseOps):
             message = row.get("message") or {}
             text = message.get("text") if isinstance(message, dict) else message
             text = str(text or "").replace("&#10;", "\n").replace("&nbsp;", " ")
-            result.append(f"【{day} · {row.get('sender_id', '')}】\n{text.strip()}")
+            text = f"【{day} · {row.get('sender_id', '')}】\n{text.strip()}"
+            result.append((str(row.get("notice_id") or ""), text))
         return result
 
     async def handle_request(
@@ -487,6 +512,85 @@ class OneBotOps(BaseOps):
                 if row.get("checked") is True:
                     result |= {str(row.get("flag")), str(row.get("request_id"))}
         return result - {"None", ""}
+
+    async def filtered_requests(self) -> tuple[list[GroupEvent], set[str]]:
+        events: list[GroupEvent] = []
+        complete: set[str] = set()
+        for self_id in self.connected_ids() or [""]:
+            ctx = Ctx(self.platform_id, "", "", self_id)
+            try:
+                data = await self.call(
+                    ctx, "get_doubt_friends_add_request", count=MAX_DOUBT
+                )
+            except OpError:
+                pass
+            else:
+                rows = _items(data)
+                if len(rows) < MAX_DOUBT:
+                    complete.add(self_id)
+                events += [e for row in rows if (e := self._doubt(ctx, row))]
+            try:
+                data = await self.call(ctx, "get_group_ignored_notifies")
+            except OpError:
+                continue
+            groups = data if isinstance(data, dict) else {"": data}
+            for name, group in groups.items():
+                invited = "invite" in name.lower()
+                events += [
+                    e
+                    for row in _items(group)
+                    if (e := self._ignored(ctx, row, invited))
+                ]
+        return events, complete
+
+    @staticmethod
+    def _doubt(ctx: Ctx, row: dict[str, Any]) -> GroupEvent | None:
+        """可疑好友申请。协议端有时解析不出 uid，标识只能用 QQ 号和申请时间拼。"""
+        uid = str(row.get("user_id") or row.get("uin") or "")
+        when = to_int(row.get("reqTime") or row.get("time"))
+        if not is_id(uid):
+            return None
+        source = str(row.get("source") or "")
+        if group := str(row.get("group_code") or "").strip("0"):
+            source = f"{source}（{row['group_code']}）" if source else group
+        return GroupEvent(
+            "friend",
+            ctx,
+            uid,
+            str(row.get("nick") or ""),
+            comment=str(row.get("msg") or ""),
+            flag=f"doubt:{ctx.self_id}:{uid}:{when}",
+            extra={
+                "doubt": str(row.get("flag") or row.get("uid") or uid),
+                "source": source,
+                "note": str(row.get("reason") or ""),
+                "time": when,
+            },
+        )
+
+    def _ignored(
+        self, ctx: Ctx, row: dict[str, Any], invited: bool
+    ) -> GroupEvent | None:
+        """被过滤的进群申请或群邀请。"""
+        gid = str(row.get("group_id") or "")
+        flag = str(row.get("flag") or row.get("request_id") or "")
+        target = str(row.get("requester_uin") or "")
+        # 申请人就是机器人自己的，是别人邀请机器人进群
+        invited = invited or bool(target and target == ctx.self_id)
+        uid, name = str(row.get("invitor_uin") or ""), row.get("invitor_nick")
+        if not invited and is_id(target) and target != "0":
+            uid, name = target, row.get("requester_nick")
+        if row.get("checked") or not is_id(gid) or not is_id(uid) or not flag:
+            return None
+        return GroupEvent(
+            "invite" if invited else "request",
+            Ctx(ctx.platform_id, gid, gid, ctx.self_id),
+            uid,
+            str(name or ""),
+            comment=str(row.get("message") or ""),
+            flag=flag,
+            extra={"group_name": str(row.get("group_name") or "")},
+        )
 
     # ---------- 好友与群 ----------
 
@@ -597,13 +701,18 @@ class OneBotOps(BaseOps):
                 reason="" if approve else text,
             )
             return
-        await self.call(
-            ctx,
-            "set_friend_add_request",
-            flag=flag,
-            approve=approve,
-            remark=text if approve else "",
-        )
+        if doubt := request.get("doubt"):
+            await self.call(
+                ctx, "set_doubt_friends_add_request", flag=doubt, approve=approve
+            )
+        else:
+            await self.call(
+                ctx,
+                "set_friend_add_request",
+                flag=flag,
+                approve=approve,
+                remark=text if approve else "",
+            )
         if approve and text:
             # 有的协议端会忽略上面的备注，再单独设一次
             try:

@@ -183,6 +183,62 @@ class ContactService:
                 pid, CONTACT_SCOPE, kind="friend", user_id=uid, self_id=me
             )
 
+    async def refresh(self, ops: BaseOps) -> None:
+        """打开申请列表时调用：去掉处理过的，补上被平台拦下的。"""
+        await asyncio.gather(self.sync(ops), self._collect(ops))
+
+    async def _collect(self, ops: BaseOps) -> None:
+        pid, store = ops.platform_id, self.app.store
+        try:
+            events, complete = await asyncio.wait_for(
+                ops.filtered_requests(), SYNC_TIMEOUT
+            )
+        except Exception:
+            logger.debug("[社交] 读取 %s 被拦下的申请失败", pid, exc_info=True)
+            return
+        now = int(time.time())
+        for event in events:
+            if not self._wanted(pid, event):
+                continue
+            ctx, when = event.ctx, event.extra.get("time") or now
+            request = {
+                **event.extra,
+                "user_id": event.user_id,
+                "nickname": brief(event.nickname) or "未知昵称",
+                "comment": event.comment,
+                "self_id": ctx.self_id,
+            }
+            scope = ctx.group_id
+            if event.kind != "request":
+                scope = CONTACT_SCOPE
+                request["kind"] = event.kind
+            if event.kind == "invite":
+                name = brief(event.extra.get("group_name")) or "未知群名"
+                request.update(target=ctx.group_id, target_name=name)
+            await store.add_filtered(pid, event.flag, scope, request, min(when, now))
+        # 已经不在 QQ 那边的列表里，说明在别处处理过了
+        flags = {event.flag for event in events}
+        for row in await store.pending_requests(pid, CONTACT_SCOPE):
+            if (
+                row.get("doubt")
+                and row["self_id"] in complete
+                and row["flag"] not in flags
+            ):
+                await store.forget_request(pid, row["flag"])
+
+    def _wanted(self, pid: str, event: GroupEvent) -> bool:
+        """和正常收到的申请用同样的规则：设成不处理的、没开审核的、黑名单里的不列出来。"""
+        store, gid = self.app.store, event.ctx.group_id
+        if event.kind == "request":
+            return store.peek(pid, gid, "join")["switch"] and not store.is_blocked(
+                pid, gid, event.user_id
+            )
+        return (
+            store.peek(pid, "", "audit")[event.kind] != IGNORE
+            and not store.listed(pid, USER_SCOPE, event.user_id)
+            and not store.listed(pid, GROUP_SCOPE, gid)
+        )
+
     async def sync(self, ops: BaseOps) -> None:
         """在平台上拒绝申请不会有通知，列出申请前先对一遍。"""
         pid, store = ops.platform_id, self.app.store
@@ -240,11 +296,11 @@ class ContactService:
         await self.sync(call.ops)
         if private:
             only = None if call.event.is_admin() else CONTACT_SCOPE
-            rows = await store.pending_requests(pid, only)
+            rows = await store.notified_requests(pid, only)
         else:
-            rows = await store.pending_requests(pid, scope)
+            rows = await store.notified_requests(pid, scope)
             if scope == self.recipients(pid)[0] and self.is_auditor(pid, uid):
-                rows += await store.pending_requests(pid, CONTACT_SCOPE)
+                rows += await store.notified_requests(pid, CONTACT_SCOPE)
         return max(rows, key=lambda r: r["created_at"], default=None)
 
     async def _find_contact(
@@ -257,7 +313,7 @@ class ContactService:
             first.setdefault(match.group(1), match.group(2))
         if "账号" not in first:
             raise OpError("引用的通知不完整，找不到账号")
-        for row in await self.app.store.pending_requests(pid, CONTACT_SCOPE):
+        for row in await self.app.store.notified_requests(pid, CONTACT_SCOPE):
             if row["kind"] != kind or str(row["user_id"]) != first["账号"]:
                 continue
             if kind == "invite" and str(row["target"]) != first.get("群号"):

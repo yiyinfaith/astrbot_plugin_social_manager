@@ -500,7 +500,7 @@ const PANELS = [
     id: "requests",
     icon: "contacts",
     title: "待处理的申请",
-    desc: "进群申请、好友申请和群邀请都在这里",
+    desc: "进群申请、好友申请和群邀请都在这里，包括被 QQ 拦下的",
     caps: ["join_request", "contact_request"],
     load: async (pid) => (await api("account/requests", { platform_id: pid })).requests,
     count: (requests) => requests.length,
@@ -680,8 +680,8 @@ function drawRequests(root, requests, changed) {
           h(
             "div",
             { class: "contact-copy" },
-            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), who),
-            h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, timeText(item.time)].filter(Boolean).join(" · ")),
+            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请，没有发过通知" }, "被拦下"), who),
+            h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, item.source && `来源：${item.source}`, item.note, timeText(item.time)].filter(Boolean).join(" · ")),
           ),
           h("div", { class: "contact-actions" }, approve, refuse, ignore, reject),
         );

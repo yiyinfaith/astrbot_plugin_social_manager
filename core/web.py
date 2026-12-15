@@ -481,7 +481,7 @@ class WebApi:
         for row in await self.app.store.pending_requests(pid):
             gid = str(row["group_id"])
             kind = "join"
-            name = known.get(gid, {}).get("name") or ""
+            name = known.get(gid, {}).get("name") or row.get("group_name") or ""
             if gid == CONTACT_SCOPE:
                 kind = row["kind"]
                 gid, name = str(row.get("target") or ""), row.get("target_name") or ""
@@ -495,6 +495,10 @@ class WebApi:
                     "group_id": gid,
                     "group_name": name,
                     "time": row["created_at"],
+                    # 被平台拦下的，没有发过通知
+                    "filtered": bool(row.get("filtered")),
+                    "source": row.get("source") or "",
+                    "note": row.get("note") or "",
                 }
             )
         return result
@@ -537,7 +541,7 @@ class WebApi:
     async def account_requests(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, ops = self._scope(body)
         if ops is not None:
-            await self.app.contact.sync(ops)
+            await self.app.contact.refresh(ops)
         return {"requests": await self._requests(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:

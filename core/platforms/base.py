@@ -31,6 +31,7 @@ CAPS: dict[str, str] = {
     "kick_event": "区分被踢与主动退群",
     "join_request": "进群申请审核",
     "mute": "成员禁言",
+    "mute_list": "禁言列表",
     "whole_mute": "全体禁言 / 宵禁",
     "kick": "踢人 / 拉黑",
     "recall": "撤回消息",
@@ -41,6 +42,7 @@ CAPS: dict[str, str] = {
     "group_name": "修改群名",
     "portrait": "修改群头像",
     "notice": "群公告",
+    "notice_delete": "删除群公告",
     "members": "成员列表",
     "clean": "清理不活跃成员",
     "files": "群文件",
@@ -82,6 +84,7 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
             "events",
             "kick_event",
             "mute",
+            "mute_list",
             "whole_mute",
             "kick",
             "recall",
@@ -420,6 +423,10 @@ class BaseOps:
     async def mute(self, ctx: Ctx, uid: str, seconds: int) -> None:
         raise Unsupported("禁言")
 
+    async def muted(self, ctx: Ctx) -> list[tuple[str, str, int]]:
+        """正在禁言的成员 [(user_id, 名称, 解除时间戳)]。"""
+        raise Unsupported("查看禁言列表")
+
     async def whole_mute(self, ctx: Ctx, enable: bool) -> None:
         raise Unsupported("全体禁言")
 
@@ -463,6 +470,13 @@ class BaseOps:
     async def notice_list(self, ctx: Ctx) -> list[str]:
         raise Unsupported("查看群公告")
 
+    async def notices(self, ctx: Ctx) -> list[tuple[str, str]]:
+        """能单独删除的公告 [(公告 ID, 内容)]，新的在前。"""
+        raise Unsupported("删除群公告")
+
+    async def notice_delete(self, ctx: Ctx, notice_id: str) -> None:
+        raise Unsupported("删除群公告")
+
     async def handle_request(
         self, ctx: Ctx, request: dict[str, Any], approve: bool, reason: str
     ) -> None:
@@ -471,6 +485,10 @@ class BaseOps:
     async def handled_requests(self) -> set[str]:
         """已经在别处处理过的进群申请和群邀请的标识；平台不提供时为空。"""
         return set()
+
+    async def filtered_requests(self) -> tuple[list[GroupEvent], set[str]]:
+        """被平台拦下、不会推送事件的申请，以及好友申请已经完整读到的机器人账号。"""
+        return [], set()
 
     # ---------- 好友与群 ----------
 

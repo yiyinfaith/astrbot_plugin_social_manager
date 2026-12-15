@@ -167,7 +167,8 @@ class Store:
                 "ALTER TABLE curfews ADD COLUMN hold_until INTEGER NOT NULL DEFAULT 0"
             )
         await self.db.execute(
-            "DELETE FROM requests WHERE created_at < ?",
+            # 忽略过的要一直记着，否则平台上还在的申请会重新出现
+            "DELETE FROM requests WHERE created_at < ? AND status != 'ignored'",
             (int(time.time()) - REQUEST_TTL,),
         )
         await self.db.execute(
@@ -598,6 +599,30 @@ class Store:
             ),
         )
         await self.db.commit()
+
+    async def add_filtered(
+        self, pid: str, flag: str, gid: str, data: dict[str, Any], created: int
+    ) -> None:
+        """记下一条被平台拦下的申请；见过的（包括处理过、忽略过的）不再添加。"""
+        raw = json.dumps({**data, "filtered": True}, ensure_ascii=False)
+        await self.db.execute(
+            "INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?)",
+            (pid, flag, gid, raw, "", created),
+        )
+        await self.db.commit()
+
+    async def forget_request(self, pid: str, flag: str) -> None:
+        await self.db.execute(
+            "DELETE FROM requests WHERE platform_id=? AND flag=?", (pid, flag)
+        )
+        await self.db.commit()
+
+    async def notified_requests(
+        self, pid: str, gid: str | None = None
+    ) -> list[dict[str, Any]]:
+        """发过通知的待处理申请。指令只处理这些，免得误批被平台拦下的。"""
+        rows = await self.pending_requests(pid, gid)
+        return [row for row in rows if not row.get("filtered")]
 
     async def pending_requests(
         self, pid: str, gid: str | None = None

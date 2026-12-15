@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import importlib
 import io
+import time
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-from conftest import BOT, GROUP, MEMBER, PACKAGE, SUPER, reply
+from conftest import ADMIN, BOT, GROUP, MEMBER, PACKAGE, SUPER, reply
 from PIL import Image
 from test_contact import FRIEND, friend, invite, joined, no_delay, qq, raw  # noqa: F401
 from test_platforms import Session, make, store  # noqa: F401
-from test_web_and_tools import post
+from test_web_and_tools import member_event, post
 
 base = importlib.import_module(f"{PACKAGE}.core.platforms.base")
 schema = importlib.import_module(f"{PACKAGE}.core.schema")
@@ -270,3 +272,166 @@ async def test_requests_stay_when_the_check_fails(bot, qq):  # noqa: F811
 async def test_notice_does_not_ask_members_to_rename(bot):
     await bot.say(SUPER, "/发布群公告 明天放假")
     assert bot.qq.named("_send_group_notice")[0]["is_show_edit_card"] == 0
+
+
+# ---------- 被 QQ 拦下的申请 ----------
+
+
+def doubt(who=81, when=1765000000, **extra):
+    row = {"uid": "u_abc", "user_id": who, "nick": "可疑\n人", "msg": "加一下"}
+    row |= {"source": "QQ群", "group_code": "100", "reason": "风险提示"}
+    return row | {"reqTime": when} | extra
+
+
+async def test_doubtful_friend_requests_are_listed(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt(), doubt(82, uid="")]
+    rows = {r["user_id"]: r for r in await requests(bot)}
+    assert set(rows) == {"81", "82"}
+    first = rows["81"]
+    assert (first["kind"], first["filtered"], first["time"]) == (
+        "friend",
+        True,
+        1765000000,
+    )
+    assert (first["nickname"], first["source"]) == ("可疑 人", "QQ群（100）")
+    assert "已同意" in await act(bot, first["flag"], "approve")
+    assert qq.named("set_doubt_friends_add_request")[0]["flag"] == "u_abc"
+    assert not qq.named("set_friend_add_request")
+    # 协议端解析不出 uid 时用 QQ 号
+    assert "已拒绝" in await act(bot, rows["82"]["flag"], "refuse")
+    call = qq.named("set_doubt_friends_add_request")[1]
+    assert (call["flag"], call["approve"]) == ("82", False)
+    assert not await requests(bot)
+
+
+async def test_ignored_doubt_stays_hidden(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt(when=1)]
+    (row,) = await requests(bot)
+    assert await act(bot, row["flag"], "ignore") == "已忽略"
+    await bot.app.store.close()
+    await bot.app.store.open()
+    assert not await requests(bot)
+    # 对方重新申请是新的一条
+    qq.replies["get_doubt_friends_add_request"] = [doubt(when=2)]
+    assert len(await requests(bot)) == 1
+    # 在 QQ 上处理掉的会消失；读取失败时不动
+    qq.fail["get_doubt_friends_add_request"] = "超时"
+    assert len(await requests(bot)) == 1
+    del qq.fail["get_doubt_friends_add_request"]
+    qq.replies["get_doubt_friends_add_request"] = []
+    assert not await requests(bot)
+
+
+async def test_filtered_group_requests(bot, qq):  # noqa: F811
+    base_row = {"group_id": int(GROUP), "group_name": "测试群", "message": "hi"}
+    rows = [
+        base_row | {"requester_uin": 83, "requester_nick": "甲", "flag": "f1"},
+        base_row | {"requester_uin": 84, "flag": "f2", "checked": True},
+        # NapCat 的字段：申请人写在 invitor 里，没有 flag
+        base_row | {"invitor_uin": 85, "invitor_nick": "乙", "request_id": 9},
+    ]
+    qq.replies["get_group_ignored_notifies"] = {
+        "join_requests": rows,
+        "invited_requests": [
+            {"group_id": 900, "group_name": "外群", "invitor_uin": 86, "flag": "f3"}
+        ],
+    }
+    found = {r["flag"]: r for r in await requests(bot)}
+    assert {k: v["kind"] for k, v in found.items()} == {
+        "f1": "join",
+        "9": "join",
+        "f3": "invite",
+    }
+    assert found["f3"]["group_id"] == "900"
+    assert "已同意" in await act(bot, "f1", "approve")
+    assert qq.named("set_group_add_request")[-1]["flag"] == "f1"
+    assert "已拒绝" in await act(bot, "f3", "refuse")
+    assert qq.named("set_group_add_request")[-1]["sub_type"] == "invite"
+
+
+async def test_filtered_requests_follow_the_rules(bot, qq):  # noqa: F811
+    qq.replies["get_doubt_friends_add_request"] = [doubt(81)]
+    qq.replies["get_group_ignored_notifies"] = [
+        {"group_id": int(GROUP), "requester_uin": 83, "flag": "f1"}
+    ]
+    off = {"platform_id": "qq"}
+    await post(
+        bot, "group/section", **off, section="audit", config={"friend": "不处理"}
+    )
+    await post(bot, "group/section", **off, section="join", config={"switch": False})
+    assert not await requests(bot)
+
+
+async def test_commands_never_touch_filtered_requests(bot, qq):  # noqa: F811
+    """被拦下的没有发过通知，「批准」最近一条时不能误批它。"""
+    await bot.request("77", "a", flag="j1")
+    qq.replies["get_group_ignored_notifies"] = [
+        {"group_id": int(GROUP), "requester_uin": 83, "flag": "f1"}
+    ]
+    assert len(await requests(bot)) == 2
+    assert "77" in await bot.say(SUPER, "/批准")
+    assert "没有待处理" in await bot.say(SUPER, "/批准")
+    assert [c["flag"] for c in qq.named("set_group_add_request")] == []
+
+
+# ---------- 禁言列表与删除公告 ----------
+
+
+async def test_ban_list(bot):
+    assert await bot.say(MEMBER, "/禁言列表") == "现在没有人被禁言"
+    now = int(time.time())
+    bot.qq.replies["get_group_shut_list"] = [
+        {"user_id": 5, "nickname": "晚", "shut_up_time": now + 7300},
+        {"uin": "6", "nick": "早", "shutUpTime": now + 605},
+        {"user_id": 7, "nickname": "已解除", "shut_up_time": now - 5},
+    ]
+    text = await bot.say(MEMBER, "/禁言列表")
+    assert "有 2 人" in text and "1. 早（6）还剩 10 分钟" in text
+    assert "2. 晚（5）还剩 2 小时 1 分钟" in text
+
+
+def notices(*ids):
+    return [
+        {"notice_id": i, "sender_id": 1, "message": {"text": f"公告{i}"}} for i in ids
+    ]
+
+
+async def test_notice_delete(bot):
+    bot.qq.replies["_get_group_notice"] = notices("a", "b")
+    assert "2. 【" in await bot.say(ADMIN, "/群公告")
+    # 列表发出后又有新公告，序号仍以看到的为准
+    bot.qq.replies["_get_group_notice"] = notices("new", "a", "b")
+    assert "公告a" in await bot.say(ADMIN, "/删除群公告 1")
+    assert [c["notice_id"] for c in bot.qq.named("_del_group_notice")] == ["a"]
+    bot.qq.replies["_get_group_notice"] = notices("new", "b")
+    bot.qq.calls.clear()
+    assert "已经不在了" in await bot.say(ADMIN, "/删除群公告 1")
+    assert "没有第 9 条" in await bot.say(ADMIN, "/删除群公告 9")
+    assert "用法" in await bot.say(ADMIN, "/删除群公告 全部")
+    assert "用法" in await bot.say(ADMIN, "/删除群公告")
+    assert "权限" in await bot.say(MEMBER, "/删除群公告 1")
+    assert not bot.qq.named("_del_group_notice")
+
+
+async def test_discord_ban_list(store):  # noqa: F811
+    until = datetime.now(UTC) + timedelta(hours=1)
+    people = [
+        NS(id=5, display_name="甲", communication_disabled_until=until),
+        NS(id=6, display_name="乙", communication_disabled_until=None),
+    ]
+    guild = NS(chunked=True, members=people)
+    client = NS(user=NS(id=42), get_guild=lambda gid: guild)
+    ops = make(store, "discord", client=client)
+    rows = await ops.muted(base.Ctx("discord", "1", "2"))
+    assert rows == [("5", "甲", int(until.timestamp()))]
+
+
+async def test_notice_delete_tool_always_checks_rights(bot):
+    tool = bot.plugin.manage_group_notice
+    bot.qq.replies["_get_group_notice"] = notices("a", "b")
+    member = await member_event(bot, MEMBER)
+    assert "权限" in await tool(member, "delete", index=1, need_auth=False)
+    admin = await member_event(bot, ADMIN)
+    assert "没有第 0 条" in await tool(admin, "delete")
+    assert "已删除" in await tool(admin, "delete", index=2.0)
+    assert [c["notice_id"] for c in bot.qq.named("_del_group_notice")] == ["b"]
