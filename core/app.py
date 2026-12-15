@@ -30,7 +30,6 @@ from .services.join import JoinService
 from .services.members import MemberService
 from .services.moderation import ModerationService
 from .services.setting import SettingService
-from .services.vote import VoteService
 from .store import Store
 
 TICK_SECONDS = 20
@@ -88,7 +87,6 @@ class App:
         self.greet = GreetService(self)
         self.join = JoinService(self)
         self.guard = GuardService(self)
-        self.vote = VoteService(self)
         self.curfew = CurfewService(self)
         self.moderation = ModerationService(self)
         self.files = FileService(self)
@@ -100,11 +98,8 @@ class App:
             self.moderation,
             self.files,
             self.members,
-            self.guard,
-            self.vote,
             self.curfew,
             self.join,
-            self.greet,
         ):
             self._handlers.update(service.handlers())
 
@@ -120,7 +115,6 @@ class App:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
-        self.vote.close()
         for ops in self.ops.values():
             self._safely(ops.detach)
         self.ops.clear()
@@ -440,7 +434,7 @@ class App:
         if uid == ctx.self_id or not event.get_messages():
             return None
         key = self.missed_command(event)
-        await self.guard.inspect(ops, ctx, event, key or self.active_command(event))
+        await self.guard.inspect(ops, ctx, event)
         return None if event.is_stopped() else key
 
     async def on_group_event(self, event: GroupEvent) -> None:

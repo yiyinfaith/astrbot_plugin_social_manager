@@ -83,10 +83,9 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "word_ban_time": _i(360, 0, BAN_TIME_MAX, "禁词禁言时长"),
         "spamming_ban_time": _i(0, 0, BAN_TIME_MAX, "刷屏禁言时长"),
     },
+    # 分区名沿用 vote，已保存的随机禁言范围不用迁移
     "vote": {
         "random_ban_time": Field("range", "30~300", "随机禁言范围"),
-        "ttl": _i(120, 10, 3600, "投票时长"),
-        "threshold": _i(3, 1, 100, "投票所需票数"),
     },
     "perms": {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
@@ -100,14 +99,12 @@ SECTION_LABELS = {
     "kick": "被踢出群",
     "join": "进群审核",
     "guard": "违禁与刷屏",
-    "vote": "禁言与投票",
+    "vote": "禁言",
     "perms": "指令权限",
 }
 
 # 权限键 -> (名称, 默认等级)。默认等级与原插件一致，只有「撤回」收紧为管理员。
 PERMS: dict[str, tuple[str, str]] = {
-    "set_config": ("群管配置", "管理员"),
-    "reset_config": ("群管重置", "管理员"),
     "set_group_ban": ("禁言", "管理员"),
     "cancel_group_ban": ("解禁", "管理员"),
     "whole_ban": ("全禁", "管理员"),
@@ -124,14 +121,8 @@ PERMS: dict[str, tuple[str, str]] = {
     "get_group_notice": ("群公告", "成员"),
     "set_group_portrait": ("设置群头像", "管理员"),
     "set_group_name": ("设置群名", "管理员"),
-    "word_ban": ("禁词禁言 / 设置禁词 / 内置禁词", "管理员"),
-    "spamming": ("刷屏禁言", "管理员"),
-    "vote": ("投票禁言 / 赞同禁言 / 反对禁言", "成员"),
     "curfew": ("开启宵禁 / 关闭宵禁", "管理员"),
-    "join": ("进群审核类指令", "管理员"),
     "approve": ("批准 / 驳回", "高等级成员"),
-    "welcome": ("进群欢迎 / 进群禁言", "管理员"),
-    "leave": ("退群通知 / 退群拉黑", "管理员"),
     "get_group_member_list": ("群友信息", "成员"),
     "clear_group_member": ("清理群友", "管理员"),
     "upload_group_file": ("上传群文件", "成员"),

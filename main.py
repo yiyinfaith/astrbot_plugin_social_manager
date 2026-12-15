@@ -133,18 +133,6 @@ class GroupAdminPlugin(Star):
         async for result in self._run("help", event):
             yield result
 
-    @command("config")
-    async def cmd_config(self, event: AstrMessageEvent):
-        """查看本群配置，或按导出的格式修改。用法：群管配置 [群号] [配置]"""
-        async for result in self._run("config", event):
-            yield result
-
-    @command("reset")
-    async def cmd_reset(self, event: AstrMessageEvent):
-        """让本群恢复跟随默认配置；指定其他群仅限机器人管理员。用法：群管重置 [群号|all]"""
-        async for result in self._run("reset", event):
-            yield result
-
     @command("ban")
     async def cmd_ban(self, event: AstrMessageEvent):
         """时长可写 60、10分钟、1小时；不写则随机。用法：禁言 [时长] @群友"""
@@ -283,100 +271,16 @@ class GroupAdminPlugin(Star):
         async for result in self._run("file_view", event):
             yield result
 
-    @command("ban_words")
-    async def cmd_ban_words(self, event: AstrMessageEvent):
-        """带 +/- 为增删，不带为覆盖，不写为查看。用法：设置禁词 [词1 词2 | +词 -词]"""
-        async for result in self._run("ban_words", event):
-            yield result
-
-    @command("builtin_words")
-    async def cmd_builtin_words(self, event: AstrMessageEvent):
-        """使用内置敏感词库。用法：内置禁词 [开|关]"""
-        async for result in self._run("builtin_words", event):
-            yield result
-
-    @command("word_ban_time")
-    async def cmd_word_ban_time(self, event: AstrMessageEvent):
-        """命中违禁词的禁言时长，0 为只撤回。用法：禁词禁言 [时长]"""
-        async for result in self._run("word_ban_time", event):
-            yield result
-
-    @command("spam_ban_time")
-    async def cmd_spam_ban_time(self, event: AstrMessageEvent):
-        """刷屏的禁言时长，0 为关闭检测。用法：刷屏禁言 [时长]"""
-        async for result in self._run("spam_ban_time", event):
-            yield result
-
-    @command("vote_start")
-    async def cmd_vote_start(self, event: AstrMessageEvent):
-        """发起投票。用法：投票禁言 [时长] @群友"""
-        async for result in self._run("vote_start", event):
-            yield result
-
-    @command("vote_agree")
-    async def cmd_vote_agree(self, event: AstrMessageEvent):
-        """投赞同票"""
-        async for result in self._run("vote_agree", event):
-            yield result
-
-    @command("vote_against")
-    async def cmd_vote_against(self, event: AstrMessageEvent):
-        """投反对票"""
-        async for result in self._run("vote_against", event):
-            yield result
-
     @command("curfew_on")
     async def cmd_curfew_on(self, event: AstrMessageEvent):
-        """每天在这段时间全体禁言，可以跨天。用法：开启宵禁 HH:MM HH:MM"""
+        """立即全体禁言；设了每日时段的到结束时间解除，否则直到关闭宵禁"""
         async for result in self._run("curfew_on", event):
             yield result
 
     @command("curfew_off")
     async def cmd_curfew_off(self, event: AstrMessageEvent):
-        """取消宵禁，正在宵禁时立即解除"""
+        """立即解除全体禁言；在每日时段内时跳过本次"""
         async for result in self._run("curfew_off", event):
-            yield result
-
-    @command("join_switch")
-    async def cmd_join_switch(self, event: AstrMessageEvent):
-        """自动审核的总开关。用法：进群审核 [开|关]"""
-        async for result in self._run("join_switch", event):
-            yield result
-
-    @command("join_accept")
-    async def cmd_join_accept(self, event: AstrMessageEvent):
-        """申请里包含就自动通过。用法：进群白词 [词1 词2 | +词 -词]"""
-        async for result in self._run("join_accept", event):
-            yield result
-
-    @command("join_reject")
-    async def cmd_join_reject(self, event: AstrMessageEvent):
-        """申请里包含就自动驳回。用法：进群黑词 [词1 词2 | +词 -词]"""
-        async for result in self._run("join_reject", event):
-            yield result
-
-    @command("join_no_match")
-    async def cmd_join_no_match(self, event: AstrMessageEvent):
-        """没命中白词就驳回。用法：未命中驳回 [开|关]"""
-        async for result in self._run("join_no_match", event):
-            yield result
-
-    @command("join_level")
-    async def cmd_join_level(self, event: AstrMessageEvent):
-        """QQ 等级门槛，0 为不限制。用法：进群等级 [等级]"""
-        async for result in self._run("join_level", event):
-            yield result
-
-    @command("join_times")
-    async def cmd_join_times(self, event: AstrMessageEvent):
-        """没命中白词的申请达到次数后拉黑，0 为不限制。用法：进群次数 [次数]"""
-        async for result in self._run("join_times", event):
-            yield result
-
-    @command("join_block")
-    async def cmd_join_block(self, event: AstrMessageEvent):
-        """带 +/- 为增删，不带为覆盖，不写为查看。用法：进群黑名单 [ID | +ID -ID]"""
-        async for result in self._run("join_block", event):
             yield result
 
     @command("approve")
@@ -389,30 +293,6 @@ class GroupAdminPlugin(Star):
     async def cmd_refuse(self, event: AstrMessageEvent):
         """拒绝进群；引用申请通知，不引用则处理最近一条。用法：驳回 [理由]"""
         async for result in self._run("refuse", event):
-            yield result
-
-    @command("join_mute")
-    async def cmd_join_mute(self, event: AstrMessageEvent):
-        """新成员进群后先禁言，0 为关闭。用法：进群禁言 [时长]"""
-        async for result in self._run("join_mute", event):
-            yield result
-
-    @command("welcome")
-    async def cmd_welcome(self, event: AstrMessageEvent):
-        """欢迎词和图片在插件页面设置。用法：进群欢迎 [开|关]"""
-        async for result in self._run("welcome", event):
-            yield result
-
-    @command("leave_notify")
-    async def cmd_leave_notify(self, event: AstrMessageEvent):
-        """主动退群和被踢的通知，内容在插件页面设置。用法：退群通知 [开|关]"""
-        async for result in self._run("leave_notify", event):
-            yield result
-
-    @command("leave_block")
-    async def cmd_leave_block(self, event: AstrMessageEvent):
-        """主动退群的人加入进群黑名单。用法：退群拉黑 [开|关]"""
-        async for result in self._run("leave_block", event):
             yield result
 
     # ---------- 大模型工具 ----------

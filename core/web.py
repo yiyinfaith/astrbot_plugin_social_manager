@@ -51,6 +51,7 @@ class WebApi:
             ("group/reset", self.reset, "POST", "恢复跟随默认"),
             ("group/delete", self.delete, "POST", "删除群数据"),
             ("default/copy", self.copy, "POST", "从其他平台复制默认配置"),
+            ("default/reset-groups", self.reset_groups, "POST", "所有群恢复跟随默认"),
             ("blacklist", self.blacklist, "POST", "保存黑名单"),
             ("curfew", self.curfew, "POST", "设置或取消宵禁"),
             ("image", self.image, "POST", "图片预览"),
@@ -200,7 +201,7 @@ class WebApi:
             )
             row["name"] = row.get("name") or info.get("name") or ""
             row["avatar"] = row.get("avatar") or info.get("avatar") or ""
-        curfews = {g for p, g, _ in store.curfews() if p == pid}
+        curfews = {g for p, g, c in store.curfews() if p == pid and c["start"]}
         result = []
         for gid, row in rows.items():
             result.append(
@@ -248,7 +249,7 @@ class WebApi:
             "blacklist": [
                 {"id": uid, **info} for uid, info in store.blacklist(pid, gid).items()
             ],
-            "curfew": store.curfew(pid, gid) if gid else None,
+            "curfew": store.schedule(pid, gid) if gid else None,
             "channels": channels,
             "caps": self._caps(ops, gid),
         }
@@ -296,6 +297,11 @@ class WebApi:
         await self.app.store.forget_group(pid, gid)
         return {"ok": True}
 
+    async def reset_groups(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        await self.app.store.drop_all_groups(pid)
+        return {"ok": True}
+
     async def copy(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
         source = str(body.get("source") or "")
@@ -327,7 +333,7 @@ class WebApi:
             )
         else:
             await self.app.curfew.clear(pid, gid)
-        return {"curfew": self.app.store.curfew(pid, gid)}
+        return {"curfew": self.app.store.schedule(pid, gid)}
 
     async def image(self, body: dict[str, Any]) -> dict[str, Any]:
         return {"url": await self.app.images.preview(str(body.get("ref") or ""))}

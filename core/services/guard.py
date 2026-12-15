@@ -15,7 +15,7 @@ from ..permission import Level
 from ..platforms.base import BaseOps, Ctx, OpError
 
 if TYPE_CHECKING:
-    from ..app import App, Call
+    from ..app import App
 
 
 class GuardService:
@@ -25,14 +25,6 @@ class GuardService:
         self._custom: dict[tuple[str, ...], re.Pattern[str]] = {}
         self._times: dict[tuple[str, str, str, str], deque[float]] = {}
         self._muted: dict[tuple[str, str, str, str], float] = {}
-
-    def handlers(self) -> dict[str, Any]:
-        return {
-            "ban_words": self.cmd_ban_words,
-            "builtin_words": self.cmd_builtin_words,
-            "word_ban_time": self.cmd_word_ban_time,
-            "spam_ban_time": self.cmd_spam_ban_time,
-        }
 
     # ---------- 词库 ----------
 
@@ -62,9 +54,7 @@ class GuardService:
 
     # ---------- 检测 ----------
 
-    async def inspect(
-        self, ops: BaseOps, ctx: Ctx, event: Any, command: str | None
-    ) -> None:
+    async def inspect(self, ops: BaseOps, ctx: Ctx, event: Any) -> None:
         caps = ops.caps_for(ctx)
         if not caps & {"recall", "mute"}:
             return
@@ -85,11 +75,6 @@ class GuardService:
         level = await self.app.cached_level(ops, ctx, event, uid)
         if level <= Level.ADMIN:
             return
-        if command == "ban_words" and level <= self.app.required(ctx, "word_ban"):
-            # 有权设置禁词的人，指令里必然会写到这些词
-            word = None
-            if not spam:
-                return
         if word:
             await self._punish_word(ops, ctx, event, uid, data, word)
         if spam:
@@ -170,21 +155,3 @@ class GuardService:
         now = time.monotonic()
         self._times = {k: v for k, v in self._times.items() if v and now - v[-1] < 60}
         self._muted = {k: t for k, t in self._muted.items() if t > now}
-
-    # ---------- 指令 ----------
-
-    async def cmd_ban_words(self, call: Call) -> str:
-        return await self.app.setting.words(call, "guard", "custom_ban_words", "违禁词")
-
-    async def cmd_builtin_words(self, call: Call) -> str:
-        return await self.app.setting.switch(call, "guard", "builtin_ban", "内置禁词")
-
-    async def cmd_word_ban_time(self, call: Call) -> str:
-        return await self.app.setting.duration(
-            call, "guard", "word_ban_time", "禁词禁言", "命中后只撤回，不禁言"
-        )
-
-    async def cmd_spam_ban_time(self, call: Call) -> str:
-        return await self.app.setting.duration(
-            call, "guard", "spamming_ban_time", "刷屏禁言", "不检测刷屏"
-        )

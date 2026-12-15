@@ -11,12 +11,11 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api import logger
 from astrbot.api.message_components import Plain
 
-from .. import args
 from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError
 from ..schema import render
 
 if TYPE_CHECKING:
-    from ..app import App, Call
+    from ..app import App
 
 DEDUP_SECONDS = 15
 
@@ -25,14 +24,6 @@ class GreetService:
     def __init__(self, app: App) -> None:
         self.app = app
         self._seen: dict[tuple[str, str, str, str], float] = {}
-
-    def handlers(self) -> dict[str, Any]:
-        return {
-            "welcome": self.cmd_welcome,
-            "leave_notify": self.cmd_leave_notify,
-            "leave_block": self.cmd_leave_block,
-            "join_mute": self.cmd_join_mute,
-        }
 
     # ---------- 事件 ----------
 
@@ -136,44 +127,3 @@ class GreetService:
             channel = data.get("channel") or await ops.default_channel(ctx.group_id)
             ctx = Ctx(ctx.platform_id, ctx.group_id, channel, ctx.self_id, ctx.event)
         await ops.send(ctx, chain)
-
-    # ---------- 指令 ----------
-
-    async def cmd_welcome(self, call: Call) -> str:
-        ctx, store = call.ctx, self.app.store
-        mode = args.parse_switch(call.args)
-        if mode is None and call.args:
-            return "用法：进群欢迎 开 / 关。欢迎词和图片请在插件的「群管助手」页面设置"
-        if mode is not None:
-            await store.set_field(
-                ctx.platform_id, ctx.group_id, "welcome", "enabled", mode
-            )
-            return f"本群进群欢迎已{'开启' if mode else '关闭'}"
-        data = store.section(ctx.platform_id, ctx.group_id, "welcome")
-        lines = [f"本群进群欢迎：{'开' if data['enabled'] else '关'}"]
-        if data["text"]:
-            lines.append(f"欢迎词：{data['text']}")
-        if data["images"]:
-            lines.append(f"图片：{len(data['images'])} 张")
-        return "\n".join(lines)
-
-    async def cmd_leave_notify(self, call: Call) -> str:
-        ctx, store = call.ctx, self.app.store
-        mode = args.parse_switch(call.args)
-        if mode is None:
-            states = [
-                f"{label}：{'开' if store.section(ctx.platform_id, ctx.group_id, key)['enabled'] else '关'}"
-                for key, label in (("leave", "主动退群"), ("kick", "被踢出群"))
-            ]
-            return "本群退群通知\n" + "\n".join(states)
-        for key in ("leave", "kick"):
-            await store.set_field(ctx.platform_id, ctx.group_id, key, "enabled", mode)
-        return f"本群退群通知已{'开启' if mode else '关闭'}（主动退群和被踢）"
-
-    async def cmd_leave_block(self, call: Call) -> str:
-        return await self.app.setting.switch(call, "leave", "block", "退群拉黑")
-
-    async def cmd_join_mute(self, call: Call) -> str:
-        return await self.app.setting.duration(
-            call, "welcome", "mute_time", "进群禁言", "新成员不会被禁言"
-        )

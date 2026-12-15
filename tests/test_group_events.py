@@ -1,15 +1,21 @@
-"""欢迎、退群、被踢、进群审核、宵禁、投票、违禁词与刷屏。"""
+"""欢迎、退群、被踢、进群审核、宵禁、违禁词与刷屏。"""
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import io
+import sqlite3
+from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
-from conftest import ADMIN, GROUP, MEMBER, OTHER, SUPER, at, reply
+from conftest import ADMIN, GROUP, MEMBER, OTHER, PACKAGE, SUPER, at, main, reply
 from PIL import Image
 
 STORE = ("qq", GROUP)
+curfew_module = importlib.import_module(f"{PACKAGE}.core.services.curfew")
+store_module = importlib.import_module(f"{PACKAGE}.core.store")
 
 
 async def configure(bot, section, gid=GROUP, **values):
@@ -89,18 +95,39 @@ async def test_platform_default_applies_until_group_overrides(bot):
     assert bot.group_texts() == ["本群"]
 
 
-async def test_welcome_commands(bot):
-    assert "已开启" in await bot.say(ADMIN, "/进群欢迎 开")
-    assert bot.app.store.section(*STORE, "welcome")["enabled"]
-    assert "用法" in await bot.say(ADMIN, "/进群欢迎 你好呀")
-    await bot.say(ADMIN, "/退群通知 开")
-    assert bot.app.store.section(*STORE, "leave")["enabled"]
-    assert bot.app.store.section(*STORE, "kick")["enabled"]
-    text = await bot.say(ADMIN, "/退群通知")
-    assert "主动退群：开" in text
-    assert "被踢出群：开" in text
-    await bot.say(ADMIN, "/进群禁言 1小时")
-    assert bot.app.store.section(*STORE, "welcome")["mute_time"] == 3600
+REMOVED = (
+    "/群管配置",
+    "/群管重置",
+    "/设置禁词 甲",
+    "/内置禁词 开",
+    "/禁词禁言 0",
+    "/刷屏禁言 60",
+    "/投票禁言 60",
+    "/赞同禁言",
+    "/反对禁言",
+    "/进群审核 开",
+    "/进群白词 甲",
+    "/进群黑词 甲",
+    "/未命中驳回 开",
+    "/进群等级 10",
+    "/进群次数 5",
+    "/进群黑名单 +123",
+    "/进群禁言 60",
+    "/进群欢迎 开",
+    "/退群通知 开",
+    "/退群拉黑 开",
+)
+
+
+@pytest.mark.parametrize("text", REMOVED)
+async def test_config_commands_are_removed(bot, text):
+    """配置只在插件页面里改，这些指令不再响应。"""
+    assert not await bot.say(ADMIN, text)
+    assert not bot.app.store.own_sections(*STORE)
+    assert not bot.app.store.blacklist(*STORE)
+    assert not bot.qq.calls
+    names = {c.name for c in main.COMMANDS.values()}
+    assert text[1:].split()[0] not in names
 
 
 # ---------- 进群审核 ----------
@@ -158,23 +185,6 @@ async def test_hidden_level_is_not_rejected(bot):
     assert not bot.qq.named("set_group_add_request")
 
 
-async def test_join_commands(bot):
-    await bot.say(ADMIN, "/进群审核 开")
-    await bot.say(ADMIN, "/进群白词 甲 乙")
-    await bot.say(ADMIN, "/进群白词 +丙 -甲")
-    await bot.say(ADMIN, "/进群黑词 丁")
-    await bot.say(ADMIN, "/未命中驳回 开")
-    await bot.say(ADMIN, "/进群等级 16")
-    await bot.say(ADMIN, "/进群次数 5")
-    data = bot.app.store.section(*STORE, "join")
-    assert data["accept_words"] == ["乙", "丙"]
-    assert (data["switch"], data["no_match_reject"]) == (True, True)
-    assert (data["min_level"], data["max_time"]) == (16, 5)
-    await bot.say(ADMIN, "/进群黑名单 +12345 +67890")
-    await bot.say(ADMIN, "/进群黑名单 -12345")
-    assert list(bot.app.store.blacklist(*STORE)) == ["67890"]
-
-
 # ---------- 违禁与刷屏 ----------
 
 
@@ -190,17 +200,12 @@ async def test_banned_word(bot):
     assert not bot.qq.named("delete_msg")
 
 
-async def test_builtin_words_and_commands(bot):
-    await bot.say(ADMIN, "/内置禁词 开")
+async def test_builtin_words_and_recall_only(bot):
+    await configure(bot, "guard", builtin_ban=True)
     word = next(iter(bot.app.guard.builtin().pattern.split("|")))
     await bot.say(MEMBER, word.replace("\\", ""))
     assert bot.qq.named("delete_msg")
-    await bot.say(ADMIN, "/设置禁词 甲 乙")
-    await bot.say(ADMIN, "/禁词禁言 0")
-    await bot.say(ADMIN, "/刷屏禁言 5分钟")
-    data = bot.app.store.section(*STORE, "guard")
-    assert data["custom_ban_words"] == ["甲", "乙"]
-    assert (data["word_ban_time"], data["spamming_ban_time"]) == (0, 300)
+    await configure(bot, "guard", custom_ban_words=["甲", "乙"], word_ban_time=0)
     await bot.say(MEMBER, "甲")
     assert bot.qq.named("delete_msg")
     assert not bot.qq.named("set_group_ban")
@@ -218,31 +223,31 @@ async def test_spam(bot):
     assert not bot.qq.named("set_group_ban")
 
 
-# ---------- 投票 ----------
-
-
-async def test_vote(bot):
-    await configure(bot, "vote", threshold=2)
-    await bot.say(MEMBER, "/投票禁言 60 ", at(OTHER))
-    assert "已经有" in await bot.say(MEMBER, "/投票禁言 ", at(OTHER))
-    assert "1/2" in await bot.say(MEMBER, "/赞同禁言")
-    assert "1/2" in await bot.say(MEMBER, "/赞同禁言")
-    assert "投票通过" in await bot.say(ADMIN, "/赞同禁言")
-    assert bot.qq.named("set_group_ban")[0]["duration"] == 60
-    assert "没有进行中" in await bot.say(MEMBER, "/反对禁言")
-
-
-async def test_old_vote_timer_does_not_settle_new_vote(bot):
-    await configure(bot, "vote", threshold=1)
-    await bot.say(MEMBER, "/投票禁言 60 ", at(OTHER))
-    old = bot.app.vote._polls[STORE]
-    await bot.say(MEMBER, "/反对禁言")
-    await bot.say(MEMBER, "/投票禁言 60 ", at(OTHER))
-    await bot.app.vote._expire(STORE, old, 0)
-    assert STORE in bot.app.vote._polls
-
-
 # ---------- 宵禁 ----------
+
+
+@pytest.fixture
+def clock(bot, monkeypatch):
+    """控制宵禁用到的时间，go("06:00") 前进到下一个 06:00。"""
+    state = SimpleNamespace(at=datetime(2026, 1, 1, 20, 0))
+    monkeypatch.setattr(bot.app.curfew, "_clock", lambda: state.at)
+    monkeypatch.setattr(
+        curfew_module, "time", SimpleNamespace(time=lambda: state.at.timestamp())
+    )
+
+    def go(text):
+        hour, minute = map(int, text.split(":"))
+        at = state.at.replace(hour=hour, minute=minute)
+        if at < state.at:
+            at += timedelta(days=1)
+        state.at = at
+        bot.qq.calls.clear()
+
+    return go
+
+
+def whole_bans(bot):
+    return [c["enable"] for c in bot.qq.named("set_group_whole_ban")]
 
 
 @pytest.mark.parametrize(
@@ -250,17 +255,14 @@ async def test_old_vote_timer_does_not_settle_new_vote(bot):
 )
 async def test_curfew_crosses_midnight(bot, monkeypatch, now, active):
     monkeypatch.setattr(bot.app.curfew, "now", lambda: now)
-    await bot.say(ADMIN, "/开启宵禁 23:00 06:00")
-    calls = bot.qq.named("set_group_whole_ban")
-    assert bool(calls) is active
+    await bot.app.curfew.set(*STORE, "23:00", "06:00")
+    assert bool(whole_bans(bot)) is active
     assert bot.app.store.curfew(*STORE)["active"] is active
 
 
-async def test_curfew_retries_and_releases(bot, monkeypatch):
-    clock = {"now": "22:00"}
-    monkeypatch.setattr(bot.app.curfew, "now", lambda: clock["now"])
-    await bot.say(ADMIN, "/开启宵禁 23:00 06:00")
-    clock["now"] = "23:00"
+async def test_curfew_retries_and_releases(bot, clock):
+    await bot.app.curfew.set(*STORE, "23:00", "06:00")
+    clock("23:00")
     bot.qq.fail["set_group_whole_ban"] = "掉线"
     await bot.app.curfew.tick()
     assert not bot.app.store.curfew(*STORE)["active"]
@@ -269,10 +271,97 @@ async def test_curfew_retries_and_releases(bot, monkeypatch):
     assert bot.app.store.curfew(*STORE)["active"]
     bot.qq.calls.clear()
     await bot.app.curfew.tick()
-    assert not bot.qq.named("set_group_whole_ban")
-    assert "取消" in await bot.say(ADMIN, "/关闭宵禁")
-    assert bot.qq.named("set_group_whole_ban")[0]["enable"] is False
+    assert not whole_bans(bot)
+    clock("06:00")
+    await bot.app.curfew.tick()
+    assert whole_bans(bot) == [False]
+    await bot.app.curfew.clear(*STORE)
     assert bot.app.store.curfew(*STORE) is None
+
+
+async def test_curfew_on_without_schedule(bot, clock):
+    assert "关闭宵禁" in await bot.say(ADMIN, "/开启宵禁")
+    assert whole_bans(bot) == [True]
+    clock("06:00")
+    await bot.app.curfew.tick()
+    assert not whole_bans(bot)
+    # 没有每日时段，页面上不显示
+    assert bot.app.store.schedule(*STORE) is None
+    assert "已解除" in await bot.say(ADMIN, "/关闭宵禁")
+    assert whole_bans(bot) == [False]
+    assert bot.app.store.curfew(*STORE) is None
+    assert "没有在宵禁" in await bot.say(ADMIN, "/关闭宵禁")
+    assert not whole_bans(bot)
+
+
+async def test_curfew_on_lasts_until_schedule_end(bot, clock):
+    await bot.app.curfew.set(*STORE, "23:00", "06:00")
+    assert not whole_bans(bot)
+    assert "至 06:00" in await bot.say(ADMIN, "/开启宵禁")
+    assert whole_bans(bot) == [True]
+    clock("23:30")
+    await bot.app.curfew.tick()
+    assert not whole_bans(bot)
+    clock("06:00")
+    await bot.app.curfew.tick()
+    assert whole_bans(bot) == [False]
+    data = bot.app.store.curfew(*STORE)
+    assert (data["start"], data["active"], data["hold"]) == ("23:00", False, None)
+    clock("23:00")
+    await bot.app.curfew.tick()
+    assert whole_bans(bot) == [True]
+
+
+async def test_curfew_off_skips_this_time(bot, clock):
+    await bot.app.curfew.set(*STORE, "23:00", "06:00")
+    clock("23:00")
+    await bot.app.curfew.tick()
+    assert whole_bans(bot) == [True]
+    assert "下次 23:00" in await bot.say(ADMIN, "/关闭宵禁")
+    assert whole_bans(bot) == [False]
+    clock("23:30")
+    await bot.app.curfew.tick()
+    assert not whole_bans(bot)
+    clock("06:00")
+    await bot.app.curfew.tick()
+    assert not whole_bans(bot)
+    assert bot.app.store.curfew(*STORE)["hold"] is None
+    clock("23:00")
+    await bot.app.curfew.tick()
+    assert whole_bans(bot) == [True]
+
+
+async def test_curfew_on_takes_no_times(bot):
+    assert "插件页面" in await bot.say(ADMIN, "/开启宵禁 23:00 06:00")
+    assert not whole_bans(bot)
+    assert bot.app.store.curfew(*STORE) is None
+    assert "权限" in await bot.say(MEMBER, "/开启宵禁")
+    assert not whole_bans(bot)
+
+
+async def test_old_curfew_table_is_upgraded(tmp_path):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:
+        db.execute(
+            "CREATE TABLE curfews (platform_id TEXT NOT NULL, group_id TEXT NOT NULL,"
+            " start_time TEXT NOT NULL, end_time TEXT NOT NULL,"
+            " active INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (platform_id, group_id))"
+        )
+        db.execute("INSERT INTO curfews VALUES ('qq', '1', '23:00', '06:00', 1)")
+    store = store_module.Store(path)
+    await store.open()
+    try:
+        assert store.curfew("qq", "1") == {
+            "start": "23:00",
+            "end": "06:00",
+            "active": True,
+            "hold": None,
+            "until": 0,
+        }
+        await store.save_curfew("qq", "1", "23:00", "06:00", True, True, 5)
+        assert store.curfew("qq", "1")["until"] == 5
+    finally:
+        await store.close()
 
 
 # ---------- 群文件、成员、配置 ----------
@@ -318,25 +407,6 @@ async def test_members_and_clean(bot, monkeypatch):
     call.ops, call.event, call.ctx = ops, event, ops.context(event)
     found = await bot.app.members.inactive(call, 30, 99)
     assert {m.user_id for m in found} == {MEMBER, OTHER}
-
-
-async def test_config_roundtrip(bot):
-    text = await bot.say(ADMIN, "/群管配置")
-    assert "刷屏禁言时长: 0" in text
-    edited = text.replace("刷屏禁言时长: 0", "刷屏禁言时长: 90").replace(
-        "自定义违禁词: ", "自定义违禁词: 甲 乙"
-    )
-    result = await bot.say(ADMIN, "/群管配置 " + edited)
-    data = bot.app.store.section(*STORE, "guard")
-    assert "刷屏禁言时长" in result
-    assert (data["spamming_ban_time"], data["custom_ban_words"]) == (90, ["甲", "乙"])
-    assert bot.app.store.own_sections(*STORE) == {"guard"}
-    assert "机器人管理员" in await bot.say(ADMIN, "/群管配置 987654")
-    # 管理员不能给自己提权
-    assert "不能修改" in await bot.say(ADMIN, "/群管配置 权限·上管 / 下管: 成员")
-    await bot.say(ADMIN, "/群管重置")
-    assert not bot.app.store.own_sections(*STORE)
-    assert "机器人管理员" in await bot.say(ADMIN, "/群管重置 all")
 
 
 async def test_config_survives_restart(bot, tmp_path):

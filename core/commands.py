@@ -29,7 +29,7 @@ class Command:
     @property
     def takes_users(self) -> bool:
         """参数里是否有群友；其他指令里的 @ 只是普通文字，不需要去识别。"""
-        return "@群友" in self.usage or self.key == "join_block"
+        return "@群友" in self.usage
 
 
 _C = Command
@@ -38,25 +38,6 @@ COMMANDS: dict[str, Command] = {
     c.key: c
     for c in (
         _C("help", "群管帮助", "基础", "", "查看当前平台能用的指令", bot="member"),
-        _C(
-            "config",
-            "群管配置",
-            "基础",
-            "[群号] [配置]",
-            "查看本群配置，或按导出的格式修改",
-            ("群管设置",),
-            perm="set_config",
-            bot="member",
-        ),
-        _C(
-            "reset",
-            "群管重置",
-            "基础",
-            "[群号|all]",
-            "让本群恢复跟随默认配置；指定其他群仅限机器人管理员",
-            perm="reset_config",
-            bot="member",
-        ),
         # 成员管理
         _C(
             "ban",
@@ -299,160 +280,30 @@ COMMANDS: dict[str, Command] = {
             perm="view_group_file",
             bot="member",
         ),
-        # 违禁与刷屏
-        _C(
-            "ban_words",
-            "设置禁词",
-            "违禁与刷屏",
-            "[词1 词2 | +词 -词]",
-            "带 +/- 为增删，不带为覆盖，不写为查看",
-            ("禁词", "违禁词"),
-            caps=("recall", "mute"),
-            perm="word_ban",
-        ),
-        _C(
-            "builtin_words",
-            "内置禁词",
-            "违禁与刷屏",
-            "[开|关]",
-            "使用内置敏感词库",
-            caps=("recall", "mute"),
-            perm="word_ban",
-        ),
-        _C(
-            "word_ban_time",
-            "禁词禁言",
-            "违禁与刷屏",
-            "[时长]",
-            "命中违禁词的禁言时长，0 为只撤回",
-            caps=("mute",),
-            perm="word_ban",
-        ),
-        _C(
-            "spam_ban_time",
-            "刷屏禁言",
-            "违禁与刷屏",
-            "[时长]",
-            "刷屏的禁言时长，0 为关闭检测",
-            caps=("mute",),
-            perm="spamming",
-        ),
-        # 投票与宵禁
-        _C(
-            "vote_start",
-            "投票禁言",
-            "投票与宵禁",
-            "[时长] @群友",
-            "发起投票",
-            caps=("mute",),
-            perm="vote",
-            check="bot",
-            quote=True,
-        ),
-        _C(
-            "vote_agree",
-            "赞同禁言",
-            "投票与宵禁",
-            "",
-            "投赞同票",
-            caps=("mute",),
-            perm="vote",
-        ),
-        _C(
-            "vote_against",
-            "反对禁言",
-            "投票与宵禁",
-            "",
-            "投反对票",
-            caps=("mute",),
-            perm="vote",
-        ),
+        # 宵禁
         _C(
             "curfew_on",
             "开启宵禁",
-            "投票与宵禁",
-            "HH:MM HH:MM",
-            "每天在这段时间全体禁言，可以跨天",
+            "宵禁",
+            "",
+            "立即全体禁言；设了每日时段的到结束时间解除，否则直到关闭宵禁",
             caps=("whole_mute",),
             perm="curfew",
         ),
         _C(
             "curfew_off",
             "关闭宵禁",
-            "投票与宵禁",
+            "宵禁",
             "",
-            "取消宵禁，正在宵禁时立即解除",
+            "立即解除全体禁言；在每日时段内时跳过本次",
             caps=("whole_mute",),
             perm="curfew",
         ),
-        # 进群与退群
-        _C(
-            "join_switch",
-            "进群审核",
-            "进群与退群",
-            "[开|关]",
-            "自动审核的总开关",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_accept",
-            "进群白词",
-            "进群与退群",
-            "[词1 词2 | +词 -词]",
-            "申请里包含就自动通过",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_reject",
-            "进群黑词",
-            "进群与退群",
-            "[词1 词2 | +词 -词]",
-            "申请里包含就自动驳回",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_no_match",
-            "未命中驳回",
-            "进群与退群",
-            "[开|关]",
-            "没命中白词就驳回",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_level",
-            "进群等级",
-            "进群与退群",
-            "[等级]",
-            "QQ 等级门槛，0 为不限制",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_times",
-            "进群次数",
-            "进群与退群",
-            "[次数]",
-            "没命中白词的申请达到次数后拉黑，0 为不限制",
-            caps=("join_request",),
-            perm="join",
-        ),
-        _C(
-            "join_block",
-            "进群黑名单",
-            "进群与退群",
-            "[ID | +ID -ID]",
-            "带 +/- 为增删，不带为覆盖，不写为查看",
-            caps=("join_request", "kick"),
-            perm="join",
-        ),
+        # 进群审核
         _C(
             "approve",
             "批准",
-            "进群与退群",
+            "进群审核",
             "",
             "同意进群；引用申请通知，不引用则处理最近一条",
             ("同意进群",),
@@ -463,7 +314,7 @@ COMMANDS: dict[str, Command] = {
         _C(
             "refuse",
             "驳回",
-            "进群与退群",
+            "进群审核",
             "[理由]",
             "拒绝进群；引用申请通知，不引用则处理最近一条",
             ("拒绝进群", "不批准"),
@@ -471,50 +322,10 @@ COMMANDS: dict[str, Command] = {
             perm="approve",
             private=True,
         ),
-        _C(
-            "join_mute",
-            "进群禁言",
-            "进群与退群",
-            "[时长]",
-            "新成员进群后先禁言，0 为关闭",
-            caps=("mute",),
-            perm="welcome",
-        ),
-        _C(
-            "welcome",
-            "进群欢迎",
-            "进群与退群",
-            "[开|关]",
-            "欢迎词和图片在插件页面设置",
-            caps=("events",),
-            perm="welcome",
-            bot="member",
-        ),
-        _C(
-            "leave_notify",
-            "退群通知",
-            "进群与退群",
-            "[开|关]",
-            "主动退群和被踢的通知，内容在插件页面设置",
-            caps=("events",),
-            perm="leave",
-            bot="member",
-        ),
-        _C(
-            "leave_block",
-            "退群拉黑",
-            "进群与退群",
-            "[开|关]",
-            "主动退群的人加入进群黑名单",
-            caps=("events",),
-            perm="leave",
-        ),
     )
 }
 
 
 def available(command: Command, caps: frozenset[str]) -> bool:
     """平台能力是否支持这条指令。"""
-    if command.key == "leave_block":
-        return "events" in caps and bool(caps & {"kick", "join_request"})
     return not command.caps or any(cap in caps for cap in command.caps)

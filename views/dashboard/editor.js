@@ -18,7 +18,7 @@ const TABS = [
   { key: "leave", label: "退群通知", cards: ["leave", "kick"] },
   { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
   { key: "guard", label: "违禁与刷屏", cards: ["guard"] },
-  { key: "vote", label: "宵禁与投票", cards: ["curfew", "vote"] },
+  { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
 ];
 
@@ -42,8 +42,8 @@ const CARD_INFO = {
   join: ["进群审核", "收到进群申请时自动判断，判断不了的发通知等人处理"],
   blacklist: ["进群黑名单", "名单里的人申请进群会被驳回，不受审核开关影响；没有申请环节的平台会在进群后移出"],
   guard: ["违禁与刷屏", "对成员的发言生效，管理员不受限制"],
-  curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天"],
-  vote: ["禁言与投票", "「禁言」不写时长时的随机范围，以及「投票禁言」的规则"],
+  curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天；群里发「开启宵禁」「关闭宵禁」可以立即开始或解除"],
+  vote: ["禁言", "「禁言」指令不写时长时的随机范围"],
   perms: ["指令权限", "每条指令至少需要什么身份才能用"],
 };
 
@@ -514,7 +514,7 @@ export class Editor {
     };
     return [
       row(
-        "开启宵禁",
+        "每日宵禁",
         this.detail.curfew?.active ? "正在宵禁，关闭会立即解除全体禁言" : null,
         toggle(
           data.enable,
@@ -522,7 +522,7 @@ export class Editor {
             data.enable = value;
             redraw();
           },
-          "开启宵禁",
+          "每日宵禁",
         ),
       ),
       data.enable && row("时段", "结束时间早于开始时间表示到第二天", h("span", { class: "inline" }, time("start", "开始时间"), "至", time("end", "结束时间"))),
@@ -541,8 +541,6 @@ export class Editor {
         "指令没写时长时使用",
         h("span", { class: "inline" }, duration(range[0], save(0), { label: "最短", min: 1 }), "至", duration(range[1], save(1), { label: "最长", min: 1 })),
       ),
-      row("投票时长", "到时间还没分出结果就按多数结算，10 秒到 1 小时", duration(data.ttl, set("ttl"), { label: "投票时长", min: 10, max: 3600 })),
-      row("生效票数", "赞同或反对先达到这个数就结束", number(data.threshold, set("threshold"), { min: 1, max: 100, label: "生效票数", suffix: "票" })),
     ];
   }
 

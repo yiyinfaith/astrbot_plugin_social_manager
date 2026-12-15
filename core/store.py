@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS curfews (
     start_time TEXT NOT NULL,
     end_time TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 0,
+    hold INTEGER,
+    hold_until INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (platform_id, group_id)
 );
 CREATE TABLE IF NOT EXISTS groups (
@@ -102,6 +104,12 @@ class Store:
         self._db = await aiosqlite.connect(self.path)
         await self.db.execute("PRAGMA journal_mode=WAL")
         await self.db.executescript(_TABLES)
+        columns = {row[1] for row in await self._rows("PRAGMA table_info(curfews)")}
+        if "hold" not in columns:
+            await self.db.execute("ALTER TABLE curfews ADD COLUMN hold INTEGER")
+            await self.db.execute(
+                "ALTER TABLE curfews ADD COLUMN hold_until INTEGER NOT NULL DEFAULT 0"
+            )
         await self.db.execute(
             "DELETE FROM requests WHERE created_at < ?",
             (int(time.time()) - REQUEST_TTL,),
@@ -133,11 +141,16 @@ class Store:
                 "reason": reason,
                 "created_at": created,
             }
-        for pid, gid, start, end, active in await self._rows("SELECT * FROM curfews"):
+        for pid, gid, start, end, active, hold, until in await self._rows(
+            "SELECT platform_id, group_id, start_time, end_time, active, hold,"
+            " hold_until FROM curfews"
+        ):
             self._curfews[(pid, gid)] = {
                 "start": start,
                 "end": end,
                 "active": bool(active),
+                "hold": None if hold is None else bool(hold),
+                "until": until,
             }
         for pid, gid, raw, seen in await self._rows("SELECT * FROM groups"):
             self._groups[(pid, gid)] = {**json.loads(raw), "last_seen": seen}
@@ -289,6 +302,10 @@ class Store:
 
     # ---------- 宵禁 ----------
 
+    # 一条记录包含每日时段（start/end，可以为空）和指令造成的临时状态：
+    # hold 为 True 是「开启宵禁」，False 是「关闭宵禁」跳过本次，None 为没有；
+    # until 是 hold 失效的时间戳，0 表示一直有效。
+
     def curfews(self) -> list[tuple[str, str, dict[str, Any]]]:
         return [(p, g, dict(v)) for (p, g), v in self._curfews.items()]
 
@@ -296,15 +313,42 @@ class Store:
         data = self._curfews.get((pid, gid))
         return dict(data) if data else None
 
+    def schedule(self, pid: str, gid: str) -> dict[str, Any] | None:
+        """只在设了每日时段时返回，供页面显示。"""
+        data = self._curfews.get((pid, gid))
+        return dict(data) if data and data["start"] else None
+
     async def save_curfew(
-        self, pid: str, gid: str, start: str, end: str, active: bool
+        self,
+        pid: str,
+        gid: str,
+        start: str,
+        end: str,
+        active: bool,
+        hold: bool | None = None,
+        until: int = 0,
     ) -> None:
         await self.db.execute(
-            "INSERT OR REPLACE INTO curfews VALUES (?,?,?,?,?)",
-            (pid, gid, start, end, int(active)),
+            "INSERT OR REPLACE INTO curfews (platform_id, group_id, start_time,"
+            " end_time, active, hold, hold_until) VALUES (?,?,?,?,?,?,?)",
+            (
+                pid,
+                gid,
+                start,
+                end,
+                int(active),
+                None if hold is None else int(hold),
+                until,
+            ),
         )
         await self.db.commit()
-        self._curfews[(pid, gid)] = {"start": start, "end": end, "active": active}
+        self._curfews[(pid, gid)] = {
+            "start": start,
+            "end": end,
+            "active": active,
+            "hold": hold,
+            "until": until,
+        }
 
     async def delete_curfew(self, pid: str, gid: str) -> None:
         await self.db.execute(

@@ -170,6 +170,15 @@ async def test_settings(bot):
     assert bot.app.store.settings() == body
 
 
+async def test_reset_all_groups(bot):
+    await bot.app.store.save_section("qq", GROUP, "guard", {"word_ban_time": 5})
+    await bot.app.store.save_section("qq", "", "guard", {"word_ban_time": 9})
+    assert (await post(bot, "default/reset-groups", platform_id="qq"))["ok"]
+    assert not bot.app.store.own_sections("qq", GROUP)
+    # 平台默认保留
+    assert bot.app.store.section("qq", GROUP, "guard")["word_ban_time"] == 9
+
+
 async def member_event(bot, uid):
     event = await bot.event(bot._payload(uid, ["帮我"], GROUP, 1))
     bot.qq.calls.clear()

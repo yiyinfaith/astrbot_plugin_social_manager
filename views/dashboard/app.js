@@ -1,6 +1,6 @@
 // 群管助手页面入口：导航、平台与群列表、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0";
+import { Editor } from "./editor.js?v=1.0.0-1";
 import { LOGOS } from "./logos.js?v=1.0.0";
 import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0";
 
@@ -387,6 +387,21 @@ function renderDefaults() {
   const body = h("div", {});
   $("view").append(platformBar(load), body);
   const others = () => state.meta.platforms.filter((p) => p.id !== state.platform);
+  $("page-actions").append(
+    button("所有群跟随默认", {
+      iconName: "undo",
+      title: "清除这个平台所有群单独设置的内容",
+      onclick: async () => {
+        if (!(await confirm("所有群跟随默认？", `「${state.platform}」所有群单独设置的内容都会清除，改用这里的默认配置。黑名单和宵禁保留。`, "全部恢复", true))) return;
+        try {
+          await api("default/reset-groups", { platform_id: state.platform });
+          toast("所有群已恢复跟随默认");
+        } catch (error) {
+          toast(error.message, "error");
+        }
+      },
+    }),
+  );
   if (state.meta.platforms.length > 1) {
     $("page-actions").append(
       button("从其他平台复制", {

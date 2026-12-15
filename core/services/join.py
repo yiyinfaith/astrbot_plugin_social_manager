@@ -27,13 +27,6 @@ class JoinService:
 
     def handlers(self) -> dict[str, Any]:
         return {
-            "join_switch": self.cmd_switch,
-            "join_accept": self.cmd_accept,
-            "join_reject": self.cmd_reject,
-            "join_no_match": self.cmd_no_match,
-            "join_level": self.cmd_level,
-            "join_times": self.cmd_times,
-            "join_block": self.cmd_block,
             "approve": self.cmd_approve,
             "refuse": self.cmd_refuse,
         }
@@ -195,31 +188,7 @@ class JoinService:
     async def cmd_refuse(self, call: Call) -> str:
         return await self.handle(call, False, call.args)
 
-    # ---------- 设置 ----------
-
-    async def cmd_switch(self, call: Call) -> str:
-        return await self.app.setting.switch(call, "join", "switch", "进群审核")
-
-    async def cmd_no_match(self, call: Call) -> str:
-        return await self.app.setting.switch(
-            call, "join", "no_match_reject", "未命中白词自动驳回"
-        )
-
-    async def cmd_accept(self, call: Call) -> str:
-        return await self.app.setting.words(call, "join", "accept_words", "进群白词")
-
-    async def cmd_reject(self, call: Call) -> str:
-        return await self.app.setting.words(call, "join", "reject_words", "进群黑词")
-
-    async def cmd_level(self, call: Call) -> str:
-        return await self.app.setting.number(
-            call, "join", "min_level", "进群等级门槛", "不限制"
-        )
-
-    async def cmd_times(self, call: Call) -> str:
-        return await self.app.setting.number(
-            call, "join", "max_time", "进群最大尝试次数", "不限制"
-        )
+    # ---------- 黑名单 ----------
 
     async def replace_blacklist(
         self, ops: BaseOps | None, pid: str, scope: str, wanted: list[str], reason: str
@@ -239,24 +208,3 @@ class JoinService:
                 except Exception as exc:
                     logger.info("[群管] 解除平台侧封禁 %s 未成功：%s", uid, exc)
         return added, removed
-
-    async def cmd_block(self, call: Call) -> str:
-        pid, gid = call.ctx.platform_id, call.ctx.group_id
-        current = list(self.app.store.blacklist(pid, gid))
-        # 手机上 @ 人比抄号码方便，@ 等同于 +ID
-        text = call.args + "".join(f" +{t.user_id}" for t in call.targets)
-        if not text.strip():
-            shown = "、".join(current[:100]) or "空"
-            return f"本群进群黑名单（{len(current)}）：{shown}"
-        wanted, _ = self.app.setting.edit_words(current, text)
-        added, removed = await self.replace_blacklist(
-            call.ops, pid, gid, wanted, "指令添加"
-        )
-        lines = ["本群进群黑名单"]
-        if added:
-            lines.append(f"新增：{'、'.join(added)}")
-        if removed:
-            lines.append(f"移除：{'、'.join(removed)}")
-        if not added and not removed:
-            lines.append("没有变化")
-        return "\n".join(lines)

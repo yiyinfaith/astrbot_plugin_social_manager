@@ -42,13 +42,8 @@ async def test_braces_in_card(bot):
     assert "失败" not in await bot.say(ADMIN, "/改名 {} ", at(OTHER))
 
 
-async def test_out_of_range_number_is_explained(bot):
-    assert "0～1000" in await bot.say(ADMIN, "/进群等级 99999")
-
-
 async def test_superuser_is_protected(bot):
     assert "超管" in await bot.say(ADMIN, "/踢了 ", at(SUPER))
-    assert "超管" in await bot.say(MEMBER, "/投票禁言 60 ", at(SUPER))
     assert not bot.qq.named("set_group_kick")
 
 
@@ -68,13 +63,9 @@ async def test_recall_count_uses_quoted_sender(bot):
 async def test_commands_do_not_bypass_banned_words(bot, quoted):
     await configure(bot, "guard", custom_ban_words=["脏话"])
     head = [reply(bot.remember(OTHER, "hi")), at(OTHER)] if quoted else []
-    for text in ("/设置禁词 脏话", "/群管帮助 脏话"):
+    for text in ("/撤回 脏话", "/群管帮助 脏话"):
         assert not await bot.say(MEMBER, *head, text)
         assert bot.qq.named("delete_msg"), text
-    # 有权限的人设置禁词不受影响
-    await configure(bot, "perms", items={"word_ban": "成员"})
-    await bot.say(MEMBER, *head, "/设置禁词 +脏话 +新词")
-    assert "新词" in bot.app.store.section(*STORE, "guard")["custom_ban_words"]
 
 
 async def test_clean_only_waits_for_the_sender(bot, monkeypatch):
@@ -163,7 +154,7 @@ async def test_invited_together_are_all_welcomed(bot):
 async def test_cancelled_curfew_does_not_come_back(bot, monkeypatch):
     clock = {"now": "22:00"}
     monkeypatch.setattr(bot.app.curfew, "now", lambda: clock["now"])
-    await bot.say(ADMIN, "/开启宵禁 23:00 06:00")
+    await bot.app.curfew.set(*STORE, "23:00", "06:00")
     clock["now"] = "23:00"
     ops, gate, states = bot.app.ops["qq"], asyncio.Event(), []
 
@@ -186,7 +177,9 @@ async def test_cancelled_curfew_does_not_come_back(bot, monkeypatch):
 async def test_curfew_failure_is_reported(bot, monkeypatch):
     monkeypatch.setattr(bot.app.curfew, "now", lambda: "23:30")
     bot.qq.fail["set_group_whole_ban"] = "掉线"
-    assert "重试" in await bot.say(ADMIN, "/开启宵禁 23:00 06:00")
+    assert not await bot.app.curfew.set(*STORE, "23:00", "06:00")
+    assert "掉线" in await bot.say(ADMIN, "/开启宵禁")
+    assert not bot.app.store.curfew(*STORE)["active"]
 
 
 async def test_model_links_are_checked_on_every_redirect(bot, monkeypatch):
@@ -250,11 +243,6 @@ async def test_notice_may_mention_unknown_people(bot, monkeypatch):
     monkeypatch.setattr(bot.app.ops["qq"], "mentions", unknown)
     assert "已发布" in await bot.say(ADMIN, "/发布群公告 联系 someone")
     assert "还不认识" in await bot.say(ADMIN, "/禁言 60")
-
-
-async def test_config_of_group_with_short_id(bot):
-    await bot.app.store.save_section("qq", "C01", "guard", {"spamming_ban_time": 7})
-    assert "刷屏禁言时长: 7" in await bot.say(SUPER, "/群管配置 C01")
 
 
 # ---------- 其他平台 ----------

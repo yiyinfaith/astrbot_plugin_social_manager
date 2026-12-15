@@ -220,10 +220,17 @@ button:disabled {
 
 .masthead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 18px;
+}
+
+/* 窄屏时按钮换到标题下面，不挤压标题 */
+.masthead > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 .masthead h2 {
@@ -240,8 +247,8 @@ button:disabled {
 
 .header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
-  flex: none;
 }
 
 /* ---------- 按钮与控件 ---------- */

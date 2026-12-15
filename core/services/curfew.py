@@ -1,4 +1,4 @@
-"""宵禁：每天固定时段全体禁言。
+"""宵禁：每日时段在插件页面设置；「开启宵禁」「关闭宵禁」立即生效。
 
 不使用按时间点触发的定时任务，而是周期性比较「现在是否该宵禁」和「是否已经宵禁」，
 这样重启、断线或执行失败后都能自己恢复到正确状态。
@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import re
-from datetime import datetime
+import time
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -44,26 +45,72 @@ class CurfewService:
     def handlers(self) -> dict[str, Any]:
         return {"curfew_on": self.cmd_on, "curfew_off": self.cmd_off}
 
-    def now(self) -> str:
+    def _clock(self) -> datetime:
         zone = self.app.context.get_config().get("timezone")
         try:
             tz = ZoneInfo(zone) if zone else None
         except Exception:
             tz = None
-        return datetime.now(tz).strftime("%H:%M")
+        return datetime.now(tz)
+
+    def now(self) -> str:
+        return self._clock().strftime("%H:%M")
+
+    def next_time(self, clock: str) -> int:
+        """下一次到达 HH:MM 的时间戳。"""
+        now = self._clock()
+        hour, minute = map(int, clock.split(":"))
+        at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if at <= now:
+            at += timedelta(days=1)
+        return int(at.timestamp())
 
     def _lock(self, pid: str, gid: str) -> asyncio.Lock:
         """同一个群的宵禁操作排队，否则取消时正在执行的开启会把记录写回来。"""
         return self._locks.setdefault((pid, gid), asyncio.Lock())
 
+    @staticmethod
+    def _blank() -> dict[str, Any]:
+        return {"start": "", "end": "", "active": False, "hold": None, "until": 0}
+
+    def _in_schedule(self, data: dict[str, Any], now: str) -> bool:
+        return bool(data["start"]) and in_window(now, data["start"], data["end"])
+
+    def _wanted(self, data: dict[str, Any], now: str) -> bool:
+        if data["hold"] is not None:
+            return data["hold"]
+        return self._in_schedule(data, now)
+
+    async def _save(self, pid: str, gid: str, data: dict[str, Any]) -> None:
+        """没有时段、也没有临时状态的记录不再需要。"""
+        if not data["start"] and not data["active"] and data["hold"] is None:
+            await self.app.store.delete_curfew(pid, gid)
+            return
+        await self.app.store.save_curfew(
+            pid,
+            gid,
+            data["start"],
+            data["end"],
+            data["active"],
+            data["hold"],
+            data["until"],
+        )
+
     async def tick(self) -> None:
-        now = self.now()
+        now, stamp = self.now(), time.time()
         for pid, gid, _ in self.app.store.curfews():
             async with self._lock(pid, gid):
                 data = self.app.store.curfew(pid, gid)
                 if data is None:
                     continue
-                wanted = in_window(now, data["start"], data["end"])
+                if (
+                    data["hold"] is not None
+                    and data["until"]
+                    and stamp >= data["until"]
+                ):
+                    data["hold"], data["until"] = None, 0
+                    await self._save(pid, gid, data)
+                wanted = self._wanted(data, now)
                 if wanted != data["active"]:
                     await self._switch(pid, gid, data, wanted)
 
@@ -87,12 +134,11 @@ class CurfewService:
                 )
             return False
         self._warned.discard(key)
-        await self.app.store.save_curfew(pid, gid, data["start"], data["end"], enable)
-        text = (
-            f"宵禁开始，全体禁言至 {data['end']}，大家早点休息"
-            if enable
-            else "宵禁结束，可以发言了"
-        )
+        await self._save(pid, gid, {**data, "active": enable})
+        if enable and data["end"]:
+            text = f"宵禁开始，全体禁言至 {data['end']}，大家早点休息"
+        else:
+            text = "宵禁开始，全体禁言" if enable else "宵禁结束，可以发言了"
         try:
             await ops.send(ctx, [Plain(text)])
         except Exception:
@@ -100,23 +146,25 @@ class CurfewService:
         return True
 
     async def set(self, pid: str, gid: str, start: str, end: str) -> bool:
-        """保存时段并立即应用；返回 False 表示已保存但暂时没能切换。"""
+        """保存每日时段并立即应用；返回 False 表示已保存但暂时没能切换。"""
         start, end = parse_clock(start), parse_clock(end)
         if start == end:
             raise OpError("开始时间和结束时间不能相同")
         async with self._lock(pid, gid):
-            old = self.app.store.curfew(pid, gid)
-            active = bool(old and old["active"])
-            await self.app.store.save_curfew(pid, gid, start, end, active)
+            data = self.app.store.curfew(pid, gid) or self._blank()
+            data.update(start=start, end=end)
+            if data["hold"] is not None:
+                # 指令造成的临时状态跟着新时段的结束时间走
+                data["until"] = self.next_time(end)
+            await self._save(pid, gid, data)
             self._warned.discard((pid, gid))
-            wanted = in_window(self.now(), start, end)
-            if wanted == active:
+            wanted = self._wanted(data, self.now())
+            if wanted == data["active"]:
                 return True
-            data = {"start": start, "end": end}
             return await self._switch(pid, gid, data, wanted)
 
     async def clear(self, pid: str, gid: str) -> bool:
-        """取消宵禁；正在宵禁时先解除全体禁言，解除失败则保留记录并报错。"""
+        """删除宵禁记录；正在宵禁时先解除全体禁言，解除失败则保留记录并报错。"""
         async with self._lock(pid, gid):
             data = self.app.store.curfew(pid, gid)
             if data is None:
@@ -130,18 +178,39 @@ class CurfewService:
             return True
 
     async def cmd_on(self, call: Call) -> str:
-        times = re.findall(r"\d{1,2}[:：]\d{1,2}", call.args)
-        if len(times) != 2:
-            current = self.app.store.curfew(call.ctx.platform_id, call.ctx.group_id)
-            if current and not call.args:
-                return f"本群宵禁时段：{current['start']}～{current['end']}"
-            return "用法：开启宵禁 HH:MM HH:MM，如 开启宵禁 23:00 06:00"
-        applied = await self.set(call.ctx.platform_id, call.ctx.group_id, *times)
-        start, end = map(parse_clock, times)
-        text = f"本群宵禁已设置：每天 {start}～{end} 全体禁言"
-        return text if applied else f"{text}\n全体禁言暂时没有切换成功，会自动重试"
+        if call.args.strip():
+            return "开启宵禁不需要参数，会立即全体禁言；每天的宵禁时段请在插件页面设置"
+        pid, gid = call.ctx.platform_id, call.ctx.group_id
+        async with self._lock(pid, gid):
+            data = self.app.store.curfew(pid, gid) or self._blank()
+            await call.ops.whole_mute(call.ctx, True)
+            data.update(
+                active=True,
+                hold=True,
+                until=self.next_time(data["end"]) if data["start"] else 0,
+            )
+            await self._save(pid, gid, data)
+            self._warned.discard((pid, gid))
+        if data["start"]:
+            return f"宵禁已开启，全体禁言至 {data['end']}"
+        return "宵禁已开启，全体禁言，发送「关闭宵禁」解除"
 
     async def cmd_off(self, call: Call) -> str:
-        if await self.clear(call.ctx.platform_id, call.ctx.group_id):
-            return "本群宵禁已取消"
-        return "本群没有设置宵禁"
+        pid, gid = call.ctx.platform_id, call.ctx.group_id
+        async with self._lock(pid, gid):
+            data = self.app.store.curfew(pid, gid)
+            scheduled = bool(data) and self._in_schedule(data, self.now())
+            if data is None or not (data["active"] or scheduled):
+                return "本群现在没有在宵禁"
+            await call.ops.whole_mute(call.ctx, False)
+            if scheduled:
+                # 在每日时段内解除，要跳过本次，否则下一轮检查又会禁言
+                data.update(hold=False, until=self.next_time(data["end"]))
+            else:
+                data.update(hold=None, until=0)
+            data["active"] = False
+            await self._save(pid, gid, data)
+            self._warned.discard((pid, gid))
+        if scheduled:
+            return f"宵禁已解除，本次跳过，下次 {data['start']} 照常开始"
+        return "宵禁已解除"
