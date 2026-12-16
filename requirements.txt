@@ -1,5 +1,5 @@
 aiosqlite>=0.20
 Pillow>=10
-emoji>=2
+emoji>=1.7
 pilmoji
 zhdate
