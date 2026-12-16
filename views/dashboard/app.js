@@ -1,8 +1,8 @@
-// 社交管理页面入口：导航、群聊与私聊列表、其他管理、默认配置、能力表、全局设置
+// 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-7";
+import { Editor } from "./editor.js?v=1.0.0-8";
 import { LOGOS } from "./logos.js?v=1.0.0";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-4";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-5";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -10,8 +10,7 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   groups: { label: "群聊管理", icon: "groups", desc: "每个群可以跟随平台默认，也可以单独设置" },
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
-  bots: { label: "bot管理", icon: "bot", desc: "机器人自己的昵称、头像、签名和状态，以及每个人格对应的资料" },
-  others: { label: "其他管理", icon: "layers", desc: "不属于某个群或私聊的事项，按平台分开处理" },
+  bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
@@ -82,7 +81,7 @@ function render() {
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), others: renderOthers, defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
 function makeEditor(root, kind, onsaved) {
@@ -133,6 +132,7 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口
  *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
+ *   panels(平台编号) 列表末尾的固定板块，自己画右边的内容：{ id, name, symbol, desc, own, load(), draw(root, changed) }
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
 function renderBench(spec) {
@@ -160,6 +160,7 @@ function renderBench(spec) {
   );
   // 重画当前详情的标题和按钮，不动正在编辑的内容
   let drawHead = () => {};
+  let unlisted = spec.unlisted;
   $("view").append(platformBar(load), ...(spec.compact ? [] : [metrics]), bench);
   $("page-actions").append(
     button("刷新", {
@@ -195,7 +196,7 @@ function renderBench(spec) {
         ),
       ),
     );
-    note.textContent = spec.unlisted;
+    note.textContent = unlisted;
     note.hidden = state.listed;
     const query = state.query.trim().toLowerCase();
     const picked = options.find(([key]) => key === state.filter)[2];
@@ -211,9 +212,9 @@ function renderBench(spec) {
                 "span",
                 { class: "group-copy" },
                 h("span", { class: "group-name" }, item.name || item.id),
-                h("span", { class: "group-sub" }, [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · ")),
+                h("span", { class: "group-sub" }, (item.symbol ? item.sub() : [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · "))),
               ),
-              spec.marks(item),
+              item.symbol ? (item.count() ? h("span", { class: "count" }, item.count()) : null) : spec.marks(item),
               item.own.length ? h("span", { class: "mark", title: `单独设置了：${item.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
             ),
           )
@@ -251,10 +252,22 @@ function renderBench(spec) {
         return render();
       }
       if (keep === true) document.querySelector(".platform-bar").replaceWith(platformBar(load));
-      const result = await api(spec.list, { platform_id: state.platform });
+      const panels = spec.panels?.(platform()) ?? [];
+      let failure = "";
+      const [result] = await Promise.all([
+        api(spec.list, { platform_id: state.platform }).catch((error) => {
+          // 列表读不出来时，固定板块照样能用
+          if (!panels.length) throw error;
+          failure = error.message;
+          return { [spec.list]: [], listed: false };
+        }),
+        ...panels.map((panel) => panel.load()),
+      ]);
       if (mine !== ticket) return undefined;
-      state.items = result[spec.list];
-      state.listed = result.listed;
+      const rows = result[spec.list];
+      state.items = [...rows, ...panels];
+      state.listed = result.listed && (rows.length > 0 || !panels.length);
+      unlisted = failure || (panels.length ? spec.none() : spec.unlisted);
       // 一项都没有时不分左右两栏
       if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
       drawAll();
@@ -304,6 +317,16 @@ function renderBench(spec) {
       };
       if ((await act(item, "group/reset", "已恢复为跟随默认", done)) && state.current === id) await show(id);
     };
+    if (item.symbol) {
+      title.textContent = item.name;
+      about.textContent = item.desc;
+      const card = h("div", { class: "card-body" });
+      frame(avatar(item, 44), h("div", { class: "detail-copy" }, title, about), h("section", { class: "card" }, card));
+      item.draw(card, () => {
+        if (bench.isConnected) drawList();
+      });
+      return;
+    }
     drawHead = () => {
       title.textContent = item.name || item.id;
       face.replaceChildren(avatar(item, 44));
@@ -371,6 +394,7 @@ function renderBench(spec) {
 }
 
 function avatar(item, size = 34) {
+  if (item.symbol) return h("span", { class: "avatar symbol", style: `width:${size}px;height:${size}px` }, icon(item.symbol, size / 2));
   const letter = h("span", { class: "avatar", style: `width:${size}px;height:${size}px` }, (item.name || item.id).trim().slice(0, 1).toUpperCase());
   if (item.avatar) {
     const img = h("img", { src: item.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: () => img.remove() });
@@ -518,181 +542,77 @@ const botBench = () => ({
   about: (b) => [b.id, b.status],
   saved: (b, saved) => Object.assign(b, saved.bot),
   actions: () => [],
+  panels: (p) => (p.caps.includes("join_request") || p.caps.includes("contact_request") ? [requestPanel(p)] : []),
 });
 
-// ---------- 其他管理 ----------
+// ---------- 待处理的申请 ----------
 
 const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 
-/**
- * 左边竖排的板块，新增板块在这里加一项：
- *   caps 平台支持其中一项才显示；load(platformId) 读取数据；count(data) 待处理的数量；sub(data) 列表小字
- *   draw(root, data, changed) 画右边的内容，数据变化后调用 changed(新数据)
- */
-const PANELS = [
-  {
-    id: "requests",
-    icon: "contacts",
-    title: "待处理的申请",
-    desc: "进群申请、好友申请和群邀请都在这里，包括被 QQ 拦下的",
-    caps: ["join_request", "contact_request"],
-    load: async (pid) => (await api("account/requests", { platform_id: pid })).requests,
-    count: (requests) => requests.length,
-    sub: (requests) => (requests.length ? "等待处理" : "没有新的申请"),
-    draw: drawRequests,
-  },
-];
-
-function renderOthers() {
-  if (!state.meta.platforms.length) return noPlatform();
-  const list = h("div", { class: "group-list" });
-  const detail = h("div", { class: "detail" });
-  const bench = h("div", { class: "workbench narrow" }, h("aside", { class: "card list-panel panel-nav" }, list), detail);
-  const data = new Map();
-  let panels = [];
-  let current = "";
-  $("view").append(platformBar(load), bench);
-  $("page-actions").append(button("刷新", { iconName: "refresh", onclick: (event) => busy(event.target.closest("button"), () => load(true)) }));
-
-  function drawList() {
-    list.replaceChildren(
-      ...panels.map((panel) => {
-        const count = panel.count(data.get(panel.id));
-        return h(
-          "button",
-          { type: "button", class: `group-item${panel.id === current ? " active" : ""}`, "aria-current": panel.id === current ? "true" : undefined, onclick: () => open(panel.id) },
-          h("span", { class: "avatar symbol", style: "width:34px;height:34px" }, icon(panel.icon, 18)),
-          h("span", { class: "group-copy" }, h("span", { class: "group-name" }, panel.title), h("span", { class: "group-sub" }, panel.sub(data.get(panel.id)))),
-          count ? h("span", { class: "count" }, count) : null,
-        );
-      }),
-    );
-  }
-
-  function drawDetail() {
-    const panel = panels.find((x) => x.id === current);
-    const body = h("div", { class: "card-body" });
-    detail.replaceChildren(
-      h(
-        "section",
-        { class: "card detail-head" },
-        h("span", { class: "back" }, button("", { iconName: "back", title: "返回板块列表", onclick: () => bench.classList.remove("opened") })),
-        h("span", { class: "avatar symbol", style: "width:44px;height:44px" }, icon(panel.icon, 22)),
-        h("div", { class: "detail-copy" }, h("h3", {}, panel.title), h("p", {}, panel.desc)),
-      ),
-      h("section", { class: "card" }, body),
-    );
-    panel.draw(body, data.get(panel.id), (value) => {
-      data.set(panel.id, value);
-      drawList();
-    });
-  }
-
-  // 宽屏左右都显示，手机上点开板块后只留右边
-  function open(id) {
-    current = id;
-    bench.classList.add("opened");
-    drawList();
-    drawDetail();
-    if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
-  }
-
-  async function load(fresh = false) {
-    ticket += 1;
-    const mine = ticket;
-    const pid = state.platform;
-    if (fresh !== true) bench.replaceChildren(h("section", { class: "card bench-empty" }, loading()));
-    try {
-      if (fresh === true) {
-        const meta = await bridge.apiGet("bootstrap");
-        if (mine !== ticket) return undefined;
-        state.meta = meta;
-        if (!platform()) {
-          state.platform = meta.platforms[0]?.id ?? "";
-          return render();
-        }
-        document.querySelector(".platform-bar").replaceWith(platformBar(load));
+function requestPanel({ id: pid, online }) {
+  let requests = [];
+  let failure = "";
+  return {
+    id: "*requests",
+    name: "待处理的申请",
+    symbol: "contacts",
+    own: [],
+    desc: "进群申请、好友申请和群邀请都在这里，包括被 QQ 拦下的；这个平台的所有机器人共用",
+    load: async () => {
+      try {
+        ({ requests } = await api("account/requests", { platform_id: pid }));
+      } catch (error) {
+        failure = error.message;
       }
-      const usable = PANELS.filter((panel) => panel.caps.some((cap) => platform().caps.includes(cap)));
-      const loaded = await Promise.all(usable.map((panel) => panel.load(pid)));
-      if (mine !== ticket) return undefined;
-      panels = usable;
-      usable.forEach((panel, i) => data.set(panel.id, loaded[i]));
-      if (!panels.length) {
-        bench.classList.remove("opened");
-        bench.replaceChildren(h("section", { class: "card bench-empty" }, empty("这个平台没有可以在这里处理的内容")));
-        return undefined;
-      }
-      if (!panels.some((panel) => panel.id === current)) current = panels[0].id;
-      bench.replaceChildren(list.parentElement, detail);
-      drawList();
-      drawDetail();
-    } catch (error) {
-      if (mine !== ticket) return undefined;
-      bench.classList.remove("opened");
-      bench.replaceChildren(h("section", { class: "card bench-empty" }, empty(error.message)));
-    }
-    return undefined;
-  }
-
-  return load();
+    },
+    count: () => requests.length,
+    sub: () => failure || (requests.length ? "等待处理" : "没有新的申请"),
+    draw: (root, changed) =>
+      failure
+        ? root.replaceChildren(empty(failure))
+        : drawRequests(root, pid, online, requests, (value) => {
+            requests = value;
+            changed();
+          }),
+  };
 }
 
-const ask = (title, hint, label) => {
-  const input = h("input", { class: "input", type: "text", maxlength: 100, placeholder: hint, "aria-label": title });
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.isComposing) input.closest(".dialog").querySelector(".dialog-actions .btn:last-child").click();
-  });
-  return dialog({
-    title,
-    body: input,
-    actions: [
-      { label: "取消", value: null },
-      { label, value: () => input.value.trim(), kind: "primary" },
-    ],
-  });
-};
-
-function drawRequests(root, requests, changed) {
-  const { id: pid, online } = platform();
-  const send = (btn, item, action, text = "") =>
+function drawRequests(root, pid, online, requests, changed) {
+  const send = (btn, item, action, text) =>
     busy(btn, async () => {
       try {
         const result = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
         toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
-        if (!root.isConnected || state.platform !== pid) return;
         requests = result.requests;
         changed(requests);
-        draw();
+        if (root.isConnected) draw();
       } catch (error) {
         toast(error.message, "error");
       }
     });
+  // 处理一条后会重画，别的行里写到一半的内容要留着
+  const texts = new Map();
   const draw = () => {
     if (!requests.length) return root.replaceChildren(empty("没有待处理的申请"));
     return root.replaceChildren(
       ...requests.map((item) => {
         const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
         const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
-        const approve = button("同意", {
-          kind: "tonal",
-          small: true,
-          disabled: !online,
-          onclick: async () => {
-            let remark = "";
-            if (item.kind === "friend") remark = await ask("同意好友申请", "好友备注，可以不写", "同意");
-            if (remark !== null) await send(approve, item, "approve", remark);
-          },
+        const friend = item.kind === "friend";
+        // 直接点按钮就处理，想写再写
+        const text = h("input", {
+          class: "input",
+          type: "text",
+          maxlength: 100,
+          placeholder: friend ? "备注，可不写" : "理由，可不写",
+          title: friend ? "同意时设为好友备注，拉黑时记到黑名单里" : "拒绝或拉黑时告诉对方",
+          "aria-label": `给 ${who} 的${friend ? "备注" : "理由"}`,
+          oninput: () => texts.set(item.flag, text.value),
         });
-        const refuse = button("拒绝", {
-          small: true,
-          disabled: !online,
-          onclick: async () => {
-            // 好友申请的接口不支持附带理由
-            const reason = item.kind === "friend" ? "" : await ask("拒绝申请", "理由，可以不写", "拒绝");
-            if (reason !== null) await send(refuse, item, "refuse", reason);
-          },
-        });
+        text.value = texts.get(item.flag) ?? "";
+        const approve = button("同意", { kind: "tonal", small: true, disabled: !online, onclick: () => send(approve, item, "approve", text.value) });
+        // 好友申请的接口不支持附带理由
+        const refuse = button("拒绝", { small: true, disabled: !online, onclick: () => send(refuse, item, "refuse", friend ? "" : text.value) });
         const ignore = button("忽略", {
           small: true,
           title: "只从这里移除，不同意也不拒绝，对方不会收到结果",
@@ -705,7 +625,7 @@ function drawRequests(root, requests, changed) {
           onclick: async () => {
             const target = item.kind === "invite" ? `群 ${where}` : who;
             const effect = { join: "以后申请进这个群会自动拒绝", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
-            if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject");
+            if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject", text.value);
           },
         });
         return h(
@@ -717,7 +637,7 @@ function drawRequests(root, requests, changed) {
             h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请" }, "被拦下"), who),
             h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, item.source && `来源：${item.source}`, item.note, timeText(item.time)].filter(Boolean).join(" · ")),
           ),
-          h("div", { class: "contact-actions" }, approve, refuse, ignore, reject),
+          h("div", { class: "contact-actions" }, text, approve, refuse, ignore, reject),
         );
       }),
     );
@@ -915,6 +835,8 @@ function renderSettings() {
   };
   const section = (title, desc, ...rows) => h("section", { class: "card" }, h("header", { class: "card-head" }, h("div", {}, h("h3", {}, title), h("p", {}, desc))), h("div", { class: "card-body" }, rows));
   const draw = () => {
+    const prompt = h("textarea", { class: "input", rows: 8, maxlength: 5000, "aria-label": "@ 说明", oninput: () => set("at_prompt")(prompt.value) });
+    prompt.value = draft.at_prompt;
     holder.replaceChildren(
       section(
         "大模型工具",
@@ -924,6 +846,13 @@ function renderSettings() {
           "开启后只有发言人自己有权限时才会执行，权限和各群的指令权限设置一致；关闭时机器人可以自己决定禁言、改名片等。踢人和拉黑始终鉴权",
           toggle(draft.llm_auth, set("llm_auth"), "bot使用工具前对发言人鉴权"),
         ),
+      ),
+      section(
+        "@ 群友",
+        "只在 QQ 群聊生效：大模型查到群友的 QQ 号后，可以在回复里真正 @ 对方；流式回复不支持",
+        row("允许大模型 @ 群友", null, toggle(draft.at_enabled, set("at_enabled"), "允许大模型 @ 群友")),
+        row("@全体权限验证", "开启后只有群主、管理员或 AstrBot 管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
+        row("@ 说明", "加在 QQ 群聊每次请求的系统提示词里，清空则用默认内容", prompt, { stack: true }),
       ),
       section(
         "刷屏判定",

@@ -36,7 +36,7 @@ from .schema import (
     default_section,
     section_images,
 )
-from .store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, chat_scope
+from .store import AT_PROMPT, CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, chat_scope
 
 if TYPE_CHECKING:
     from .app import App
@@ -743,9 +743,16 @@ class WebApi:
         count = int(number("spam_count", 2, 50, "刷屏消息条数"))
         interval = number("spam_interval", 0.1, 60, "刷屏消息间隔")
         delay = number("welcome_delay", 0, 60, "欢迎延迟")
+        prompt = str(body.get("at_prompt") or "").replace("\r\n", "\n").strip()
+        if len(prompt) > 5000:
+            raise ConfigError("@ 说明不能超过 5000 个字符")
         await self.app.store.save_settings(
             {
                 "llm_auth": bool(body.get("llm_auth")),
+                "at_enabled": bool(body.get("at_enabled")),
+                "at_all_auth": bool(body.get("at_all_auth")),
+                # 清空就是改回默认
+                "at_prompt": prompt or AT_PROMPT,
                 "spam_count": count,
                 "spam_interval": interval,
                 "welcome_delay": delay,

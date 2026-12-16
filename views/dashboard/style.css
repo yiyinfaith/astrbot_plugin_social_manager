@@ -1337,6 +1337,7 @@ textarea.input {
 
 .contact-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 8px;
@@ -1348,7 +1349,7 @@ textarea.input {
 }
 
 .contact-copy {
-  flex: 1;
+  flex: 1 1 260px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -1356,7 +1357,17 @@ textarea.input {
 .contact-actions {
   display: flex;
   flex: none;
+  align-items: center;
+  max-width: 100%;
+  margin-left: auto;
   gap: 4px;
+}
+
+.contact-actions .input {
+  width: 150px;
+  min-height: 34px;
+  margin-right: 4px;
+  padding: 4px 12px;
 }
 
 .badge {
@@ -1624,12 +1635,18 @@ textarea.input {
 }
 
 @media (max-width: 560px) {
-  .contact-item:has(.contact-actions) {
-    flex-wrap: wrap;
-  }
-
   .contact-item:has(.contact-actions) .contact-copy {
     flex-basis: 100%;
+  }
+
+  .contact-actions:has(.input) {
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .contact-actions .input {
+    width: 100%;
+    margin: 0 0 4px;
   }
 
   .masthead {

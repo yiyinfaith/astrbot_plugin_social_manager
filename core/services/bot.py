@@ -1,4 +1,4 @@
-"""bot管理：机器人自己的昵称、头像、签名、状态，以及人格切换和资料同步。"""
+"""bot管理：机器人自己的昵称、头像、签名、状态，以及人格切换后的资料同步。"""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 # 没有人格时宿主给出的标识
 NO_PERSONA = "[%None]"
 MESSAGE_IMAGE = "message"
+# 等切换人格的指令执行完再看结果
+SWITCH_DELAY = 2
 
 
 class BotService:
@@ -24,6 +26,9 @@ class BotService:
         self.app = app
         # (平台, 机器人) -> 最近一次同步上去的头像，没变就不重复上传
         self._avatars: dict[tuple[str, str], str] = {}
+        # 会话 -> 上次看到的人格
+        self._personas: dict[str, str] = {}
+        self._watching: set[str] = set()
 
     def handlers(self) -> dict[str, Any]:
         return {
@@ -31,8 +36,6 @@ class BotService:
             "bot_name": self.cmd_name,
             "bot_signature": self.cmd_signature,
             "bot_status": self.cmd_status,
-            "persona": self.cmd_persona,
-            "persona_list": self.cmd_persona_list,
         }
 
     # ---------- 资料 ----------
@@ -123,7 +126,7 @@ class BotService:
         ]
 
     async def current(self, event: Any) -> str:
-        """当前会话正在用的人格，没有时为空。"""
+        """会话正在用的人格，没有时为空。"""
         (
             persona_id,
             persona,
@@ -145,9 +148,42 @@ class BotService:
             data["looks"].setdefault(persona, {"name": ""})["avatar"] = ref
             await self.app.store.save_section(call.ctx.platform_id, "", "persona", data)
 
-    async def _sync(
-        self, ops: BaseOps, ctx: Ctx, persona: str, force: bool = False
-    ) -> list[str]:
+    async def watch(self, ops: BaseOps, ctx: Ctx, event: Any) -> None:
+        """会话的人格换了就同步昵称和头像；在指令、面板或其他插件里切换都算。
+
+        各会话分别比较，人格不同的群轮流发言时不会来回改。
+        """
+        umo = event.unified_msg_origin
+        if (
+            not event.is_at_or_wake_command
+            or umo in self._watching
+            or not self.app.store.peek(ctx.platform_id, "", "persona")["sync"]
+            or not ops.caps & {"bot_name", "bot_avatar"}
+        ):
+            return
+        if umo not in self._personas:
+            # 这条消息可能就是切换人格的指令，先记下执行之前的
+            self._personas[umo] = await self.current(event)
+        self._watching.add(umo)
+        ops.spawn(self._follow(ops, ctx, event), fresh=True)
+
+    async def _follow(self, ops: BaseOps, ctx: Ctx, event: Any) -> None:
+        umo = event.unified_msg_origin
+        try:
+            await asyncio.sleep(SWITCH_DELAY)
+            persona = await self.current(event)
+            if persona == self._personas.get(umo):
+                return
+            self._personas[umo] = persona
+            if persona:
+                for problem in await self._sync(ops, ctx, persona):
+                    logger.warning("[社交] 换成人格「%s」时%s", persona, problem)
+        except Exception:
+            logger.exception("[社交] 按人格同步资料出错")
+        finally:
+            self._watching.discard(umo)
+
+    async def _sync(self, ops: BaseOps, ctx: Ctx, persona: str) -> list[str]:
         """把机器人的昵称和头像换成这个人格的，返回失败原因。"""
         look, problems = self.look(ctx.platform_id, persona), []
         if "bot_name" in ops.caps:
@@ -157,47 +193,19 @@ class BotService:
             except OpError as exc:
                 problems.append(f"昵称没有同步：{exc}")
         same = look["avatar"] == self._avatars.get((ctx.platform_id, ops.bot_id(ctx)))
-        if "bot_avatar" in ops.caps and look["avatar"] and (force or not same):
+        if "bot_avatar" in ops.caps and look["avatar"] and not same:
             try:
                 await self._apply_avatar(ops, ctx, look["avatar"])
             except OpError as exc:
                 problems.append(f"头像没有同步：{exc}")
         return problems
 
-    async def switch(self, call: Call, persona: str) -> str:
-        names = [x["id"] for x in self.personas()]
-        if persona not in names:
-            return f"没有「{brief(persona, 30)}」这个人格，发送「人格列表」查看"
-        await self.app.context.conversation_manager.update_conversation(
-            unified_msg_origin=call.event.unified_msg_origin, persona_id=persona
-        )
-        lines = [f"已切换到人格「{persona}」"]
-        if self.app.store.peek(call.ctx.platform_id, "", "persona")["sync"]:
-            lines += await self._sync(call.ops, call.ctx, persona)
-        return "\n".join(lines)
-
-    async def list_personas(self, call: Call, name: str = "") -> str:
-        rows = self.personas()
-        if name:
-            row = next((x for x in rows if x["id"] == name), None)
-            if row is None:
-                return f"没有「{brief(name, 30)}」这个人格"
-            return f"【{row['id']}】\n{row['prompt'] or '（没有写设定）'}"
-        if not rows:
-            return "还没有人格，请先在 AstrBot 面板里添加"
-        current = await self.current(call.event)
-        lines = [f"共 {len(rows)} 个人格"]
-        for index, row in enumerate(rows, 1):
-            mark = "（当前）" if row["id"] == current else ""
-            lines.append(f"{index}. {row['id']}{mark}：{brief(row['prompt'], 40)}")
-        return "\n".join(lines)
-
     # ---------- 指令 ----------
 
     async def cmd_avatar(self, call: Call) -> str:
         source = self.app.moderation.find_image(call)
         if not source:
-            return "请附上图片，或引用一张图片再发「设置头像」"
+            return "请附上图片，或引用一张图片再发「设置bot头像」"
         ref = await self.set_avatar(call.ops, call.ctx, await read_image(source))
         await self._remember_avatar(call, ref)
         return "头像已更新"
@@ -207,34 +215,19 @@ class BotService:
         if not name:
             persona = await self.current(call.event)
             if not persona:
-                return f"用法：设置昵称 {call.command.usage}"
+                return f"用法：设置bot昵称 {call.command.usage}"
             name = self.look(call.ctx.platform_id, persona)["name"]
         return await self.set_name(call.ops, call.ctx, name)
 
     async def cmd_signature(self, call: Call) -> str:
         if not call.args:
-            return f"用法：设置签名 {call.command.usage}"
+            return f"用法：设置bot签名 {call.command.usage}"
         return await self.set_signature(call.ops, call.ctx, call.args)
 
     async def cmd_status(self, call: Call) -> str:
         if not call.args:
             return "能用的状态：" + "、".join(call.ops.statuses)
         return await self.set_status(call.ops, call.ctx, call.args)
-
-    async def cmd_persona(self, call: Call) -> str:
-        if call.args:
-            return await self.switch(call, call.args)
-        current = await self.current(call.event)
-        usage = f"用法：切换人格 {call.command.usage}"
-        if not current:
-            return usage
-        if not self.app.store.peek(call.ctx.platform_id, "", "persona")["sync"]:
-            return f"当前人格是「{current}」。{usage}"
-        problems = await self._sync(call.ops, call.ctx, current, force=True)
-        return "\n".join(problems) or f"已按当前人格「{current}」同步资料"
-
-    async def cmd_persona_list(self, call: Call) -> str:
-        return await self.list_personas(call, call.args)
 
     # ---------- 大模型工具 ----------
 

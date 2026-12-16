@@ -144,7 +144,6 @@ class Harness:
                 ],
                 resolve_selected_persona=self._persona,
             ),
-            conversation_manager=SimpleNamespace(update_conversation=self._switch),
         )
         self.persona = "猫娘"
         main.get_astrbot_plugin_data_path = lambda: str(data)
@@ -183,9 +182,6 @@ class Harness:
             None,
         )
         return self.persona, found, False
-
-    async def _switch(self, *, unified_msg_origin: str, persona_id: str) -> None:
-        self.persona = persona_id
 
     # ---------- 造事件 ----------
 

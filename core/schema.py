@@ -280,8 +280,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "delete_friend": ("删好友", "超管"),
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
-    "set_bot_profile": ("设置头像 / 昵称 / 签名 / 状态", "超管"),
-    "switch_persona": ("切换人格 / 人格列表", "超管"),
+    "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
 }
 
 PLACEHOLDERS = (

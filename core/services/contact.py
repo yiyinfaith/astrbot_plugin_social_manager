@@ -23,8 +23,8 @@ FRIEND_HEAD = "【好友申请】"
 INVITE_HEAD = "【群邀请】"
 HEADS = {FRIEND_HEAD: "friend", INVITE_HEAD: "invite"}
 HOW_TO = {
-    "friend": "引用本条发送「同意 备注」「拒绝」或「拉黑」，备注可以不写",
-    "invite": "引用本条发送「同意」「拒绝 理由」或「拉黑」，拉黑的是这个群",
+    "friend": "引用本条发送「同意」「拒绝」或「拉黑」；同意时可以在后面写好友备注，不写也行",
+    "invite": "引用本条发送「同意」「拒绝」或「拉黑」（拉黑这个群）；后面可以写理由，不写也行",
 }
 DEDUP_SECONDS = 15
 # 人工同意的群邀请，在这段时间内进群不再按规则退出
@@ -238,7 +238,7 @@ class ContactService:
         if len(rows) > MAX_ANNOUNCE:
             text = (
                 f"有 {len(rows)} 条申请被 QQ 拦下，数量较多，不逐条通知。"
-                "请到社交管理页面的「其他管理 → 待处理的申请」处理"
+                "请到社交管理页面的「bot管理 → 待处理的申请」处理"
             )
             await self.notify(ops, str(rows[0].get("self_id") or ""), text)
             return

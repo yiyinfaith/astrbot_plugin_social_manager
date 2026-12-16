@@ -362,30 +362,30 @@ async def test_group_information_truncates(bot):
 
 
 async def test_bot_commands(bot):
-    assert "超管" in await bot.say(ADMIN, "/设置昵称 新名")
+    assert "超管" in await bot.say(ADMIN, "/设置bot昵称 新名")
     assert not bot.qq.named("set_qq_profile")
-    assert "新 名" in await bot.say(SUPER, "/设置昵称 新 名")
+    assert "新 名" in await bot.say(SUPER, "/设置bot昵称 新 名")
     assert bot.qq.named("set_qq_profile")[0]["nickname"] == "新 名"
     # 不写昵称用当前人格的名字
-    await bot.say(SUPER, "/设置昵称")
+    await bot.say(SUPER, "/设置bot昵称")
     assert bot.qq.named("set_qq_profile")[0]["nickname"] == "猫娘"
-    await bot.say(SUPER, "/设置签名 你好 呀", group="")
+    await bot.say(SUPER, "/设置bot签名 你好 呀", group="")
     assert bot.qq.named("set_self_longnick")[0]["longNick"] == "你好 呀"
-    assert "用法" in await bot.say(SUPER, "/设置签名")
-    assert "已改为「emo中」" in await bot.say(SUPER, "/设置状态 EMO中")
+    assert "用法" in await bot.say(SUPER, "/设置bot签名")
+    assert "已改为「emo中」" in await bot.say(SUPER, "/设置bot状态 EMO中")
     sent = bot.qq.named("set_online_status")[0]
     assert (sent["status"], sent["ext_status"]) == (10, 1401)
-    assert "听歌中" in await bot.say(SUPER, "/设置状态 不存在")
-    assert "听歌中" in await bot.say(SUPER, "/设置状态")
+    assert "听歌中" in await bot.say(SUPER, "/设置bot状态 不存在")
+    assert "听歌中" in await bot.say(SUPER, "/设置bot状态")
     assert not bot.qq.named("set_online_status")
     # 普通用户私聊说到这些词照常聊天
-    await bot.say(MEMBER, "/设置昵称 x", group="")
+    await bot.say(MEMBER, "/设置bot昵称 x", group="")
     assert not bot.qq.named("set_qq_profile") and not bot.stopped
 
 
 async def test_bot_avatar_is_remembered_for_persona(bot):
-    assert "图片" in await bot.say(SUPER, "/设置头像")
-    assert "已更新" in await bot.say(SUPER, "/设置头像", image_segment())
+    assert "图片" in await bot.say(SUPER, "/设置bot头像")
+    assert "已更新" in await bot.say(SUPER, "/设置bot头像", image_segment())
     assert bot.qq.named("set_qq_avatar")[0]["file"].startswith("base64://")
     looks = bot.app.store.peek("qq", "", "persona")["looks"]
     assert bot.app.images.path(looks["猫娘"]["avatar"])
@@ -393,46 +393,54 @@ async def test_bot_avatar_is_remembered_for_persona(bot):
     assert looks["猫娘"]["avatar"].removeprefix("local:") in bot.app.images.used()
 
 
-async def test_switch_persona_and_sync(bot):
-    assert "没有" in await bot.say(SUPER, "/切换人格 不存在")
-    assert "已切换" in await bot.say(SUPER, "/切换人格 管 家")
-    assert bot.persona == "管 家"
-    assert not bot.qq.named("set_qq_profile")
+async def test_profile_follows_persona(bot, monkeypatch):
+    """人格用 AstrBot 自带的方式切换，昵称和头像跟着换。"""
+    module = type(bot.app.bot).__module__
+    monkeypatch.setattr(f"{module}.SWITCH_DELAY", 0)
     ref = await bot.app.images.save(picture())
     looks = {"猫娘": {"name": "喵喵", "avatar": ref}}
-    await bot.app.store.save_section(
-        "qq", "", "persona", {"sync": True, "looks": looks}
-    )
-    await bot.say(SUPER, "/切换人格 猫娘")
+    data = {"sync": False, "looks": looks}
+    await bot.app.store.save_section("qq", "", "persona", data)
+    await bot.say(SUPER, "/a")
+    bot.persona = "管 家"
+    await bot.say(SUPER, "/a")
+    assert not bot.qq.named("set_qq_profile")
+    await bot.app.store.save_section("qq", "", "persona", {**data, "sync": True})
+    # 开启后第一次看到的不算切换
+    await bot.say(SUPER, "/a")
+    assert not bot.qq.named("set_qq_profile")
+    bot.persona = "猫娘"
+    await bot.say(MEMBER, "没有叫机器人的消息不检查")
+    assert not bot.qq.named("set_qq_profile")
+    await bot.say(SUPER, "/a")
     assert bot.qq.named("set_qq_profile")[0]["nickname"] == "喵喵"
     assert bot.qq.named("set_qq_avatar")
     # 没设置昵称的人格用人格名，没设置头像的不动头像
-    await bot.say(SUPER, "/切换人格 管 家")
+    bot.persona = "管 家"
+    await bot.say(SUPER, "/a")
     assert bot.qq.named("set_qq_profile")[0]["nickname"] == "管 家"
     assert not bot.qq.named("set_qq_avatar")
-    # 同步失败也算切换成功
-    bot.qq.fail["set_qq_profile"] = "修改太频繁"
-    text = await bot.say(SUPER, "/切换人格 猫娘")
-    assert "已切换" in text and "修改太频繁" in text
-    # 头像没变不重复上传；不写人格名则强制同步一次
-    assert not bot.qq.named("set_qq_avatar")
-    bot.qq.fail.clear()
-    assert "同步" in await bot.say(SUPER, "/切换人格")
-    assert bot.qq.named("set_qq_avatar")
+    # 头像没变不重复上传；别的会话人格不同也不会来回改
+    bot.persona = "猫娘"
+    await bot.say(SUPER, "/a", group="")
+    assert not bot.qq.named("set_qq_profile")
+    await bot.say(SUPER, "/a")
+    assert bot.qq.named("set_qq_profile") and not bot.qq.named("set_qq_avatar")
+    bot.persona = ""
+    await bot.say(SUPER, "/a")
+    assert not bot.qq.named("set_qq_profile")
 
 
-async def test_persona_list(bot):
-    assert "超管" in await bot.say(MEMBER, "/人格列表")
-    text = await bot.say(SUPER, "/人格列表")
-    assert "1. 猫娘（当前）" in text and "管家" * 30 not in text
-    assert "你是管家" * 30 in await bot.say(SUPER, "/人格列表 管 家")
+async def test_persona_commands_are_left_to_astrbot(bot):
+    assert not await bot.say(SUPER, "/切换人格 管 家")
+    assert not await bot.say(SUPER, "/人格列表") and not bot.stopped
+    assert not hasattr(bot.plugin, "manage_persona")
 
 
 async def test_bot_tools(bot):
     tools = bot.plugin
     event = await member_event(bot, MEMBER)
     assert "超管" in await tools.set_bot_profile(event, nickname="x")
-    assert "超管" in await tools.manage_persona(event, "switch", "管 家")
     event = await member_event(bot, SUPER)
     event.role = "admin"
     assert "至少" in await tools.set_bot_profile(event)
@@ -442,8 +450,6 @@ async def test_bot_tools(bot):
     assert "没有图片" in await tools.set_bot_profile(event, avatar="message")
     text = await tools.set_bot_profile(event, avatar="http://127.0.0.1/a.png")
     assert "失败" in text and not bot.qq.named("set_qq_avatar")
-    assert "管 家" in await tools.manage_persona(event)
-    assert "已切换" in await tools.manage_persona(event, "switch", "管 家")
 
 
 async def test_bot_page(bot):

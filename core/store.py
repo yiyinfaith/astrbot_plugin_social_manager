@@ -25,9 +25,23 @@ CHAT_PREFIX = "*chat:"
 REQUEST_TTL = 30 * 86400
 # 这么久没有私聊过的人不再列出；单独设置过的不受影响
 CHAT_TTL = 90 * 86400
+# 教大模型 @ 群友的默认说明，和 _conf_schema.json 里的一致
+AT_PROMPT = (
+    "【输出层@规范指令】\n"
+    "1. 当你需要艾特（提及）某个群成员时，请在回复中插入格式为`[at:用户ID]`的标签。\n"
+    "2. 用户ID必须是纯数字。在调用此功能前，请务必先使用`get_group_information`工具查询成员列表以获取正确的 Userid。\n"
+    "3. 标签前后请勿添加空格，确保文本连贯性。\n"
+    "4. 严禁捏造 Userid，必须以查询到的实际数据为准。\n"
+    "5. 当你需要艾特全体成员时，`[at:all]`属于高风险标签，只有在确有必要通知全群时才可以使用；是否具备权限以系统额外告知为准。\n"
+    "示例：你好[at:123456789]，关于你的问题...\n"
+    "艾特全体示例：[at:all]请大家注意以下通知..."
+)
 # 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
     "llm_auth": False,
+    "at_enabled": True,
+    "at_all_auth": True,
+    "at_prompt": AT_PROMPT,
     "spam_count": 5,
     "spam_interval": 0.5,
     "welcome_delay": 1.5,
@@ -35,6 +49,9 @@ SETTING_DEFAULTS: dict[str, Any] = {
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
     "llm_auth": ("llm_tools", "llm_auth"),
+    "at_enabled": ("at_tool", "enable"),
+    "at_all_auth": ("at_tool", "permission_verification"),
+    "at_prompt": ("at_tool", "llm_prompt"),
     "spam_count": ("spam", "count"),
     "spam_interval": ("spam", "interval"),
     "welcome_delay": ("welcome", "delay"),
@@ -57,6 +74,9 @@ def clean_settings(values: dict[str, Any]) -> dict[str, Any]:
         value = values.get(key, default)
         if isinstance(default, bool):
             result[key] = value if isinstance(value, bool) else default
+            continue
+        if isinstance(default, str):
+            result[key] = value if isinstance(value, str) else default
             continue
         try:
             number = float(value)

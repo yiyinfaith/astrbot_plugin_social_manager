@@ -168,7 +168,15 @@ async def test_default_blacklist_covers_groups(bot):
 
 
 async def test_settings(bot):
-    body = {"llm_auth": True, "spam_count": 8, "spam_interval": 1.5, "welcome_delay": 2}
+    body = {
+        "llm_auth": True,
+        "at_enabled": False,
+        "at_all_auth": False,
+        "at_prompt": "写 [at:QQ号]",
+        "spam_count": 8,
+        "spam_interval": 1.5,
+        "welcome_delay": 2,
+    }
     assert (await post(bot, "settings", **body))["settings"] == body
     bad = {**body, "spam_count": 1}
     assert (await post(bot, "settings", **bad))["status"] == "error"

@@ -12,6 +12,33 @@
       }
     }
   },
+  "at_tool": {
+    "description": "@ 群友",
+    "type": "object",
+    "hint": "仅 QQ（OneBot v11）群聊生效：大模型先查到群友的 QQ 号，再写 [at:QQ号]，发送前转成真实的 @。私聊不能 @，误写的标签会删掉。流式回复无法转换。",
+    "items": {
+      "enable": {
+        "description": "允许大模型 @ 群友",
+        "type": "bool",
+        "default": true
+      },
+      "permission_verification": {
+        "description": "@全体权限验证",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后只有群主、管理员或 AstrBot 管理员的消息才能让大模型 @全体"
+      },
+      "llm_prompt": {
+        "description": "@ 说明",
+        "type": "text",
+        "default": "【输出层@规范指令】\n1. 当你需要艾特（提及）某个群成员时，请在回复中插入格式为`[at:用户ID]`的标签。\n2. 用户ID必须是纯数字。在调用此功能前，请务必先使用`get_group_information`工具查询成员列表以获取正确的 Userid。\n3. 标签前后请勿添加空格，确保文本连贯性。\n4. 严禁捏造 Userid，必须以查询到的实际数据为准。\n5. 当你需要艾特全体成员时，`[at:all]`属于高风险标签，只有在确有必要通知全群时才可以使用；是否具备权限以系统额外告知为准。\n示例：你好[at:123456789]，关于你的问题...\n艾特全体示例：[at:all]请大家注意以下通知...",
+        "hint": "加在 QQ 群聊每次请求的系统提示词里，清空则用默认内容",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      }
+    }
+  },
   "spam": {
     "description": "刷屏判定",
     "type": "object",

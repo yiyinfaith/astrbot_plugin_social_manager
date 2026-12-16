@@ -36,7 +36,6 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "check_chat_history": ("chat_log",),
     "get_qq_profile": ("profile",),
     "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
-    "manage_persona": ("persona_list", "persona"),
 }
 
 
@@ -137,6 +136,17 @@ class SocialManagerPlugin(Star):
             ]
             if caps is None or not any(available(c, caps) for c in usable):
                 tools.remove_tool(name)
+
+    @filter.on_llm_request()
+    async def inject_mention_rules(self, event: AstrMessageEvent, req: Any) -> None:
+        """告诉大模型怎么在 QQ 群聊里 @ 群友"""
+        await self.app.mention.inject(event, req)
+
+    # 要排在把 <md> 块渲染成图片的插件前面
+    @filter.on_decorating_result(priority=2)
+    async def convert_mentions(self, event: AstrMessageEvent) -> None:
+        """把回复里的 [at:QQ号] 转成真实的 @"""
+        await self.app.mention.convert(event)
 
     # ---------- 指令 ----------
 
@@ -382,38 +392,26 @@ class SocialManagerPlugin(Star):
 
     @command("bot_avatar")
     async def cmd_bot_avatar(self, event: AstrMessageEvent):
-        """附上图片，或引用一张图片。用法：设置头像 <图片>"""
+        """附上图片，或引用一张图片。用法：设置bot头像 <图片>"""
         async for result in self._run("bot_avatar", event):
             yield result
 
     @command("bot_name")
     async def cmd_bot_name(self, event: AstrMessageEvent):
-        """不写则用当前人格的名字。用法：设置昵称 [昵称]"""
+        """不写则用当前人格的名字。用法：设置bot昵称 [昵称]"""
         async for result in self._run("bot_name", event):
             yield result
 
     @command("bot_signature")
     async def cmd_bot_signature(self, event: AstrMessageEvent):
-        """修改机器人的签名；Telegram 为简介。用法：设置签名 <签名>"""
+        """修改机器人的签名；Telegram 为简介。用法：设置bot签名 <签名>"""
         async for result in self._run("bot_signature", event):
             yield result
 
     @command("bot_status")
     async def cmd_bot_status(self, event: AstrMessageEvent):
-        """如 忙碌、听歌中；不写则列出能用的状态。用法：设置状态 [状态]"""
+        """如 忙碌、听歌中；不写则列出能用的状态。用法：设置bot状态 [状态]"""
         async for result in self._run("bot_status", event):
-            yield result
-
-    @command("persona")
-    async def cmd_persona(self, event: AstrMessageEvent):
-        """切换当前会话的人格，可以同步机器人的昵称和头像。用法：切换人格 [人格名]"""
-        async for result in self._run("persona", event):
-            yield result
-
-    @command("persona_list")
-    async def cmd_persona_list(self, event: AstrMessageEvent):
-        """查看全部人格；写人格名则看完整设定。用法：人格列表 [人格名]"""
-        async for result in self._run("persona_list", event):
             yield result
 
     # ---------- 大模型工具 ----------
@@ -909,30 +907,3 @@ class SocialManagerPlugin(Star):
         if not tasks:
             return "请至少填写 nickname、signature、status 或 avatar"
         return "\n".join([await self._tool(key, event, task) for key, task in tasks])
-
-    @filter.llm_tool(name="manage_persona")
-    async def manage_persona(
-        self, event: AstrMessageEvent, action: str = "list", name: str = ""
-    ):
-        """查看全部人格，或切换当前会话的人格（始终检查当前用户的权限）。
-
-        Args:
-            action(string): list 查看人格列表，switch 切换人格
-            name(string): 人格名；switch 时必填，list 时填写则返回这个人格的完整设定
-        """
-        name = str(name or "").strip()
-        try:
-            action = self._action(action, ("list", "switch"))
-        except OpError as exc:
-            return f"失败：{exc}"
-        if action == "list":
-            return await self._tool(
-                "persona_list",
-                event,
-                lambda call: self.app.bot.list_personas(call, name),
-            )
-        if not name:
-            return "失败：请填写 name"
-        return await self._tool(
-            "persona", event, lambda call: self.app.bot.switch(call, name)
-        )

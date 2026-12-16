@@ -1,6 +1,6 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-4";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-5";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -874,7 +874,7 @@ export class Editor {
       update();
     };
     return [
-      row("切换人格时同步", "用「切换人格」后，机器人的昵称和头像换成这个人格的；昵称和头像属于整个账号，所有群和好友都会看到", toggle(data.sync, set("sync"), "切换人格时同步")),
+      row("切换人格时同步", "在 AstrBot 里给某个群或私聊换了人格后，机器人的昵称和头像跟着换；昵称和头像属于整个账号，所有群和好友都会看到", toggle(data.sync, set("sync"), "切换人格时同步")),
       personas.length
         ? personas.map(({ id, prompt }) => {
             const look = data.looks[id] ?? {};
@@ -893,7 +893,7 @@ export class Editor {
             );
           })
         : h("p", { class: "muted" }, "还没有人格，请先在 AstrBot 的「人格设定」里添加。"),
-      this.caps.has("bot_avatar") && personas.length > 0 && h("p", { class: "config-hint perm-note" }, "用「设置头像」换头像时，会自动记到当时正在用的人格上。"),
+      this.caps.has("bot_avatar") && personas.length > 0 && h("p", { class: "config-hint perm-note" }, "用「设置bot头像」换头像时，会自动记到当时正在用的人格上。"),
     ];
   }
 

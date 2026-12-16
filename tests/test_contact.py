@@ -465,7 +465,7 @@ async def test_contact_tools(bot, qq):
 
 
 async def test_tools_offered_in_private(bot, qq):
-    for uid, kept in ((SUPER, 6), (MEMBER, 1)):
+    for uid, kept in ((SUPER, 5), (MEMBER, 1)):
         removed = []
         tools = SimpleNamespace(remove_tool=removed.append)
         event = await call_event(bot, uid, "")

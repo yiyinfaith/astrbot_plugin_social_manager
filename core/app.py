@@ -33,6 +33,7 @@ from .services.guard import GuardService
 from .services.images import ImageService
 from .services.join import JoinService
 from .services.members import MemberService
+from .services.mention import MentionService
 from .services.moderation import ModerationService
 from .services.profile import ProfileService
 from .services.relation import RelationService
@@ -111,6 +112,7 @@ class App:
         self.profile = ProfileService(self)
         self.album = AlbumService(self)
         self.bot = BotService(self)
+        self.mention = MentionService(self)
         self.setting = SettingService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
@@ -490,6 +492,7 @@ class App:
             ops.emit(found)
             return None
         ctx = ops.context(event)
+        await self.bot.watch(ops, ctx, event)
         if event.is_private_chat():
             await self.chat.inspect(ops, ctx, event)
             return None

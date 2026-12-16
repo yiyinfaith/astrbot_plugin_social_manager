@@ -2,7 +2,7 @@
   "metadata": {
     "display_name": "Social Manager",
     "short_desc": "Multi-platform group moderation, friend and invite review, welcome and leave messages.",
-    "desc": "Group moderation across platforms: mute, kick, recall, announcements, banned words, curfew and join review, welcome and leave messages with images, plus friend request and group invite review, contact lists, automatic leaving, chat history checks, QQ profile cards, group album uploads, and the bot's own profile and personas. Every group and private chat can have its own settings."
+    "desc": "Group moderation across platforms: mute, kick, recall, announcements, banned words, curfew and join review, welcome and leave messages with images, plus friend request and group invite review, contact lists, automatic leaving, chat history checks, QQ profile cards, group album uploads, and the bot's own profile. Every group and private chat can have its own settings."
   },
   "views": {
     "dashboard": {

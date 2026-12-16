@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import ipaddress
 import re
 import socket
@@ -358,9 +359,13 @@ class BaseOps:
         if self._emit is not None:
             self.spawn(self._emit(event))
 
-    def spawn(self, coro: Coroutine[Any, Any, None]) -> None:
-        """跟随平台实例的后台任务，平台停用时一起取消。"""
-        task = asyncio.get_running_loop().create_task(coro)
+    def spawn(self, coro: Coroutine[Any, Any, None], fresh: bool = False) -> None:
+        """跟随平台实例的后台任务，平台停用时一起取消。
+
+        fresh 为真时不继承当前消息的上下文：宿主在里面缓存了会话配置。
+        """
+        context = contextvars.Context() if fresh else None
+        task = asyncio.get_running_loop().create_task(coro, context=context)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
