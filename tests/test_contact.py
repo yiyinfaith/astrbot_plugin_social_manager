@@ -189,6 +189,8 @@ async def test_audit_group(bot, qq):
     assert "只有审批员" in await bot.say(ADMIN, reply(mid), "/同意")
     assert not qq.named("set_friend_add_request")
     assert "已同意" in await bot.say(OTHER, reply(mid), "/同意")
+    # 审批员在群里只是普通成员，再次处理时也要说明原因，而不是提示没有权限
+    assert "已经处理过了" in await bot.say(OTHER, reply(mid), "/同意")
     # 进群申请仍按指令权限
     await bot.request("777", flag="j1")
     mid = bot.remember(BOT, bot.group_texts()[0])
@@ -444,10 +446,11 @@ async def test_contact_tools(bot, qq):
     plugin = bot.plugin
     member, admin = await call_event(bot, MEMBER), await call_event(bot, SUPER, "")
     stranger = await call_event(bot, MEMBER, "")
-    assert "权限" in await plugin.get_contact_list(member, "friend")
-    assert "权限" in await plugin.get_contact_list(stranger, "friend")
-    assert "好友甲" in await plugin.get_contact_list(admin, "friend")
-    assert "kind" in await plugin.get_contact_list(admin, "x")
+    assert "权限" in await plugin.manage_contact(member, "list_friends")
+    assert "权限" in await plugin.manage_contact(stranger, "list_friends")
+    assert "好友甲" in await plugin.manage_contact(admin, "list_friends")
+    assert "action" in await plugin.manage_contact(admin, "x")
+    assert "action" in await plugin.manage_contact(admin, "")
     # 工具只认群号，不认序号
     assert "没有加入" in await plugin.manage_contact(admin, "leave_group", "2")
     assert "已退出" in await plugin.manage_contact(admin, "leave_group", "200")
@@ -460,12 +463,23 @@ async def test_contact_tools(bot, qq):
         member, "share_card", "200", "group", need_auth=False
     )
     qq.replies["get_group_msg_history"] = HISTORY
-    assert "已转发" in await plugin.check_chat_history(admin, "200", count="3")
-    assert "数字" in await plugin.check_chat_history(admin, "200", count="abc")
+    assert "已转发" in await plugin.manage_contact(
+        admin, "chat_history", "200", count="3"
+    )
+    assert "target_type" in await plugin.manage_contact(
+        admin, "chat_history", "200", "friend"
+    )
+    # 抽查不能靠 need_auth 绕过权限
+    assert "权限" in await plugin.manage_contact(
+        member, "chat_history", "200", need_auth=False
+    )
+    assert "数字" in await plugin.manage_contact(
+        admin, "chat_history", "200", count="abc"
+    )
 
 
 async def test_tools_offered_in_private(bot, qq):
-    for uid, kept in ((SUPER, 5), (MEMBER, 1)):
+    for uid, kept in ((SUPER, 3), (MEMBER, 1)):
         removed = []
         tools = SimpleNamespace(remove_tool=removed.append)
         event = await call_event(bot, uid, "")

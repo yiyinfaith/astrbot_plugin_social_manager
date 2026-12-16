@@ -1,5 +1,19 @@
 # 更新记录
 
+## 1.0.1
+
+- **大模型工具合并**：13 个工具合并为 6 个，功能不变，占用的上下文更少：
+  - `get_group_information` 增加精华消息、群公告和群文件的查看。
+  - `manage_group_member`：禁言、解除禁言、全体禁言、改群昵称和头衔、踢人、拉黑。
+  - `manage_group`：改群名和群头像、发布和删除群公告、设置和取消精华消息、上传和删除群文件。
+  - `manage_contact` 增加群列表、好友列表和抽查聊天记录。
+  - `get_qq_profile`、`set_bot_profile` 不变。
+  - 在 AstrBot 里关闭过旧工具，或者给人格指定过旧工具的，需要按新名称重新设置。
+- 修复：大模型把「是否检查权限」留空时会跳过权限检查；漏写禁言对象时会变成全体禁言。
+- 修复：审批员引用已经处理过的申请时，提示没有权限而不是「已经处理过了」。
+- 修复：群公告里的 `&`、`<`、`>` 等符号显示成 `&amp;` 这样的代码。
+- 文档去掉已删除的人格指令。
+
 ## 1.0.0
 
 首个版本，基于 [astrbot_plugin_qqadmin](https://github.com/Zhalstar/astrbot_plugin_qqadmin) 重写，并合并了 [astrbot_plugin_hello-bye](https://github.com/1113-yangfanou/astrbot_plugin_hello-bye) 的进退群消息和 [astrbot_plugin_relationship](https://github.com/Zhalstar/astrbot_plugin_relationship) 的好友与群管理、[astrbot_plugin_box](https://github.com/Zhalstar/astrbot_plugin_box) 的资料卡片、[astrbot_plugin_qun_album](https://github.com/Zhalstar/astrbot_plugin_qun_album) 的群相册和 [astrbot_plugin_qqprofile](https://github.com/Zhalstar/astrbot_plugin_qqprofile) 的机器人资料管理。

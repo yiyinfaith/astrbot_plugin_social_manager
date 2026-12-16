@@ -25,7 +25,7 @@ from .schema import ConfigError
 from .services.album import AlbumService
 from .services.bot import BotService
 from .services.chat import ChatService
-from .services.contact import ContactService
+from .services.contact import DONE, ContactService
 from .services.curfew import CurfewService
 from .services.files import FileService
 from .services.greet import GreetService
@@ -426,6 +426,9 @@ class App:
         )
         if review:
             call.request = await self.contact.find(call)
+            if call.request is None:
+                # 已经处理过或失效的申请没有归属，查不了权限，直接说明
+                return DONE
         if call.request and call.request["group_id"] == CONTACT_SCOPE:
             # 好友申请和群邀请是机器人账号的事，不看这个群的指令权限
             if not (

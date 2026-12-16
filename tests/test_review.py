@@ -219,26 +219,22 @@ async def test_model_links_are_checked_on_every_redirect(bot, monkeypatch):
 
     monkeypatch.setattr(base, "ensure_public", public)
     monkeypatch.setattr(base.aiohttp, "ClientSession", Client)
-    for tool, params in (
-        (bot.plugin.set_group_info, {"avatar_url": "http://a.example/x"}),
-        (
-            bot.plugin.manage_group_file,
-            {"action": "upload", "url": "http://a.example/x", "path": "a.txt"},
-        ),
-    ):
+    for action in ("edit", "upload_file"):
         seen.clear()
         event = await bot.event(bot._payload(ADMIN, ["x"], GROUP, 1))
-        assert "内网" in await tool(event, **params)
+        assert "内网" in await bot.plugin.manage_group(
+            event, action, url="http://a.example/x", path="a.txt"
+        )
         assert len(seen) == 2
 
 
 async def test_model_string_arguments(bot):
     event = await bot.event(bot._payload(ADMIN, ["x"], GROUP, 1))
-    await bot.plugin.set_group_ban(event, enable="false")
+    await bot.plugin.manage_group_member(event, "unban_all")
     assert bot.qq.named("set_group_whole_ban")[0]["enable"] is False
-    await bot.plugin.set_group_ban(event, OTHER, "10分钟")
+    await bot.plugin.manage_group_member(event, " BAN ", OTHER, "10分钟")
     assert bot.qq.named("set_group_ban")[0]["duration"] == 600
-    await bot.plugin.set_group_ban(event, OTHER, enable="false")
+    await bot.plugin.manage_group_member(event, "unban", OTHER)
     assert bot.qq.named("set_group_ban")[1]["duration"] == 0
 
 

@@ -12,8 +12,8 @@ from typing import Any
 
 from astrbot.api.message_components import Plain, Reply
 
-_ON = {"开", "开启", "启用", "打开", "on", "true", "1", "是", "真"}
-_OFF = {"关", "关闭", "禁用", "停用", "off", "false", "0", "否", "假"}
+_ON = {"开", "开启", "启用", "打开", "on", "true", "yes", "1", "是", "真"}
+_OFF = {"关", "关闭", "禁用", "停用", "off", "false", "no", "0", "否", "假"}
 
 _UNITS = {
     "秒": 1,

@@ -201,20 +201,26 @@ async def member_event(bot, uid):
 
 
 async def test_llm_tools_respect_permission(bot):
-    tool = bot.plugin.set_group_ban
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=True)
+    tool = bot.plugin.manage_group_member
+    text = await tool(await member_event(bot, MEMBER), "ban", OTHER, 60, need_auth=True)
     assert "权限" in text
     assert not bot.qq.named("set_group_ban")
-    text = await tool(await member_event(bot, ADMIN), OTHER, 60, need_auth=True)
+    text = await tool(await member_event(bot, ADMIN), "ban", OTHER, 60, need_auth=True)
     assert "已将" in text
     # 机器人自主决定：允许时放行，关闭后按发言人权限判断
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=False)
+    text = await tool(
+        await member_event(bot, MEMBER), "ban", OTHER, 60, need_auth=False
+    )
     assert "已将" in text
     # 字符串 "true" 也要当成需要鉴权
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth="true")
+    text = await tool(
+        await member_event(bot, MEMBER), "ban", OTHER, 60, need_auth="true"
+    )
     assert "权限" in text
     await bot.app.store.save_settings({"llm_auth": True})
-    text = await tool(await member_event(bot, MEMBER), OTHER, 60, need_auth=False)
+    text = await tool(
+        await member_event(bot, MEMBER), "ban", OTHER, 60, need_auth=False
+    )
     assert "权限" in text
 
 
@@ -233,23 +239,82 @@ async def test_llm_tools_kept_in_group(bot):
 
 async def test_llm_upload_rejects_private_address(bot):
     event = await member_event(bot, ADMIN)
-    upload = bot.plugin.manage_group_file
-    text = await upload(event, "upload", "a.txt", "http://127.0.0.1/a")
+    upload = bot.plugin.manage_group
+    text = await upload(event, "upload_file", path="a.txt", url="http://127.0.0.1/a")
     assert "已上传" not in str(text)
-    text = await upload(event, "upload", "a.txt", "/etc/passwd")
+    text = await upload(event, "upload_file", path="a.txt", url="/etc/passwd")
     assert "http" in str(text)
 
 
 async def test_merged_tools(bot):
     event = await member_event(bot, ADMIN)
     tools = bot.plugin
-    assert "action" in await tools.manage_group_file(event, "rename")
-    assert "card" in await tools.set_member_info(event, OTHER)
-    text = await tools.set_member_info(event, OTHER, card="新名", title="头衔")
+    member, group = tools.manage_group_member, tools.manage_group
+    assert "action" in await group(event, "rename")
+    assert "action" in await member(event, None, OTHER)
+    assert "card" in await member(event, "edit", OTHER)
+    text = await member(event, "edit", OTHER, card="新名", title="头衔")
     assert len(text.splitlines()) == 2 and "群昵称" in text
-    assert bot.qq.named("set_group_card")
-    assert "message_id" in await tools.manage_essence_message(event, "set")
-    assert "name" in await tools.set_group_info(event)
+    assert bot.qq.named("set_group_card")[0]["card"] == "新名"
+    # 只改一项时不碰另一项
+    assert len((await member(event, "edit", OTHER, card="")).splitlines()) == 1
+    assert bot.qq.named("set_group_card")[1]["card"] == ""
+    assert "message_id" in await group(event, "set_essence")
+    assert "name" in await group(event, "edit")
+    assert "url" in await group(event, "upload_file")
+    await group(event, "set_essence", message_id="7")
+    await group(event, "unset_essence", message_id="7")
+    assert bot.qq.named("set_essence_msg") and bot.qq.named("delete_essence_msg")
+    await group(event, "edit", name="新群名")
+    assert bot.qq.named("set_group_name")[0]["group_name"] == "新群名"
+
+
+async def test_whole_ban_needs_explicit_action(bot):
+    """漏写 user_id 只能报错，不能变成全体禁言。"""
+    tool, event = bot.plugin.manage_group_member, await member_event(bot, ADMIN)
+    for action in ("ban", "unban", "kick", "block", "edit"):
+        assert "user_id" in await tool(event, action)
+    assert "全体成员" in await tool(event, "ban_all", OTHER)
+    assert not bot.qq.named("set_group_whole_ban")
+    await tool(event, "ban_all")
+    await tool(event, "unban_all")
+    assert [c["enable"] for c in bot.qq.named("set_group_whole_ban")] == [True, False]
+
+
+async def test_kick_tools_always_check_permission(bot):
+    tool = bot.plugin.manage_group_member
+    for action in ("kick", "block"):
+        event = await member_event(bot, MEMBER)
+        assert "权限" in await tool(event, action, OTHER, need_auth=False)
+    assert not bot.qq.named("set_group_kick")
+    assert "失败" not in await tool(await member_event(bot, ADMIN), "block", OTHER)
+    assert bot.qq.named("set_group_kick")
+
+
+async def test_empty_need_auth_still_checks_permission(bot):
+    tool = bot.plugin.manage_group_member
+    for value in (None, "", "null"):
+        event = await member_event(bot, MEMBER)
+        assert "权限" in await tool(event, "ban", OTHER, 60, need_auth=value)
+    assert not bot.qq.named("set_group_ban")
+
+
+async def test_group_information_lists(bot):
+    tool, event = bot.plugin.get_group_information, await member_event(bot, ADMIN)
+    bot.qq.replies["_get_group_notice"] = [
+        {
+            "notice_id": "n",
+            "sender_id": 1,
+            "publish_time": 0,
+            "message": {"text": "甲&nbsp;&amp;&#10;&lt;乙&gt;"},
+        }
+    ]
+    text = await tool(event, "notices")
+    assert "甲 &\n<乙>" in text
+    for kind in ("essence", "files"):
+        assert "kind" not in await tool(event, kind)
+    assert bot.qq.named("get_essence_msg_list")
+    assert bot.qq.named("get_group_root_files")
 
 
 async def test_filter_keeps_tool_with_any_command(bot, monkeypatch):
@@ -266,5 +331,5 @@ async def test_filter_keeps_tool_with_any_command(bot, monkeypatch):
     monkeypatch.setattr(main, "available", lambda cmd, caps: cmd.key == "unban")
     request = type("Req", (), {"func_tool": Tools()})()
     await bot.plugin.filter_unavailable_tools(await member_event(bot, MEMBER), request)
-    assert "set_group_ban" not in removed
-    assert set(removed) == set(main.TOOL_COMMANDS) - {"set_group_ban"}
+    assert "manage_group_member" not in removed
+    assert set(removed) == set(main.TOOL_COMMANDS) - {"manage_group_member"}

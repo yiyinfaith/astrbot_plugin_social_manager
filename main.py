@@ -23,17 +23,41 @@ LISTENER_PRIORITY = 150
 
 # 工具 -> 用到的指令；当前会话一条都用不了时，不把这个工具给大模型
 TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
-    "set_group_ban": ("ban", "unban", "whole_ban"),
-    "set_member_info": ("card", "title"),
-    "kick_group_member": ("kick", "block"),
-    "manage_essence_message": ("essence_on", "essence_list"),
-    "set_group_info": ("group_name", "portrait"),
-    "manage_group_notice": ("notice_send", "notice_list", "notice_delete"),
-    "manage_group_file": ("file_view", "file_upload", "file_delete"),
-    "get_group_information": ("members", "ban_list", "album_upload"),
-    "get_contact_list": ("group_list", "friend_list"),
-    "manage_contact": ("friend_add", "friend_delete", "leave", "share"),
-    "check_chat_history": ("chat_log",),
+    "get_group_information": (
+        "members",
+        "ban_list",
+        "album_upload",
+        "essence_list",
+        "notice_list",
+        "file_view",
+    ),
+    "manage_group_member": (
+        "ban",
+        "unban",
+        "whole_ban",
+        "card",
+        "title",
+        "kick",
+        "block",
+    ),
+    "manage_group": (
+        "group_name",
+        "portrait",
+        "notice_send",
+        "notice_delete",
+        "essence_on",
+        "file_upload",
+        "file_delete",
+    ),
+    "manage_contact": (
+        "group_list",
+        "friend_list",
+        "share",
+        "chat_log",
+        "friend_add",
+        "friend_delete",
+        "leave",
+    ),
     "get_qq_profile": ("profile",),
     "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
 }
@@ -45,11 +69,12 @@ def command(key: str) -> Any:
     return filter.command(item.name, alias=set(item.aliases))
 
 
-def flag(value: Any) -> bool:
-    """有的模型会把布尔参数写成字符串，"false" 不能当成真。"""
+def flag(value: Any, default: bool = True) -> bool:
+    """模型给的布尔参数，可能写成字符串；留空或看不懂时按参数自己的默认值。"""
     if isinstance(value, str):
-        return parse_switch(value) is not False
-    return bool(value)
+        parsed = parse_switch(value)
+        return default if parsed is None else parsed
+    return default if value is None else bool(value)
 
 
 def seconds(value: Any) -> int | None:
@@ -444,282 +469,11 @@ class SocialManagerPlugin(Star):
             return f"失败：{type(exc).__name__}"
 
     @staticmethod
-    def _action(value: Any, allowed: tuple[str, ...]) -> str:
-        action = str(value or allowed[0]).strip().lower()
-        if action not in allowed:
-            raise OpError(f"action 只能是 {' / '.join(allowed)}")
-        return action
-
-    @filter.llm_tool(name="set_group_ban")
-    async def set_group_ban(
-        self,
-        event: AstrMessageEvent,
-        user_id: str = "",
-        duration: int | None = None,
-        enable: bool = True,
-        need_auth: bool = True,
-    ):
-        """禁言或解除禁言群成员；不填 user_id 时开启或关闭全体禁言。
-
-        Args:
-            user_id(string): 要禁言的用户 ID（QQ 号或平台用户 ID），留空表示全体禁言
-            duration(number): 禁言秒数，只对单个成员有效；不填则使用群配置的随机时长
-            enable(boolean): True 为禁言，False 为解除禁言
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        on = flag(enable)
-        if not str(user_id or "").strip():
-            return await self._tool(
-                "whole_ban",
-                event,
-                lambda call: self.app.moderation.whole_ban(call, on),
-                auth=need_auth,
-            )
-        if on:
-            try:
-                length = seconds(duration)
-            except OpError as exc:
-                return f"失败：{exc}"
-            return await self._tool(
-                "ban",
-                event,
-                lambda call: self.app.moderation.ban(call, length),
-                uid=user_id,
-                auth=need_auth,
-            )
-        return await self._tool(
-            "unban", event, self.app.moderation.unban, uid=user_id, auth=need_auth
-        )
-
-    @filter.llm_tool(name="set_member_info")
-    async def set_member_info(
-        self,
-        event: AstrMessageEvent,
-        user_id: str,
-        card: str | None = None,
-        title: str | None = None,
-        need_auth: bool = True,
-    ):
-        """修改群成员的群昵称或专属头衔，可以同时改两项。
-
-        Args:
-            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            card(string): 新的群昵称，空字符串表示清除；不改就不填
-            title(string): 新的专属头衔，空字符串表示清除；不改就不填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        if card is None and title is None:
-            return "请至少填写 card 或 title"
-        results = []
-        if card is not None:
-            results.append(
-                await self._tool(
-                    "card",
-                    event,
-                    lambda call: self.app.moderation.card(call, str(card)),
-                    uid=user_id,
-                    auth=need_auth,
-                )
-            )
-        if title is not None:
-            results.append(
-                await self._tool(
-                    "title",
-                    event,
-                    lambda call: self.app.moderation.title(call, str(title)),
-                    uid=user_id,
-                    auth=need_auth,
-                )
-            )
-        return "\n".join(results)
-
-    @filter.llm_tool(name="kick_group_member")
-    async def kick_group_member(
-        self,
-        event: AstrMessageEvent,
-        user_id: str,
-        block: bool = False,
-    ):
-        """将用户移出当前群聊，可以同时拉黑（危险操作，始终检查当前用户的权限）。
-
-        Args:
-            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID）
-            block(boolean): True 表示同时加入进群黑名单，之后申请进群会被自动拒绝
-        """
-        if flag(block):
-            return await self._tool(
-                "block", event, self.app.moderation.block, uid=user_id
-            )
-        return await self._tool("kick", event, self.app.moderation.kick, uid=user_id)
-
-    @filter.llm_tool(name="manage_essence_message")
-    async def manage_essence_message(
-        self,
-        event: AstrMessageEvent,
-        action: str = "list",
-        message_id: str = "",
-        need_auth: bool = True,
-    ):
-        """查看、设置或取消群精华消息（其他平台为置顶）。
-
-        Args:
-            action(string): list 查看精华列表，set 设为精华，unset 取消精华
-            message_id(string): 要设置或取消的消息 ID，action 为 set 或 unset 时必填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        try:
-            action = self._action(action, ("list", "set", "unset"))
-        except OpError as exc:
-            return f"失败：{exc}"
-        if action == "list":
-            return await self._tool(
-                "essence_list",
-                event,
-                self.app.moderation.cmd_essence_list,
-                auth=need_auth,
-            )
-        message_id = str(message_id or "").strip()
-        if not message_id:
-            return "失败：请填写 message_id"
-        if not is_ref(message_id):
-            return "失败：消息 ID 格式不对"
-        return await self._tool(
-            "essence_on",
-            event,
-            lambda call: self.app.moderation.essence(call, message_id, action == "set"),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool(name="set_group_info")
-    async def set_group_info(
-        self,
-        event: AstrMessageEvent,
-        name: str = "",
-        avatar_url: str = "",
-        need_auth: bool = True,
-    ):
-        """修改当前群的群名或群头像，可以同时改两项。
-
-        Args:
-            name(string): 新的群名，不改就不填
-            avatar_url(string): 新群头像图片的 http(s) 链接，不改就不填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        name, avatar_url = str(name or "").strip(), str(avatar_url or "").strip()
-        if not name and not avatar_url:
-            return "请至少填写 name 或 avatar_url"
-        results = []
-        if name:
-            results.append(
-                await self._tool(
-                    "group_name",
-                    event,
-                    lambda call: self.app.moderation.group_name(call, name),
-                    auth=need_auth,
-                )
-            )
-        if avatar_url:
-            results.append(
-                await self._tool(
-                    "portrait",
-                    event,
-                    lambda call: self.app.moderation.tool_portrait(call, avatar_url),
-                    auth=need_auth,
-                )
-            )
-        return "\n".join(results)
-
-    @filter.llm_tool(name="manage_group_notice")
-    async def manage_group_notice(
-        self,
-        event: AstrMessageEvent,
-        action: str = "list",
-        content: str = "",
-        image_url: str = "",
-        index: int = 0,
-        need_auth: bool = True,
-    ):
-        """查看、发布或删除群公告（没有公告功能的平台为发送并置顶，不能删除）。
-
-        Args:
-            action(string): list 查看公告，send 发布公告，delete 删除公告（始终检查当前用户的权限）
-            content(string): 公告正文，action 为 send 时必填
-            image_url(string): 可选，公告图片的 http(s) 链接
-            index(number): 要删除的公告在列表里的序号，action 为 delete 时必填，先用 list 查看
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        try:
-            action = self._action(action, ("list", "send", "delete"))
-        except OpError as exc:
-            return f"失败：{exc}"
-        if action == "list":
-            return await self._tool(
-                "notice_list",
-                event,
-                self.app.moderation.cmd_notice_list,
-                auth=need_auth,
-            )
-        if action == "delete":
-            return await self._tool(
-                "notice_delete",
-                event,
-                lambda call: self.app.moderation.notice_delete(
-                    call, [str(index).removesuffix(".0")]
-                ),
-            )
-        return await self._tool(
-            "notice_send",
-            event,
-            lambda call: self.app.moderation.tool_notice(
-                call, str(content or ""), str(image_url or "")
-            ),
-            auth=need_auth,
-        )
-
-    @filter.llm_tool(name="manage_group_file")
-    async def manage_group_file(
-        self,
-        event: AstrMessageEvent,
-        action: str = "view",
-        path: str = "",
-        url: str = "",
-        need_auth: bool = True,
-    ):
-        """查看、上传或删除当前群的群文件。
-
-        Args:
-            action(string): view 查看目录或文件详情，upload 把网络文件上传到群文件，delete 删除文件或文件夹
-            path(string): 文件名、文件夹名或 文件夹/文件名；view 时留空查看根目录，upload 时留空则用链接里的文件名
-            url(string): 要上传的文件的 http(s) 下载链接，action 为 upload 时必填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
-        """
-        try:
-            action = self._action(action, ("view", "upload", "delete"))
-        except OpError as exc:
-            return f"失败：{exc}"
-        path = str(path or "")
-        if action == "view":
-            return await self._tool(
-                "file_view",
-                event,
-                lambda call: self.app.files.view(call, path),
-                auth=need_auth,
-            )
-        if action == "delete":
-            return await self._tool(
-                "file_delete",
-                event,
-                lambda call: self.app.files.delete(call, path),
-                auth=need_auth,
-            )
-        if not str(url or "").strip():
-            return "失败：请填写 url"
-        return await self._tool(
-            "file_upload",
-            event,
-            lambda call: self.app.files.tool_upload(call, str(url).strip(), path),
-            auth=need_auth,
-        )
+    def _choice(value: Any, default: str, allowed: Any, name: str = "action") -> str:
+        choice = str(value or "").strip().lower() or default
+        if choice not in allowed:
+            raise OpError(f"{name} 只能是 {' / '.join(allowed)}")
+        return choice
 
     @filter.llm_tool(name="get_group_information")
     async def get_group_information(
@@ -727,21 +481,19 @@ class SocialManagerPlugin(Star):
         event: AstrMessageEvent,
         kind: str = "info",
         keyword: str = "",
+        path: str = "",
         need_auth: bool = True,
     ):
-        """查询当前群的信息：群资料、成员、正在禁言的人或群相册。需要 @ 某人或对某人操作时，先用它确认用户 ID。
+        """查询当前群的信息：群资料、成员、正在禁言的人、群相册、精华消息、群公告或群文件。需要 @ 某人或对某人操作时，先用它确认用户 ID。
 
         Args:
-            kind(string): info 群资料（群名、人数、简介、群主、管理员、机器人的身份），members 成员（昵称、群名片、用户 ID、身份，人少时还有头衔、等级、进群和最后发言时间），muted 正在禁言的人，albums 群相册
+            kind(string): info 群资料（群名、人数、简介、群主、管理员、机器人的身份），members 成员（昵称、群名片、用户 ID、身份，人少时还有头衔、等级、进群和最后发言时间），muted 正在禁言的人，albums 群相册，essence 精华消息，notices 群公告（带序号），files 群文件
             keyword(string): 只用于 members，匹配昵称、群名片、头衔或用户 ID，留空返回全部成员
+            path(string): 只用于 files，文件名、文件夹名或 文件夹/文件名，留空查看根目录
             need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
         members, moderation = self.app.members, self.app.moderation
-        try:
-            kind = self._action(kind, ("info", "members", "muted", "albums"))
-        except OpError:
-            return "失败：kind 只能是 info / members / muted / albums"
-        key, action = {
+        kinds: dict[str, tuple[str, Any]] = {
             "info": ("members", members.tool_group),
             "members": (
                 "members",
@@ -749,22 +501,175 @@ class SocialManagerPlugin(Star):
             ),
             "muted": ("ban_list", moderation.cmd_ban_list),
             "albums": ("album_upload", members.tool_albums),
-        }[kind]
+            "essence": ("essence_list", moderation.cmd_essence_list),
+            "notices": ("notice_list", moderation.cmd_notice_list),
+            "files": (
+                "file_view",
+                lambda call: self.app.files.view(call, str(path or "")),
+            ),
+        }
+        try:
+            kind = self._choice(kind, "info", kinds, "kind")
+        except OpError as exc:
+            return f"失败：{exc}"
+        key, action = kinds[kind]
         return await self._tool(key, event, action, auth=need_auth)
 
-    @filter.llm_tool(name="get_contact_list")
-    async def get_contact_list(self, event: AstrMessageEvent, kind: str = "group"):
-        """查看机器人加入的群或机器人的好友（始终检查当前用户的权限）。
+    @filter.llm_tool(name="manage_group_member")
+    async def manage_group_member(
+        self,
+        event: AstrMessageEvent,
+        action: str,
+        user_id: str = "",
+        duration: int | None = None,
+        card: str | None = None,
+        title: str | None = None,
+        need_auth: bool = True,
+    ):
+        """管理当前群的成员：禁言、解除禁言、全体禁言、改群昵称或头衔、移出群聊、拉黑。
 
         Args:
-            kind(string): group 查看群列表，friend 查看好友列表
+            action(string): ban 禁言，unban 解除禁言，ban_all 开启全体禁言，unban_all 关闭全体禁言，edit 修改群昵称或专属头衔，kick 移出群聊，block 移出群聊并加入进群黑名单（之后申请进群会被自动拒绝）
+            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID），除 ban_all 和 unban_all 外必填
+            duration(number): 只用于 ban，禁言秒数；不填则使用群配置的随机时长
+            card(string): 只用于 edit，新的群昵称，空字符串表示清除；不改就不填
+            title(string): 只用于 edit，新的专属头衔，空字符串表示清除；不改就不填
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；kick 和 block 始终检查
         """
+        moderation, uid = self.app.moderation, str(user_id or "").strip()
         try:
-            kind = self._action(kind, ("group", "friend"))
-        except OpError:
-            return "失败：kind 只能是 group / friend"
+            action = self._choice(
+                action,
+                "",
+                ("ban", "unban", "ban_all", "unban_all", "edit", "kick", "block"),
+            )
+            length = seconds(duration) if action == "ban" else None
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action in ("ban_all", "unban_all"):
+            # 给了具体的人就不是全体禁言，别把整个群都禁了
+            if uid:
+                return f"失败：{action} 针对全体成员，对单个成员请用 ban 或 unban"
+            return await self._tool(
+                "whole_ban",
+                event,
+                lambda call: moderation.whole_ban(call, action == "ban_all"),
+                auth=need_auth,
+            )
+        if not uid:
+            return "失败：请填写 user_id"
+        if action == "edit":
+            edits: list[tuple[str, Any]] = []
+            if card is not None:
+                edits.append(("card", lambda call: moderation.card(call, str(card))))
+            if title is not None:
+                edits.append(("title", lambda call: moderation.title(call, str(title))))
+            if not edits:
+                return "失败：请至少填写 card 或 title"
+            return "\n".join(
+                [
+                    await self._tool(key, event, edit, uid=uid, auth=need_auth)
+                    for key, edit in edits
+                ]
+            )
+        if action in ("kick", "block"):
+            return await self._tool(action, event, getattr(moderation, action), uid=uid)
         return await self._tool(
-            f"{kind}_list", event, lambda call: self.app.relation.listing(call, kind)
+            action,
+            event,
+            moderation.unban
+            if action == "unban"
+            else lambda call: moderation.ban(call, length),
+            uid=uid,
+            auth=need_auth,
+        )
+
+    @filter.llm_tool(name="manage_group")
+    async def manage_group(
+        self,
+        event: AstrMessageEvent,
+        action: str,
+        name: str = "",
+        content: str = "",
+        url: str = "",
+        path: str = "",
+        index: int = 0,
+        message_id: str = "",
+        need_auth: bool = True,
+    ):
+        """管理当前群：改群名或群头像，发布或删除群公告，设置或取消精华消息（其他平台为置顶），上传或删除群文件。
+
+        Args:
+            action(string): edit 修改群名或群头像，send_notice 发布公告，delete_notice 删除公告，set_essence 设为精华，unset_essence 取消精华，upload_file 上传群文件，delete_file 删除群文件或文件夹
+            name(string): 只用于 edit，新的群名，不改就不填
+            content(string): 公告正文，send_notice 必填
+            url(string): http(s) 链接：edit 时为新的群头像图片（不改就不填），send_notice 时为公告图片（可不填），upload_file 时为要上传的文件（必填）
+            path(string): 文件名、文件夹名或 文件夹/文件名；delete_file 必填，upload_file 留空则用链接里的文件名
+            index(number): 公告序号，delete_notice 必填，先用 get_group_information 的 notices 查看
+            message_id(string): 消息 ID，set_essence 和 unset_essence 必填
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；delete_notice 始终检查
+        """
+        moderation, files = self.app.moderation, self.app.files
+        name, content, url, path, message_id = (
+            str(x or "").strip() for x in (name, content, url, path, message_id)
+        )
+        auth = need_auth
+        tasks: list[tuple[str, Any]] = []
+        try:
+            action = self._choice(
+                action,
+                "",
+                (
+                    "edit",
+                    "send_notice",
+                    "delete_notice",
+                    "set_essence",
+                    "unset_essence",
+                    "upload_file",
+                    "delete_file",
+                ),
+            )
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action == "edit":
+            if name:
+                tasks.append(
+                    ("group_name", lambda call: moderation.group_name(call, name))
+                )
+            if url:
+                tasks.append(
+                    ("portrait", lambda call: moderation.tool_portrait(call, url))
+                )
+            if not tasks:
+                return "失败：请至少填写 name 或 url"
+        elif action == "send_notice":
+            tasks.append(
+                ("notice_send", lambda call: moderation.tool_notice(call, content, url))
+            )
+        elif action == "delete_notice":
+            auth, number = True, str(index).removesuffix(".0")
+            tasks.append(
+                ("notice_delete", lambda call: moderation.notice_delete(call, [number]))
+            )
+        elif action == "upload_file":
+            if not url:
+                return "失败：请填写 url"
+            tasks.append(
+                ("file_upload", lambda call: files.tool_upload(call, url, path))
+            )
+        elif action == "delete_file":
+            tasks.append(("file_delete", lambda call: files.delete(call, path)))
+        else:
+            if not message_id:
+                return "失败：请填写 message_id"
+            if not is_ref(message_id):
+                return "失败：消息 ID 格式不对"
+            on = action == "set_essence"
+            tasks.append(
+                ("essence_on", lambda call: moderation.essence(call, message_id, on))
+            )
+        return "\n".join(
+            [await self._tool(key, event, task, auth=auth) for key, task in tasks]
         )
 
     @filter.llm_tool(name="manage_contact")
@@ -773,86 +678,85 @@ class SocialManagerPlugin(Star):
         event: AstrMessageEvent,
         action: str,
         target_id: str = "",
-        target_type: str = "user",
+        target_type: str = "",
         message: str = "",
         remark: str = "",
+        count: int | None = None,
         need_auth: bool = True,
     ):
-        """管理机器人的好友和群：加好友、删好友、退群，或把好友、群的名片发到当前会话。
+        """管理机器人的好友和群：查看列表、加好友、删好友、退群，把好友或群的名片发到当前会话，或把最近的聊天记录合并转发到当前会话。除 share_card 外始终检查当前用户的权限。
 
         Args:
-            action(string): add_friend 申请加好友，delete_friend 删除好友，leave_group 退出群聊，share_card 发送名片
-            target_id(string): 对方的 QQ 号或群号；leave_group 留空为当前群，share_card 留空为随机推荐
-            target_type(string): 只用于 share_card，user 为个人名片，group 为群名片
+            action(string): list_groups 查看机器人加入的群，list_friends 查看机器人的好友，share_card 发送名片，chat_history 转发指定群或好友最近的聊天记录，add_friend 申请加好友，delete_friend 删除好友，leave_group 退出群聊
+            target_id(string): 对方的 QQ 号或群号；leave_group 留空为当前群，share_card 留空为随机推荐，chat_history 留空为随机抽一个群
+            target_type(string): user 为好友，group 为群聊；share_card 默认 user，chat_history 默认 group，其他操作不用填
             message(string): 只用于 add_friend，验证消息；对方设了问题时填答案
             remark(string): 只用于 add_friend，好友备注
-            need_auth(boolean): 只用于 share_card，是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；其他操作始终检查
+            count(number): 只用于 chat_history，消息条数，不填则使用配置的条数
+            need_auth(boolean): 只用于 share_card，是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
         relation, target = self.app.relation, str(target_id or "").strip()
         if target and not is_ref(target):
             return "失败：target_id 格式不对"
+        auth: Any = True
+        limit = 0
         try:
-            action = self._action(
-                action, ("share_card", "add_friend", "delete_friend", "leave_group")
+            action = self._choice(
+                action,
+                "",
+                (
+                    "list_groups",
+                    "list_friends",
+                    "share_card",
+                    "chat_history",
+                    "add_friend",
+                    "delete_friend",
+                    "leave_group",
+                ),
             )
-            if action == "share_card":
-                kind = self._action(target_type, ("user", "group"))
-                return await self._tool(
-                    "share",
-                    event,
-                    lambda call: relation.tool_share(call, kind, target),
-                    auth=need_auth,
-                )
+            kind = self._choice(
+                target_type if action in ("share_card", "chat_history") else "",
+                "group" if action == "chat_history" else "user",
+                ("user", "group"),
+                "target_type",
+            )
+            if action == "chat_history":
+                limit = int(float(count or 0))
         except OpError as exc:
             return f"失败：{exc}"
-        if action == "leave_group":
-            return await self._tool(
-                "leave", event, lambda call: relation.tool_leave(call, target)
-            )
-        if not target:
+        except (TypeError, ValueError, OverflowError):
+            return "失败：count 应为数字"
+        if action in ("add_friend", "delete_friend") and not target:
             return "失败：请填写 target_id"
-        if action == "add_friend":
-            return await self._tool(
+        if action == "share_card":
+            auth = need_auth
+        key, task = {
+            "list_groups": ("group_list", lambda call: relation.listing(call, "group")),
+            "list_friends": (
+                "friend_list",
+                lambda call: relation.listing(call, "friend"),
+            ),
+            "share_card": (
+                "share",
+                lambda call: relation.tool_share(call, kind, target),
+            ),
+            "chat_history": (
+                "chat_log",
+                lambda call: relation.tool_chat_log(call, kind, target, limit),
+            ),
+            "add_friend": (
                 "friend_add",
-                event,
                 lambda call: relation.add_friend(
                     call, target, str(message or "").strip(), str(remark or "").strip()
                 ),
-            )
-        return await self._tool(
-            "friend_delete", event, lambda call: relation.tool_delete(call, target)
-        )
-
-    @filter.llm_tool(name="check_chat_history")
-    async def check_chat_history(
-        self,
-        event: AstrMessageEvent,
-        target_id: str = "",
-        target_type: str = "group",
-        count: int | None = None,
-    ):
-        """把指定群或好友最近的聊天记录合并转发到当前会话（始终检查当前用户的权限）。
-
-        Args:
-            target_id(string): 群号或好友的 QQ 号，留空则随机抽一个群
-            target_type(string): group 为群聊，user 为好友私聊
-            count(number): 消息条数，不填则使用配置的条数
-        """
-        target = str(target_id or "").strip()
-        if target and not is_ref(target):
-            return "失败：target_id 格式不对"
-        try:
-            kind = self._action(target_type, ("group", "user"))
-            limit = int(float(count or 0))
-        except OpError:
-            return "失败：target_type 只能是 group / user"
-        except (TypeError, ValueError, OverflowError):
-            return "失败：count 应为数字"
-        return await self._tool(
-            "chat_log",
-            event,
-            lambda call: self.app.relation.tool_chat_log(call, kind, target, limit),
-        )
+            ),
+            "delete_friend": (
+                "friend_delete",
+                lambda call: relation.tool_delete(call, target),
+            ),
+            "leave_group": ("leave", lambda call: relation.tool_leave(call, target)),
+        }[action]
+        return await self._tool(key, event, task, auth=auth)
 
     @filter.llm_tool(name="get_qq_profile")
     async def get_qq_profile(

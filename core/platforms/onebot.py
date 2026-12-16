@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import re
 import time
 from typing import Any
@@ -587,7 +588,7 @@ class OneBotOps(BaseOps):
             day = clock.local(when).strftime("%Y-%m-%d %H:%M") if when else ""
             message = row.get("message") or {}
             text = message.get("text") if isinstance(message, dict) else message
-            text = str(text or "").replace("&#10;", "\n").replace("&nbsp;", " ")
+            text = html.unescape(str(text or "")).replace("\xa0", " ")
             text = f"【{day} · {row.get('sender_id', '')}】\n{text.strip()}"
             result.append((str(row.get("notice_id") or ""), text))
         return result

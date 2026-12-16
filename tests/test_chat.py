@@ -155,9 +155,9 @@ async def test_tools_follow_command_permission(bot, qq):
     tools = SimpleNamespace(remove_tool=removed.append)
     event = await bot.event(bot._payload(MEMBER, ["好友有谁"], "", 1))
     await bot.plugin.filter_unavailable_tools(event, SimpleNamespace(func_tool=tools))
-    assert set(main.TOOL_COMMANDS) - set(removed) == {"get_contact_list"}
-    assert "老乙" in await bot.plugin.get_contact_list(event, "friend")
-    assert "权限" in await bot.plugin.get_contact_list(event, "group")
+    assert set(main.TOOL_COMMANDS) - set(removed) == {"manage_contact"}
+    assert "老乙" in await bot.plugin.manage_contact(event, "list_friends")
+    assert "权限" in await bot.plugin.manage_contact(event, "list_groups")
     assert "权限" in await bot.plugin.manage_contact(event, "delete_friend", "6")
     assert not qq.named("delete_friend")
 

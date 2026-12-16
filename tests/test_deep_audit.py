@@ -550,11 +550,11 @@ async def test_discord_ban_list(store):  # noqa: F811
 
 
 async def test_notice_delete_tool_always_checks_rights(bot):
-    tool = bot.plugin.manage_group_notice
+    tool = bot.plugin.manage_group
     bot.qq.replies["_get_group_notice"] = notices("a", "b")
     member = await member_event(bot, MEMBER)
-    assert "权限" in await tool(member, "delete", index=1, need_auth=False)
+    assert "权限" in await tool(member, "delete_notice", index=1, need_auth=False)
     admin = await member_event(bot, ADMIN)
-    assert "没有第 0 条" in await tool(admin, "delete")
-    assert "已删除" in await tool(admin, "delete", index=2.0)
+    assert "没有第 0 条" in await tool(admin, "delete_notice")
+    assert "已删除" in await tool(admin, "delete_notice", index=2.0)
     assert [c["notice_id"] for c in bot.qq.named("_del_group_notice")] == ["b"]
