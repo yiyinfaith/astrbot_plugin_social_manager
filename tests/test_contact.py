@@ -267,6 +267,77 @@ async def test_invite_reject_blocks_the_group(bot, qq):
     assert qq.named("set_group_add_request")[0]["approve"] is False
 
 
+async def lists(bot, kind, **body):
+    return await post(bot, "account/blacklist", platform_id="qq", kind=kind, **body)
+
+
+async def test_user_whitelist(bot, qq):
+    result = await lists(bot, "users", white=True, white_list=["700"])
+    assert result["blocked"]["users"]["white"]
+    await friend(bot)
+    assert qq.named("set_friend_add_request")[0]["approve"] is False
+    assert "已自动拒绝：对方不在白名单里" in private(bot)[0]
+    await invite(bot)
+    assert qq.named("set_group_add_request")[0]["approve"] is False
+
+    # 白名单里的人和审批员照常交给人工
+    await lists(bot, "users", white=True, white_list=["700", FRIEND])
+    await friend(bot, flag="fr2")
+    assert not qq.named("set_friend_add_request")
+    mid = bot.remember(BOT, private(bot)[0])
+    await invite(bot, SUPER, flag="in2")
+    assert not qq.named("set_group_add_request")
+    # 拉黑会同时移出白名单；切回黑名单后仍然拒绝
+    await bot.say(SUPER, reply(mid), "/拉黑", group="")
+    store = bot.app.store
+    assert not store.listed("qq", "*user_allow", FRIEND)
+    result = await lists(bot, "users", white=False)
+    assert [x["id"] for x in result["blocked"]["users"]["black_list"]] == [FRIEND]
+    assert [x["id"] for x in result["blocked"]["users"]["white_list"]] == ["700"]
+
+
+async def test_group_whitelist(bot, qq):
+    await lists(bot, "groups", white=True)
+    await invite(bot)
+    assert qq.named("set_group_add_request")[0]["approve"] is False
+    assert "群不在白名单里" in private(bot)[0]
+    await joined(bot)
+    assert qq.named("set_group_leave")
+    assert "群不在白名单里" in private(bot)[0]
+    await lists(bot, "groups", white=True, white_list=["200"])
+    bot.app.contact._seen.clear()
+    await joined(bot)
+    assert not qq.named("set_group_leave")
+
+
+async def test_auto_agreed_invite_survives_user_whitelist(bot, qq):
+    """邀请人在白名单里、进群由别的群管理放行时，不能退群。"""
+    await save(bot, "audit", invite="自动同意")
+    await lists(bot, "users", white=True, white_list=[FRIEND])
+    await invite(bot, gid="200")
+    await joined(bot, "556")
+    assert not qq.named("set_group_leave")
+    bot.app.contact._seen.clear()
+    await joined(bot, "556")
+    assert "拉我进群的人不在白名单里" in private(bot)[0]
+    assert qq.named("set_group_leave")
+
+
+async def test_auditor_invite_survives_group_whitelist(bot, qq):
+    await save(bot, "audit", invite="自动同意")
+    await lists(bot, "groups", white=True)
+    await invite(bot, SUPER, gid="200")
+    assert qq.named("set_group_add_request")[0]["approve"] is True
+    await joined(bot, "556")
+    assert not qq.named("set_group_leave")
+
+
+async def test_bad_list_saves_nothing(bot):
+    result = await lists(bot, "users", white="x", black_list=["1"])
+    assert result["status"] == "error"
+    assert not bot.app.store.listed("qq", "*user", "1")
+
+
 # ---------- 机器人动态 ----------
 
 
@@ -517,8 +588,10 @@ async def test_account_page(bot, qq):
     assert len(qq.calls) == before
     assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
-    saved = await post(bot, "account/blacklist", **scope, kind="groups", users=["900"])
-    assert saved["blocked"]["groups"][0]["id"] == "900"
+    saved = await post(
+        bot, "account/blacklist", **scope, kind="groups", black_list=["900"]
+    )
+    assert saved["blocked"]["groups"]["black_list"][0]["id"] == "900"
     assert (await post(bot, "account/blacklist", **scope, kind="x"))[
         "status"
     ] == "error"

@@ -142,8 +142,10 @@ async def test_stale_page_keeps_new_blacklist_entries(bot):
     assert {x["id"] for x in result["blacklist"]} == {"2", "3", "4"}
     body = {"platform_id": "qq", "kind": "users"}
     await bot.app.store.block("qq", "*user", "8", "x")
-    result = await post(bot, "account/blacklist", **body, users=["9"], before=[])
-    assert {x["id"] for x in result["blocked"]["users"]} == {"8", "9"}
+    result = await post(
+        bot, "account/blacklist", **body, black_list=["9"], before={"black_list": []}
+    )
+    assert {x["id"] for x in result["blocked"]["users"]["black_list"]} == {"8", "9"}
 
 
 async def test_quiet_hours_need_two_different_times(bot):

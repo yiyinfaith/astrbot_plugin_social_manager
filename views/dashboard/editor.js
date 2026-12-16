@@ -1,6 +1,6 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.1";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.1-2";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -34,7 +34,7 @@ const ACCOUNT_TABS = [
   { key: "audit", label: "申请审批", cards: ["audit"] },
   { key: "alert", label: "机器人动态", cards: ["alert"] },
   { key: "inspect", label: "抽查", cards: ["inspect"] },
-  { key: "blocked", label: "黑名单", cards: ["block_users", "block_groups"] },
+  { key: "blocked", label: "黑白名单", cards: ["block_users", "block_groups"] },
 ];
 
 // 「bot管理」里某一个机器人账号
@@ -83,11 +83,11 @@ const CARD_INFO = {
   chat: ["私聊回应", "要不要回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
   chat_guard: ["违禁与刷屏", "命中后不回应这条消息，还可以暂停回应一段时间"],
   chat_perms: ["指令权限", "普通用户在私聊里能用哪些指令"],
-  audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑名单里的始终拒绝"],
+  audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑白名单不放行的始终拒绝"],
   alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
   inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
-  block_users: ["用户黑名单", "名单里的人加机器人好友或拉机器人进群会被拒绝；和各群的进群黑名单是分开的"],
-  block_groups: ["群黑名单", "邀请机器人加入这些群会被拒绝，已经被拉进去的会自动退出"],
+  block_users: ["用户名单", "谁能加机器人好友、拉机器人进群；和各群的进群黑名单是分开的"],
+  block_groups: ["群名单", "机器人能被邀请进哪些群；不放行的会拒绝邀请，直接被拉进去时自动退出"],
   welcome: ["入群欢迎", "新成员进群时发送"],
   leave: ["主动退群", "成员自己退出时发送"],
   kick: ["被踢出群", "成员被管理员移出时发送"],
@@ -106,6 +106,20 @@ const CARD_INFO = {
 
 // 卡片 -> 后端的名单名称
 const BLOCKED = { block_users: "users", block_groups: "groups" };
+
+// 黑白名单切换的说明：[标题, 说明, 名单标题]
+const LIST_MODES = {
+  block_users: {
+    black: ["用户黑名单", "拒绝名单内的人；名单为空时不限制。", "不放行的人"],
+    white: ["用户白名单", "只放行名单内的人和审批员；名单为空时全部拒绝。", "放行的人"],
+    placeholder: "输入账号后按回车，可一次粘贴多个",
+  },
+  block_groups: {
+    black: ["群黑名单", "不进名单内的群；名单为空时不限制。", "不进的群"],
+    white: ["群白名单", "只进名单内的群，审批员邀请的除外；名单为空时全部拒绝。已经在的群不会退出。", "可以进的群"],
+    placeholder: "输入群号后按回车，可一次粘贴多个",
+  },
+};
 
 const clone = (value) => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -165,7 +179,7 @@ export class Editor {
 
   base(name) {
     if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
-    if (BLOCKED[name]) return { own: true, config: this.detail.blocked[BLOCKED[name]].map((x) => x.id) };
+    if (BLOCKED[name]) return { own: true, config: this.lists(this.detail.blocked[BLOCKED[name]]) };
     // 申请是直接处理的，没有要保存的内容
     if (name === "requests") return { own: true, config: null };
     if (name === "bot") {
@@ -179,6 +193,10 @@ export class Editor {
     const section = this.detail.sections[name];
     // 平台默认没有「跟随」的概念，始终可以直接编辑
     return { own: this.isSingle ? section.own : true, config: section.config };
+  }
+
+  lists({ white, black_list, white_list }) {
+    return { white, black_list: black_list.map((x) => x.id), white_list: white_list.map((x) => x.id) };
   }
 
   resetDraft(name) {
@@ -391,7 +409,7 @@ export class Editor {
       }, name, draw);
     } else if (BLOCKED[name]) {
       await this.run(async () => {
-        const { blocked } = await this.api("account/blacklist", { platform_id: this.detail.platform_id, kind: BLOCKED[name], users: draft.config, before: this.base(name).config });
+        const { blocked } = await this.api("account/blacklist", { platform_id: this.detail.platform_id, kind: BLOCKED[name], ...draft.config, before: this.base(name).config });
         this.detail.blocked[BLOCKED[name]] = blocked[BLOCKED[name]];
       }, name, draw);
     } else if (name === "curfew") {
@@ -588,29 +606,61 @@ export class Editor {
     );
   }
 
-  blocked(name, data, update, placeholder) {
-    const info = new Map(this.detail.blocked[BLOCKED[name]].map((x) => [x.id, x.reason]));
-    return row(
-      CARD_INFO[name][0],
-      null,
-      tags(
-        data,
-        (value) => {
-          this.drafts[name].config = value;
-          update();
-        },
-        { label: CARD_INFO[name][0], placeholder, describe: (id) => (info.get(id) ? `${id}：${info.get(id)}` : id) },
+  blocked(name, data, update, redraw) {
+    const mode = data.white ? "white" : "black";
+    const key = `${mode}_list`;
+    const [title, hint, label] = LIST_MODES[name][mode];
+    const info = new Map(this.detail.blocked[BLOCKED[name]][key].map((x) => [x.id, x.reason]));
+    return [
+      row(
+        title,
+        hint,
+        h(
+          "div",
+          { class: "segmented", role: "group", "aria-label": `${CARD_INFO[name][0]}的类型` },
+          [
+            [false, "黑名单"],
+            [true, "白名单"],
+          ].map(([white, text]) =>
+            h(
+              "button",
+              {
+                type: "button",
+                class: data.white === white ? "active" : "",
+                "aria-pressed": String(data.white === white),
+                onclick: () => {
+                  if (data.white === white) return;
+                  data.white = white;
+                  redraw();
+                },
+              },
+              text,
+            ),
+          ),
+        ),
       ),
-      { stack: true },
-    );
+      row(
+        label,
+        null,
+        tags(
+          data[key],
+          (value) => {
+            data[key] = value;
+            update();
+          },
+          { label: title, placeholder: LIST_MODES[name].placeholder, describe: (id) => (info.get(id) ? `${id}：${info.get(id)}` : id) },
+        ),
+        { stack: true },
+      ),
+    ];
   }
 
-  body_block_users(data, set, update) {
-    return this.blocked("block_users", data, update, "输入账号后按回车，可一次粘贴多个");
+  body_block_users(data, set, update, redraw) {
+    return this.blocked("block_users", data, update, redraw);
   }
 
-  body_block_groups(data, set, update) {
-    return this.blocked("block_groups", data, update, "输入群号后按回车，可一次粘贴多个");
+  body_block_groups(data, set, update, redraw) {
+    return this.blocked("block_groups", data, update, redraw);
   }
 
   body_audit(data, set) {

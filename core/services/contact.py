@@ -13,7 +13,7 @@ from astrbot.api.message_components import Plain
 from .. import args
 from ..platforms.base import BaseOps, Ctx, GroupEvent, OpError, Unreachable, brief
 from ..schema import AUTO_AGREE, AUTO_REJECT, IGNORE
-from ..store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE
+from ..store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, WHITE_SCOPES
 from .join import FILTERED, NOTICE_HEAD
 
 if TYPE_CHECKING:
@@ -47,6 +47,8 @@ class ContactService:
         self.app = app
         self._seen: dict[tuple[str, ...], float] = {}
         self._trusted: dict[tuple[str, str], float] = {}
+        # 自动同意的群邀请，邀请人已经按名单查过
+        self._vetted: dict[tuple[str, str], float] = {}
         self._handling: set[tuple[str, str]] = set()
         self._polled = time.monotonic() - POLL_SECONDS + FIRST_POLL
 
@@ -64,6 +66,25 @@ class ContactService:
         """审批员；超管始终是。"""
         audit = self.app.store.peek(pid, "", "audit")
         return uid in audit["users"] or uid in self.app.superusers()
+
+    def _denied(self, pid: str, uid: str, gid: str = "") -> str:
+        """按黑白名单该拒绝的原因，没有则返回空。审批员不受白名单限制。"""
+        store = self.app.store
+        white = store.peek(pid, "", "access")
+        for key, scope, value, who in (
+            ("users", USER_SCOPE, uid, "对方"),
+            ("groups", GROUP_SCOPE, gid, "群"),
+        ):
+            if not value:
+                continue
+            if not white[key]:
+                if store.listed(pid, scope, value):
+                    return f"{who}在黑名单里"
+            elif not store.listed(
+                pid, WHITE_SCOPES[scope], value
+            ) and not self.is_auditor(pid, uid):
+                return f"{who}不在白名单里"
+        return ""
 
     def _first(self, *key: str) -> bool:
         """协议端会重复上报同一事件。"""
@@ -112,11 +133,7 @@ class ContactService:
             return
         friend = event.kind == "friend"
         mode = store.peek(pid, "", "audit")[event.kind]
-        reason = ""
-        if store.listed(pid, USER_SCOPE, event.user_id):
-            reason = "对方在黑名单里"
-        elif not friend and store.listed(pid, GROUP_SCOPE, ctx.group_id):
-            reason = "群在黑名单里"
+        reason = self._denied(pid, event.user_id, "" if friend else ctx.group_id)
         if not reason and mode == IGNORE:
             return
         nickname = event.nickname or (await ops.user_level(ctx, event.user_id))[0]
@@ -144,6 +161,9 @@ class ContactService:
             approve = True
         if approve is not None:
             verb = "同意" if approve else "拒绝"
+            if approve and not friend:
+                # 进群事件里的操作者可能是放行的群管理，不一定是邀请人
+                self._vetted[(pid, ctx.group_id)] = time.monotonic()
             try:
                 await ops.handle_contact(ctx, request, approve, "")
                 lines.append(f"已自动{verb}" + (f"：{reason}" if reason else ""))
@@ -292,16 +312,15 @@ class ContactService:
                 await store.forget_request(pid, row["flag"])
 
     def _wanted(self, pid: str, event: GroupEvent) -> bool:
-        """本来就不会交给人工的不列出来：设成不处理或自动拒绝的、没开审核的、黑名单里的。"""
+        """本来就不会交给人工的不列出来：设成不处理或自动拒绝的、没开审核的、名单不放行的。"""
         store, gid = self.app.store, event.ctx.group_id
         if event.kind == "request":
             return store.peek(pid, gid, "join")["switch"] and not store.is_blocked(
                 pid, gid, event.user_id
             )
-        return (
-            store.peek(pid, "", "audit")[event.kind] not in (AUTO_REJECT, IGNORE)
-            and not store.listed(pid, USER_SCOPE, event.user_id)
-            and not store.listed(pid, GROUP_SCOPE, gid)
+        mode = store.peek(pid, "", "audit")[event.kind]
+        return mode not in (AUTO_REJECT, IGNORE) and not self._denied(
+            pid, event.user_id, gid if event.kind == "invite" else ""
         )
 
     async def sync(self, ops: BaseOps, limit: float = SYNC_TIMEOUT) -> None:
@@ -423,7 +442,7 @@ class ContactService:
         )
         if block:
             # 先拉黑：申请可能已经失效，但「以后都拒绝」仍然有效
-            await store.block(pid, scope, value, text or "审批时拉黑")
+            await store.ban(pid, scope, value, text or "审批时拉黑")
         elif approve:
             await store.unblock(pid, scope, value)
             if not friend:
@@ -586,10 +605,10 @@ class ContactService:
         store, pid, uid = self.app.store, event.ctx.platform_id, event.operator_id
         done = []
         if data["block_group"]:
-            await store.block(pid, GROUP_SCOPE, event.ctx.group_id, "把机器人移出了群")
+            await store.ban(pid, GROUP_SCOPE, event.ctx.group_id, "把机器人移出了群")
             done.append("这个群")
         if data["block_user"] and by and not self.is_auditor(pid, uid):
-            await store.block(pid, USER_SCOPE, uid, f"把机器人移出了 {group}")
+            await store.ban(pid, USER_SCOPE, uid, f"把机器人移出了 {group}")
             done.append("操作者")
         text = f"我被 {by or '管理员'} 移出了 {group}"
         return text + (f"\n已拉黑{'和'.join(done)}" if done else "")
@@ -606,24 +625,27 @@ class ContactService:
         ctx, pid = event.ctx, event.ctx.platform_id
         text = f"{by} 把我拉进了 {group}" if by else f"我加入了 {group}"
         approved = self._trusted.pop((pid, ctx.group_id), None)
+        vetted = self._vetted.pop((pid, ctx.group_id), None)
         if approved is not None and time.monotonic() - approved < TRUST_SECONDS:
             return text, True
         if by and self.is_auditor(pid, event.operator_id):
             return text, True
-        if not (reason := await self._refusal(ops, event, data)):
+        known = vetted is not None and time.monotonic() - vetted < TRUST_SECONDS
+        if not (reason := await self._refusal(ops, event, data, known)):
             return text, True
         await self._say(ops, ctx, data, f"{reason}，我先退群了")
         return f"{text}\n{reason}，{await self._leave(ops, ctx)}", False
 
     async def _refusal(
-        self, ops: BaseOps, event: GroupEvent, data: dict[str, Any]
+        self, ops: BaseOps, event: GroupEvent, data: dict[str, Any], known: bool
     ) -> str:
         """不该留在这个群的原因，没有则返回空。查询失败时宁可留下。"""
-        ctx, store = event.ctx, self.app.store
-        if store.listed(ctx.platform_id, GROUP_SCOPE, ctx.group_id):
-            return "这个群在黑名单里"
-        if store.listed(ctx.platform_id, USER_SCOPE, event.operator_id):
-            return "拉我进群的人在黑名单里"
+        ctx = event.ctx
+        by = "" if event.operator_id == ctx.self_id else event.operator_id
+        if not known and (reason := self._denied(ctx.platform_id, by, ctx.group_id)):
+            if reason.startswith("群"):
+                return f"这个{reason}"
+            return reason.replace("对方", "拉我进群的人")
         if data["min_size"] or data["max_size"]:
             count = (await ops.group_info(ctx)).get("member_count")
             if count and count < data["min_size"]:

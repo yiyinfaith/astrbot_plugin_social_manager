@@ -70,6 +70,7 @@ async def test_bootstrap_groups_and_detail(bot):
     assert set(detail["sections"]) == set(meta["sections"]) - {
         "audit",
         "alert",
+        "access",
         "inspect",
         "persona",
         "chat",

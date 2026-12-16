@@ -217,6 +217,11 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "new_group": _b(False, "自动抽查新群"),
         "delay": _i(30, 0, 3600, "新群抽查延迟"),
     },
+    # 加好友、拉机器人进群按哪种名单判断，关着是黑名单
+    "access": {
+        "users": _b(False, "用户白名单"),
+        "groups": _b(False, "群白名单"),
+    },
     "persona": {
         "sync": _b(False, "切换人格时同步资料"),
         "looks": Field("looks", {}, "人格的昵称和头像"),
@@ -224,7 +229,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
 }
 
 # 只在平台一级保存的分区
-ACCOUNT_SECTIONS = ("audit", "alert", "inspect", "persona")
+ACCOUNT_SECTIONS = ("audit", "alert", "inspect", "access", "persona")
 CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms")
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
@@ -246,6 +251,7 @@ SECTION_LABELS = {
     "audit": "申请审批",
     "alert": "机器人动态",
     "inspect": "抽查聊天记录",
+    "access": "黑白名单",
     "persona": "人格资料",
 }
 

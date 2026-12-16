@@ -18,6 +18,8 @@ from .schema import ACCOUNT_SECTIONS, SECTIONS, clean_section, default_section
 DEFAULT_SCOPE = ""
 # 加好友、拉机器人进群用的黑名单，和各群的进群黑名单存在同一张表；群号不会以 * 开头
 USER_SCOPE, GROUP_SCOPE = "*user", "*group"
+# 对应的白名单。和黑名单分开存，切换时拉黑过的人不会变成放行的
+WHITE_SCOPES = {USER_SCOPE: "*user_allow", GROUP_SCOPE: "*group_allow"}
 # 好友申请和群邀请不属于任何一个已加入的群
 CONTACT_SCOPE = "*contact"
 # 每个私聊的单独设置和群设置存在同一张表，用前缀区分
@@ -387,6 +389,11 @@ class Store:
 
     def listed(self, pid: str, scope: str, value: str) -> bool:
         return value in self._blacklist.get((pid, scope), {})
+
+    async def ban(self, pid: str, scope: str, value: str, reason: str) -> None:
+        """以后拒绝这个人或群：加进黑名单，并从白名单移除。"""
+        await self.block(pid, scope, value, reason)
+        await self.unblock(pid, WHITE_SCOPES[scope], value)
 
     async def block(self, pid: str, scope: str, uid: str, reason: str = "") -> bool:
         entries = self._blacklist.setdefault((pid, scope), {})

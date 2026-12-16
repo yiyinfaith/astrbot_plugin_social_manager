@@ -36,7 +36,14 @@ from .schema import (
     default_section,
     section_images,
 )
-from .store import AT_PROMPT, CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, chat_scope
+from .store import (
+    AT_PROMPT,
+    CONTACT_SCOPE,
+    GROUP_SCOPE,
+    USER_SCOPE,
+    WHITE_SCOPES,
+    chat_scope,
+)
 
 if TYPE_CHECKING:
     from .app import App
@@ -45,7 +52,7 @@ PLATFORM_TIMEOUT = 15
 UPLOAD_TIMEOUT = 60
 REQUEST_CAPS = ("join_request", "contact_request")
 GREET_SECTIONS = ("welcome", "leave", "kick")
-# 加好友、拉机器人进群用的两份黑名单
+# 加好友、拉机器人进群用的两份名单，各有黑名单和白名单
 ACCOUNT_LISTS = {"users": USER_SCOPE, "groups": GROUP_SCOPE}
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
@@ -75,7 +82,7 @@ class WebApi:
             ("chat/resume", self.resume_chat, "POST", "恢复回应"),
             ("chat/delete", self.delete_chat, "POST", "删除私聊数据"),
             ("account", self.account, "POST", "申请审批、机器人动态等账号设置"),
-            ("account/blacklist", self.account_blacklist, "POST", "保存申请黑名单"),
+            ("account/blacklist", self.account_blacklist, "POST", "保存申请黑白名单"),
             ("account/request", self.account_request, "POST", "处理一条申请"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
@@ -473,12 +480,19 @@ class WebApi:
             raise OpError("平台没有运行")
         return pid, ops
 
-    def _blocked(self, pid: str) -> dict[str, list[dict[str, Any]]]:
+    def _blocked(self, pid: str) -> dict[str, dict[str, Any]]:
+        store = self.app.store
+        white = store.peek(pid, "", "access")
+
+        def rows(scope: str) -> list[dict[str, Any]]:
+            return [{"id": x, **i} for x, i in store.blacklist(pid, scope).items()]
+
         return {
-            kind: [
-                {"id": value, **info}
-                for value, info in self.app.store.blacklist(pid, scope).items()
-            ]
+            kind: {
+                "white": white[kind],
+                "black_list": rows(scope),
+                "white_list": rows(WHITE_SCOPES[scope]),
+            }
             for kind, scope in ACCOUNT_LISTS.items()
         }
 
@@ -525,8 +539,8 @@ class WebApi:
                     "default": None,
                 }
                 for name in ACCOUNT_SECTIONS
-                # 人格资料在「bot管理」里设置
-                if name != "persona"
+                # 人格资料在「bot管理」里设置，名单的切换随 blocked 返回
+                if name not in ("persona", "access")
             },
             "blocked": self._blocked(pid),
             "caps": self._caps(ops, ""),
@@ -534,18 +548,31 @@ class WebApi:
 
     async def account_blacklist(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
-        scope = ACCOUNT_LISTS.get(str(body.get("kind") or ""))
+        kind = str(body.get("kind") or "")
+        scope = ACCOUNT_LISTS.get(kind)
         if scope is None:
-            raise ConfigError("未知的黑名单")
-        # 这两份名单只用来判断申请，没有平台侧的封禁需要解除，所以不传 ops
-        await self.app.join.replace_blacklist(
-            None,
-            pid,
-            scope,
-            self._ids(body.get("users")),
-            "页面添加",
-            self._before(body),
+            raise ConfigError("未知的名单")
+        white = body.get("white", False)
+        # 先把内容都检查一遍，免得只保存了一半
+        access = clean_section(
+            "access", {**self.app.store.section(pid, "", "access"), kind: white}
         )
+        changes = []
+        for key, target in (
+            ("black_list", scope),
+            ("white_list", WHITE_SCOPES[scope]),
+        ):
+            if key in body:
+                seen = body.get("before")
+                before = seen.get(key) if isinstance(seen, dict) else None
+                before = self._before({"before": before})
+                changes.append((target, self._ids(body[key]), before))
+        for target, wanted, before in changes:
+            # 只用来判断申请，没有平台侧的封禁需要解除，所以不传 ops
+            await self.app.join.replace_blacklist(
+                None, pid, target, wanted, "页面添加", before
+            )
+        await self.app.store.save_section(pid, "", "access", access)
         return {"blocked": self._blocked(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:
