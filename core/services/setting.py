@@ -53,7 +53,7 @@ class SettingService:
         subtitle = f"{scope}｜在群里发送，{f'加上「{prefix}」或' if prefix else '需要'} @ 机器人"
         footer = (
             "<参数> 必填，[参数] 可选｜@群友 可以用引用消息代替"
-            "｜申请审批、好友与群的指令也能私聊用"
+            "｜申请审批、好友与群、bot管理的指令也能私聊用"
         )
         if caps is not None and len(caps) < 3:
             footer = "当前平台没有开放群管理接口，大部分指令用不了"

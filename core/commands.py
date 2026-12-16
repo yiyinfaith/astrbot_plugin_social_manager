@@ -25,6 +25,8 @@ class Command:
     private: bool = False
     # 参数中的「@群友」可以用引用消息代替
     quote: bool = False
+    # 对自己使用时不受权限限制，改由处理函数检查
+    own_free: bool = False
 
     @property
     def takes_users(self) -> bool:
@@ -281,7 +283,7 @@ COMMANDS: dict[str, Command] = {
         _C(
             "file_upload",
             "上传群文件",
-            "群文件",
+            "群文件与相册",
             "[文件夹/]<文件名>",
             "引用文件、图片或视频，传到群文件",
             caps=("files",),
@@ -291,7 +293,7 @@ COMMANDS: dict[str, Command] = {
         _C(
             "file_delete",
             "删除群文件",
-            "群文件",
+            "群文件与相册",
             "<名称或序号>",
             "删除文件或文件夹，文件夹里的写 文件夹/文件",
             caps=("files",),
@@ -300,11 +302,21 @@ COMMANDS: dict[str, Command] = {
         _C(
             "file_view",
             "查看群文件",
-            "群文件",
+            "群文件与相册",
             "[名称或序号]",
             "查看目录或文件详情",
             caps=("files",),
             perm="view_group_file",
+            bot="member",
+        ),
+        _C(
+            "album_upload",
+            "上传群相册",
+            "群文件与相册",
+            "[相册名] [条数]",
+            "引用图片或文字上传；写条数则把引用的和前面的消息拼成截图",
+            caps=("album",),
+            perm="upload_group_album",
             bot="member",
         ),
         # 宵禁
@@ -360,6 +372,20 @@ COMMANDS: dict[str, Command] = {
             private=True,
         ),
         # 好友与群
+        _C(
+            "profile",
+            "盒",
+            "好友与群",
+            "[QQ号|@群友]",
+            "查看 QQ 资料卡片；不写则查自己",
+            ("开盒",),
+            caps=("profile",),
+            perm="get_qq_profile",
+            bot="member",
+            private=True,
+            quote=True,
+            own_free=True,
+        ),
         _C(
             "group_list",
             "群列表",
@@ -434,6 +460,72 @@ COMMANDS: dict[str, Command] = {
             "转发最近的聊天记录；不写则随机抽一个群",
             caps=("chat_log",),
             perm="get_msg_history",
+            bot="member",
+            private=True,
+        ),
+        # bot管理
+        _C(
+            "bot_avatar",
+            "设置头像",
+            "bot管理",
+            "<图片>",
+            "附上图片，或引用一张图片",
+            caps=("bot_avatar",),
+            perm="set_bot_profile",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "bot_name",
+            "设置昵称",
+            "bot管理",
+            "[昵称]",
+            "不写则用当前人格的名字",
+            caps=("bot_name",),
+            perm="set_bot_profile",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "bot_signature",
+            "设置签名",
+            "bot管理",
+            "<签名>",
+            "修改机器人的签名；Telegram 为简介",
+            caps=("bot_signature",),
+            perm="set_bot_profile",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "bot_status",
+            "设置状态",
+            "bot管理",
+            "[状态]",
+            "如 忙碌、听歌中；不写则列出能用的状态",
+            caps=("bot_status",),
+            perm="set_bot_profile",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "persona",
+            "切换人格",
+            "bot管理",
+            "[人格名]",
+            "切换当前会话的人格，可以同步机器人的昵称和头像",
+            perm="switch_persona",
+            bot="member",
+            private=True,
+        ),
+        _C(
+            "persona_list",
+            "人格列表",
+            "bot管理",
+            "[人格名]",
+            "查看全部人格；写人格名则看完整设定",
+            ("查看人格列表",),
+            perm="switch_persona",
             bot="member",
             private=True,
         ),

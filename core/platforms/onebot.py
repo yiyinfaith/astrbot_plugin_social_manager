@@ -29,6 +29,7 @@ from .base import (
     Member,
     OpError,
     Unreachable,
+    Unsupported,
     brief,
     is_id,
     read_media,
@@ -38,6 +39,58 @@ from .base import (
 # 一次最多读取的可疑好友申请
 MAX_DOUBT = 50
 REMARK_DELAY = 2
+# 往前找文字消息时最多翻几页
+HISTORY_PAGES = 5
+
+# 在线状态 -> (status, ext_status)
+STATUSES: dict[str, tuple[int, int]] = {
+    "在线": (10, 0),
+    "Q我吧": (60, 0),
+    "离开": (30, 0),
+    "忙碌": (50, 0),
+    "请勿打扰": (70, 0),
+    "隐身": (40, 0),
+    "听歌中": (10, 1028),
+    "春日限定": (10, 2037),
+    "一起元梦": (10, 2025),
+    "求星搭子": (10, 2026),
+    "被掏空": (10, 2014),
+    "今日天气": (10, 1030),
+    "我crush了": (10, 2019),
+    "爱你": (10, 2006),
+    "恋爱中": (10, 1051),
+    "好运锦鲤": (10, 1071),
+    "水逆退散": (10, 1201),
+    "嗨到飞起": (10, 1056),
+    "元气满满": (10, 1058),
+    "宝宝认证": (10, 1070),
+    "一言难尽": (10, 1063),
+    "难得糊涂": (10, 2001),
+    "emo中": (10, 1401),
+    "我太难了": (10, 1062),
+    "我想开了": (10, 2013),
+    "我没事": (10, 1052),
+    "想静静": (10, 1061),
+    "悠哉哉": (10, 1059),
+    "去旅行": (10, 2015),
+    "信号弱": (10, 1011),
+    "出去浪": (10, 2003),
+    "肝作业": (10, 2012),
+    "学习中": (10, 1018),
+    "搬砖中": (10, 2023),
+    "摸鱼中": (10, 1300),
+    "无聊中": (10, 1060),
+    "timi中": (10, 1027),
+    "睡觉中": (10, 1016),
+    "熬夜中": (10, 1032),
+    "追剧中": (10, 1021),
+    "有亿点冷": (10, 2050),
+    "一月你好": (10, 2053),
+    "我的电量": (10, 1000),
+}
+# 带文字的自定义状态
+CUSTOM_STATUS = 2000
+BATTERY_STATUS = 1000
 
 
 def _items(data: Any, *keys: str) -> list[dict]:
@@ -52,6 +105,7 @@ class OneBotOps(BaseOps):
     caps = PLATFORM_CAPS["aiocqhttp"]
     inline_events = True
     strict_bot_role = True
+    statuses = tuple(STATUSES)
 
     # ---------- 调用 ----------
 
@@ -89,6 +143,30 @@ class OneBotOps(BaseOps):
         except Exception as exc:
             logger.debug("[社交] OneBot %s 调用失败", action, exc_info=True)
             raise Unreachable(f"协议端没有响应（{type(exc).__name__}）") from exc
+
+    async def _first(
+        self, ctx: Ctx, *options: tuple[str, dict[str, Any]]
+    ) -> tuple[str, Any]:
+        """依次尝试各协议端的写法，返回 (用上的接口, 结果)。
+
+        只有明确是「没有这个接口」才换下一种，避免重复执行。
+        """
+        for index, (action, params) in enumerate(options, 1):
+            try:
+                return action, await self.call(ctx, action, **params)
+            except OpError as exc:
+                info = getattr(exc.__cause__, "result", None)
+                code = info.get("retcode") if isinstance(info, dict) else None
+                missing = to_int(code) == 1404 or re.search(
+                    r"unknown action|不支持的?\s*(api|接口|动作)|^(action )?(not supported|unsupported action)",
+                    str(exc),
+                    re.I,
+                )
+                if not missing:
+                    raise
+                if index == len(options):
+                    raise Unsupported("这个操作，协议端没有提供接口") from exc
+        raise Unsupported()
 
     @staticmethod
     def _gid(ctx: Ctx) -> int:
@@ -232,6 +310,24 @@ class OneBotOps(BaseOps):
             "member_count": info.get("member_count") or known["member_count"],
         }
 
+    async def group_detail(self, ctx: Ctx) -> dict[str, Any]:
+        info = await self.call(
+            ctx, "get_group_info", group_id=self._gid(ctx), no_cache=True
+        )
+        info = info if isinstance(info, dict) else {}
+        created = to_int(info.get("group_create_time"))
+        return {
+            **await super().group_info(ctx),
+            "name": str(info.get("group_name") or ""),
+            "member_count": info.get("member_count"),
+            "max_member_count": info.get("max_member_count"),
+            "create_time": f"{clock.local(created):%Y-%m-%d}" if created else "",
+            "description": brief(
+                info.get("group_description") or info.get("group_memo"), 300
+            ),
+            "whole_ban": bool(info.get("group_all_shut")),
+        }
+
     @staticmethod
     def _member(row: dict[str, Any]) -> Member:
         level = str(row.get("level") or "").strip()
@@ -243,6 +339,7 @@ class OneBotOps(BaseOps):
             level=int(level) if is_id(level) else None,
             join_time=to_int(row.get("join_time")),
             last_sent=to_int(row.get("last_sent_time")),
+            title=str(row.get("title") or ""),
         )
 
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
@@ -602,8 +699,8 @@ class OneBotOps(BaseOps):
     async def leave(self, ctx: Ctx) -> None:
         await self.call(ctx, "set_group_leave", group_id=self._gid(ctx))
 
-    def avatar(self, uid: str) -> str:
-        return f"https://q1.qlogo.cn/g?b=qq&nk={uid}&s=100" if is_id(uid) else ""
+    def avatar(self, uid: str, size: int = 100) -> str:
+        return f"https://q1.qlogo.cn/g?b=qq&nk={uid}&s={size}" if is_id(uid) else ""
 
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
         if ctx.self_id:
@@ -671,26 +768,18 @@ class OneBotOps(BaseOps):
         return True
 
     async def _send_packet(self, ctx: Ctx, command: str, data: str) -> str:
-        """发送原始封包。只有明确是「没有这个接口」才换下一种写法，避免重复发送。"""
-        for action, params in (
-            ("send_packet", {"cmd": command, "data": data, "rsp": True}),
-            ("send_pb", {"cmd": command, "hex": data}),
-        ):
-            try:
-                result = await self.call(ctx, action, **params)
-            except OpError as exc:
-                failed = exc.__cause__
-                info = getattr(failed, "result", None)
-                code = info.get("retcode") if isinstance(info, dict) else None
-                if to_int(code) == 1404 or re.search(
-                    r"not support|unsupported|unknown action|不支持", str(exc), re.I
-                ):
-                    continue
-                raise
-            if isinstance(result, dict):
-                result = result.get("hex") or result.get("data") or ""
-            return result if isinstance(result, str) else ""
-        raise OpError("协议端不支持发送原始封包，没法主动加好友")
+        """发送原始封包。"""
+        try:
+            _, result = await self._first(
+                ctx,
+                ("send_packet", {"cmd": command, "data": data, "rsp": True}),
+                ("send_pb", {"cmd": command, "hex": data}),
+            )
+        except Unsupported:
+            raise OpError("协议端不支持发送原始封包，没法主动加好友") from None
+        if isinstance(result, dict):
+            result = result.get("hex") or result.get("data") or ""
+        return result if isinstance(result, str) else ""
 
     async def handle_contact(
         self, ctx: Ctx, request: dict[str, Any], approve: bool, text: str
@@ -741,15 +830,14 @@ class OneBotOps(BaseOps):
             ctx, to_user, "msg", message=[{"type": "contact", "data": data}]
         )
 
-    async def _send_to(self, ctx: Ctx, to_user: str, what: str, **params: Any) -> None:
+    async def _send_to(self, ctx: Ctx, to_user: str, what: str, **params: Any) -> Any:
         if to_user:
-            await self.call(
+            return await self.call(
                 ctx, f"send_private_{what}", user_id=self._uid(to_user), **params
             )
-        else:
-            await self.call(
-                ctx, f"send_group_{what}", group_id=self._gid(ctx), **params
-            )
+        return await self.call(
+            ctx, f"send_group_{what}", group_id=self._gid(ctx), **params
+        )
 
     async def chat_log(
         self, ctx: Ctx, kind: str, target: str, count: int
@@ -895,6 +983,253 @@ class OneBotOps(BaseOps):
     async def delete_folder(self, ctx: Ctx, folder_id: str) -> None:
         await self.call(
             ctx, "delete_group_folder", group_id=self._gid(ctx), folder_id=folder_id
+        )
+
+    # ---------- 群相册 ----------
+
+    async def albums(self, ctx: Ctx) -> list[dict[str, Any]]:
+        params: dict[str, Any] = {"group_id": self._gid(ctx)}
+        _, data = await self._first(
+            ctx, ("get_group_album_list", params), ("get_qun_album_list", params)
+        )
+        rows = _items(data, "album_list", "list", "data")
+        # 有的协议端一次只给一页
+        for _ in range(20):
+            if not isinstance(data, dict) or not data.get("has_more"):
+                break
+            data = await self.call(
+                ctx,
+                "get_qun_album_list",
+                **params,
+                attach_info=data.get("attach_info") or "",
+            )
+            rows += _items(data, "album_list", "list", "data")
+        result: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            album_id = str(row.get("album_id") or row.get("id") or "")
+            if album_id:
+                result[album_id] = {
+                    "id": album_id,
+                    "name": str(row.get("name") or row.get("album_name") or ""),
+                    "count": row.get("picNum") or row.get("upload_number"),
+                }
+        return list(result.values())
+
+    async def upload_album(self, ctx: Ctx, album: dict[str, Any], data: bytes) -> None:
+        image = f"base64://{base64.b64encode(data).decode()}"
+        target = {"group_id": self._gid(ctx), "album_id": album["id"]}
+        await self._first(
+            ctx,
+            (
+                "upload_image_to_qun_album",
+                {**target, "album_name": album["name"] or album["id"], "file": image},
+            ),
+            ("upload_group_album", {**target, "files": [image]}),
+        )
+
+    async def messages_until(
+        self, ctx: Ctx, message_id: str, count: int
+    ) -> list[tuple[str, str]]:
+        rows: dict[str, dict[str, Any]] = {}
+        names: dict[str, str] = {}
+        found: list[tuple[str, str]] = []
+
+        async def read(**params: Any) -> list[dict[str, Any]]:
+            """读一页并入已有的消息，返回新的那些，旧的在前。"""
+            nonlocal found
+            data = await self.call(
+                ctx, "get_group_msg_history", group_id=self._gid(ctx), **params
+            )
+            page = _items(data, "messages")
+            if page and to_int(page[0].get("time")) > to_int(page[-1].get("time")):
+                page.reverse()
+            fresh = [x for x in page if str(x.get("message_id")) not in rows]
+            merged = {str(x.get("message_id")): x for x in [*fresh, *rows.values()]}
+            rows.clear()
+            rows.update(sorted(merged.items(), key=lambda x: to_int(x[1].get("time"))))
+            found = await self._texts(
+                ctx, list(rows.values()), message_id, count, names
+            )
+            return fresh
+
+        cursor = to_int(message_id)
+        # 协议端逐条解析消息，一次要得多会很慢；多要一些用来跳过图片
+        size = count + 10
+        for _ in range(HISTORY_PAGES):
+            # 翻页参数名各协议端不同，见 history
+            try:
+                fresh = await read(
+                    count=size,
+                    message_id=cursor,
+                    message_seq=cursor,
+                    reverseOrder=True,
+                    reverse_order=True,
+                )
+            except Unreachable:
+                raise
+            except OpError:
+                break
+            if len(found) >= count:
+                return found
+            # 每页都含开头那条，比要的还少说明没有更早的了
+            if len(fresh) < size - 1 or message_id not in rows:
+                break
+            cursor = to_int(fresh[0].get("message_id"))
+        if message_id in rows and next(reversed(rows)) == message_id:
+            return found
+        # 不支持从指定消息往前翻的，从最新的消息里找
+        for size in (100, 1000, 5000):
+            if len(found) >= count:
+                break
+            await read(count=size)
+            if len(rows) < size:
+                # 已经没有更早的了
+                break
+        return found
+
+    async def _texts(
+        self,
+        ctx: Ctx,
+        rows: list[dict[str, Any]],
+        message_id: str,
+        count: int,
+        names: dict[str, str],
+    ) -> list[tuple[str, str]]:
+        ids = [str(row.get("message_id")) for row in rows]
+        if message_id not in ids:
+            return []
+        result: list[tuple[str, str]] = []
+        for row in reversed(rows[: ids.index(message_id) + 1]):
+            message = row.get("message")
+            for seg in message if isinstance(message, list) else []:
+                if not isinstance(seg, dict) or seg.get("type") != "at":
+                    continue
+                data = seg.get("data") or {}
+                qq = str(data.get("qq") or "")
+                if is_id(qq) and not data.get("name") and qq not in names:
+                    who = await self.member(ctx, qq)
+                    names[qq] = who.name if who else qq
+            if text := self._words(message, names):
+                uid = row.get("user_id") or (row.get("sender") or {}).get("user_id")
+                result.append((str(uid or ""), text))
+            if len(result) >= count:
+                break
+        return result[::-1]
+
+    @staticmethod
+    def _words(message: Any, names: dict[str, str]) -> str:
+        """消息里的文字，图片等不算。"""
+        if isinstance(message, str):
+            return re.sub(r"\[CQ:[^\]]*\]", "", message).strip()
+        parts = []
+        for seg in message or []:
+            kind = seg.get("type") if isinstance(seg, dict) else ""
+            data = (seg.get("data") or {}) if kind else {}
+            if kind == "text":
+                parts.append(str(data.get("text") or ""))
+            elif kind == "at":
+                qq = str(data.get("qq") or "")
+                name = "全体成员" if qq == "all" else names.get(qq, qq)
+                parts.append(f"@{data.get('name') or name} ")
+            elif kind == "file":
+                parts.append(f"[文件: {data.get('name') or data.get('file') or ''}]")
+        return "".join(parts).strip()
+
+    # ---------- 资料 ----------
+
+    async def profile(self, ctx: Ctx, uid: str) -> tuple[dict, dict]:
+        user_id = self._uid(uid)
+        stranger = await self.call(
+            ctx, "get_stranger_info", user_id=user_id, no_cache=True
+        )
+        member = None
+        if ctx.group_id:
+            try:
+                member = await self.call(
+                    ctx,
+                    "get_group_member_info",
+                    group_id=self._gid(ctx),
+                    user_id=user_id,
+                    no_cache=True,
+                )
+            except OpError:
+                # 已经不在群里
+                pass
+        return (
+            stranger if isinstance(stranger, dict) else {},
+            member if isinstance(member, dict) else {},
+        )
+
+    async def send_image(self, ctx: Ctx, to_user: str, data: bytes) -> str:
+        image = f"base64://{base64.b64encode(data).decode()}"
+        result = await self._send_to(
+            ctx, to_user, "msg", message=[{"type": "image", "data": {"file": image}}]
+        )
+        return str((result if isinstance(result, dict) else {}).get("message_id") or "")
+
+    async def bots(self) -> list[dict[str, str]]:
+        return list(
+            await asyncio.gather(
+                *(
+                    self.bot_info(Ctx(self.platform_id, "", "", self_id))
+                    for self_id in self.connected_ids()
+                )
+            )
+        )
+
+    async def bot_info(self, ctx: Ctx) -> dict[str, str]:
+        uid = self._self_id(ctx)
+        try:
+            info = await self.call(
+                ctx, "get_stranger_info", user_id=self._uid(uid), no_cache=True
+            )
+        except OpError:
+            info = None
+        info = info if isinstance(info, dict) else {}
+        status = info.get("status")
+        ext = info.get("ext_status", info.get("extStatus"))
+        if not isinstance(status, int) or ext is None:
+            try:
+                data = await self.call(ctx, "nc_get_user_status", user_id=int(uid))
+            except (OpError, ValueError):
+                data = None
+            data = data if isinstance(data, dict) else {}
+            status, ext = data.get("status"), data.get("ext_status")
+        return {
+            "id": uid,
+            "name": str(info.get("nickname") or info.get("nick") or ""),
+            # 头像地址不变，加上时间才不会一直看到换之前的
+            "avatar": f"{self.avatar(uid, 640)}&t={int(time.time())}",
+            "signature": str(info.get("long_nick") or info.get("longNick") or ""),
+            "status": self._status_name(
+                to_int(status), to_int(ext), str(info.get("customStatusDescInfo") or "")
+            ),
+        }
+
+    @staticmethod
+    def _status_name(status: int, ext: int, custom: str) -> str:
+        if ext == CUSTOM_STATUS:
+            return f"自定义：{custom}" if custom else "自定义"
+        return next((k for k, v in STATUSES.items() if v == (status, ext)), "")
+
+    async def set_bot_name(self, ctx: Ctx, name: str) -> None:
+        await self.call(ctx, "set_qq_profile", nickname=name)
+
+    async def set_bot_avatar(self, ctx: Ctx, data: bytes) -> None:
+        image = f"base64://{base64.b64encode(data).decode()}"
+        await self.call(ctx, "set_qq_avatar", file=image)
+
+    async def set_bot_signature(self, ctx: Ctx, text: str) -> None:
+        await self.call(ctx, "set_self_longnick", longNick=text)
+
+    async def set_bot_status(self, ctx: Ctx, status: str) -> None:
+        code, ext = STATUSES[status]
+        await self.call(
+            ctx,
+            "set_online_status",
+            status=code,
+            ext_status=ext,
+            battery_status=100 if ext == BATTERY_STATUS else 0,
         )
 
     # ---------- 发送 ----------

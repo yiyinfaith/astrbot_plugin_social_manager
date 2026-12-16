@@ -17,10 +17,13 @@ from astrbot.core.star.star_handler import star_handlers_registry
 
 from . import args, clock
 from .commands import COMMANDS, Command, available
+from .fonts import Fonts
 from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
 from .platforms.base import Quote, is_ref
 from .schema import ConfigError
+from .services.album import AlbumService
+from .services.bot import BotService
 from .services.chat import ChatService
 from .services.contact import ContactService
 from .services.curfew import CurfewService
@@ -31,6 +34,7 @@ from .services.images import ImageService
 from .services.join import JoinService
 from .services.members import MemberService
 from .services.moderation import ModerationService
+from .services.profile import ProfileService
 from .services.relation import RelationService
 from .services.setting import SettingService
 from .store import CONTACT_SCOPE, Store, chat_scope
@@ -92,6 +96,7 @@ class App:
         self._task: asyncio.Task | None = None
         self._levels: dict[tuple[str, str, str], tuple[float, Level]] = {}
 
+        self.fonts = Fonts(data_dir / "fonts")
         self.images = ImageService(self)
         self.greet = GreetService(self)
         self.join = JoinService(self)
@@ -103,6 +108,9 @@ class App:
         self.contact = ContactService(self)
         self.chat = ChatService(self)
         self.relation = RelationService(self)
+        self.profile = ProfileService(self)
+        self.album = AlbumService(self)
+        self.bot = BotService(self)
         self.setting = SettingService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
@@ -113,6 +121,9 @@ class App:
             self.curfew,
             self.contact,
             self.relation,
+            self.profile,
+            self.album,
+            self.bot,
         ):
             self._handlers.update(service.handlers())
 
@@ -132,6 +143,7 @@ class App:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
+        await self.fonts.stop()
         for ops in self.ops.values():
             self._safely(ops.detach)
         self.ops.clear()
@@ -152,6 +164,8 @@ class App:
                 await self.curfew.tick()
                 self.contact.poll()
                 self.guard.prune()
+                if any("album" in ops.caps for ops in self.ops.values()):
+                    self.fonts.prepare()
             except Exception:
                 logger.exception("[社交] 后台任务出错")
             await asyncio.sleep(TICK_SECONDS)
@@ -233,7 +247,7 @@ class App:
         level: Level,
     ) -> str | None:
         """返回拒绝原因；None 表示可以执行。"""
-        if command.perm:
+        if command.perm and not command.own_free:
             required = self.required(ctx, command.perm)
             if level > required:
                 return f"「{command.name}」需要{required.label}权限"

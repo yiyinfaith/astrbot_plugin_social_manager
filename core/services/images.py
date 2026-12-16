@@ -1,4 +1,4 @@
-"""欢迎/退群图片：上传、读取和回收。
+"""欢迎、退群图片和机器人头像：上传、读取和回收。
 
 配置里存两种引用：`local:<文件名>` 指向插件数据目录，或 http(s) 链接。
 """
@@ -18,6 +18,7 @@ from astrbot.api.message_components import Image
 from PIL import Image as PILImage
 
 from ..platforms.base import OpError, is_http
+from ..schema import section_images
 
 if TYPE_CHECKING:
     from ..app import App
@@ -106,7 +107,7 @@ class ImageService:
         return {
             ref.removeprefix("local:")
             for _, _, _, data in self.app.store.iter_sections()
-            for ref in data.get("images", [])
+            for ref in section_images(data)
             if ref.startswith("local:")
         }
 

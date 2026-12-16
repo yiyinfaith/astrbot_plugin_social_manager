@@ -137,7 +137,16 @@ class Harness:
                 path, view
             ),
             get_registered_star=lambda name: None,
+            persona_manager=SimpleNamespace(
+                personas_v3=[
+                    {"name": "猫娘", "prompt": "你是一只猫娘，说话带喵"},
+                    {"name": "管 家", "prompt": "你是管家" * 30},
+                ],
+                resolve_selected_persona=self._persona,
+            ),
+            conversation_manager=SimpleNamespace(update_conversation=self._switch),
         )
+        self.persona = "猫娘"
         main.get_astrbot_plugin_data_path = lambda: str(data)
         self.plugin = main.SocialManagerPlugin(self.context)
         self.app = self.plugin.app
@@ -147,6 +156,8 @@ class Harness:
         self._mid = 1000
 
     async def start(self) -> None:
+        # 测试里不下载字体
+        self.app.fonts.prepare = lambda: None
         await self.plugin.initialize()
         await self.app.store.save_settings(
             {"spam_count": 3, "spam_interval": 5, "welcome_delay": 0}
@@ -161,6 +172,20 @@ class Harness:
             )
         )
         self.stage._umo_auto_name_recorder = SimpleNamespace(schedule=lambda e: None)
+
+    async def _persona(self, *, umo: str, platform_name: str) -> tuple:
+        found = next(
+            (
+                x
+                for x in self.context.persona_manager.personas_v3
+                if x["name"] == self.persona
+            ),
+            None,
+        )
+        return self.persona, found, False
+
+    async def _switch(self, *, unified_msg_origin: str, persona_id: str) -> None:
+        self.persona = persona_id
 
     # ---------- 造事件 ----------
 

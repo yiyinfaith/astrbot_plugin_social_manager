@@ -27,6 +27,56 @@ CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
 CHAT_COMMANDS = tuple(
     key for key, c in COMMANDS.items() if c.private and c.category == "好友与群"
 )
+# 普通用户默认就能在私聊里用的，只涉及查资料，不会动到机器人账号
+CHAT_DEFAULT = ("profile",)
+
+# 资料卡片能显示的内容，按这个顺序排列
+PROFILE_FIELDS = (
+    "QQ号",
+    "UID",
+    "QID",
+    "昵称",
+    "备注",
+    "群昵称",
+    "群头衔",
+    "群身份",
+    "性别",
+    "生日",
+    "星座",
+    "生肖",
+    "年龄",
+    "血型",
+    "电话",
+    "邮箱",
+    "家乡",
+    "现居",
+    "地区",
+    "学校",
+    "职位",
+    "职业",
+    "个性标签",
+    "风险账号",
+    "机器人账号",
+    "隐藏QQ等级",
+    "特权图标",
+    "屏蔽用户",
+    "免打扰",
+    "特别关心",
+    "空间特别关心",
+    "自定义状态",
+    "企点企业",
+    "QQVIP",
+    "年VIP",
+    "VIP等级",
+    "群等级",
+    "QQ等级",
+    "加群时间",
+    "最后发言",
+    "注册时间",
+    "登录天数",
+    "签名",
+)
+PROFILE_DEFAULT = [x for x in PROFILE_FIELDS if x not in ("UID", "地区")]
 
 
 @dataclass(frozen=True)
@@ -100,6 +150,18 @@ SECTIONS: dict[str, dict[str, Field]] = {
     "vote": {
         "random_ban_time": Field("range", "30~300", "随机禁言范围"),
     },
+    "profile": {
+        "enter": _b(False, "展示新成员"),
+        "leave": _b(False, "展示主动退群的成员"),
+        "recall_time": _i(10, 0, 110, "资料卡片撤回时间"),
+        "desensitize": _b(True, "手机号打码"),
+        "items": Field("picks", PROFILE_DEFAULT, "显示内容", options=PROFILE_FIELDS),
+        "protect": _w("保护名单"),
+    },
+    "album": {
+        "name": _t("", "默认相册", 60),
+        "show_title": _b(True, "显示等级和头衔"),
+    },
     "perms": {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
@@ -121,9 +183,11 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "notice": _b(True, "告诉对方原因"),
     },
     "chat_perms": {
-        "allow": Field("picks", [], "允许使用的指令", options=CHAT_COMMANDS),
+        "allow": Field(
+            "picks", list(CHAT_DEFAULT), "允许使用的指令", options=CHAT_COMMANDS
+        ),
     },
-    # 以下三个分区属于机器人账号，只在平台一级保存
+    # 以下分区属于机器人账号，只在平台一级保存
     "audit": {
         "friend": Field("choice", MANUAL, "好友申请", options=CONTACT_MODES),
         "invite": Field("choice", MANUAL, "群邀请", options=CONTACT_MODES),
@@ -148,10 +212,14 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "new_group": _b(False, "自动抽查新群"),
         "delay": _i(30, 0, 3600, "新群抽查延迟"),
     },
+    "persona": {
+        "sync": _b(False, "切换人格时同步资料"),
+        "looks": Field("looks", {}, "人格的昵称和头像"),
+    },
 }
 
 # 只在平台一级保存的分区
-ACCOUNT_SECTIONS = ("audit", "alert", "inspect")
+ACCOUNT_SECTIONS = ("audit", "alert", "inspect", "persona")
 CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms")
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
@@ -164,6 +232,8 @@ SECTION_LABELS = {
     "join": "进群审核",
     "guard": "违禁与刷屏",
     "vote": "禁言",
+    "profile": "资料卡片",
+    "album": "群相册",
     "perms": "指令权限",
     "chat": "私聊回应",
     "chat_guard": "违禁与刷屏",
@@ -171,6 +241,7 @@ SECTION_LABELS = {
     "audit": "申请审批",
     "alert": "机器人动态",
     "inspect": "抽查聊天记录",
+    "persona": "人格资料",
 }
 
 # 权限键 -> (名称, 默认等级)。默认等级与原插件一致，只有「撤回」收紧为管理员。
@@ -200,6 +271,8 @@ PERMS: dict[str, tuple[str, str]] = {
     "upload_group_file": ("上传群文件", "成员"),
     "delete_group_file": ("删除群文件", "管理员"),
     "view_group_file": ("查看群文件", "成员"),
+    "upload_group_album": ("上传群相册", "成员"),
+    "get_qq_profile": ("盒", "成员"),
     "get_group_list": ("群列表", "超管"),
     "set_group_leave": ("退群", "超管"),
     "get_friend_list": ("好友列表", "超管"),
@@ -207,6 +280,8 @@ PERMS: dict[str, tuple[str, str]] = {
     "delete_friend": ("删好友", "超管"),
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
+    "set_bot_profile": ("设置头像 / 昵称 / 签名 / 状态", "超管"),
+    "switch_persona": ("切换人格 / 人格列表", "超管"),
 }
 
 PLACEHOLDERS = (
@@ -261,6 +336,32 @@ def clean_words(value: Any) -> list[str]:
     return result[:2000]
 
 
+def clean_image(value: Any) -> str:
+    """图片引用：上传的文件或链接。"""
+    ref = str(value or "").strip()
+    if ref and not (
+        re.match(r"https?://", ref, re.I) or re.fullmatch(r"local:[\w-]+\.\w{2,5}", ref)
+    ):
+        raise ConfigError("图片只支持上传的文件或 http(s) 链接")
+    return ref
+
+
+def section_images(data: Any) -> list[str]:
+    """一个分区里引用的所有图片。"""
+    if not isinstance(data, dict):
+        return []
+    images = data.get("images")
+    looks = data.get("looks")
+    return [
+        *(str(x) for x in (images if isinstance(images, list) else [])),
+        *(
+            str(look["avatar"])
+            for look in (looks.values() if isinstance(looks, dict) else [])
+            if isinstance(look, dict) and look.get("avatar")
+        ),
+    ]
+
+
 def clean_value(field: Field, value: Any) -> Any:
     """把外部输入转成字段要求的类型，不合法时抛 ConfigError。"""
     kind = field.kind
@@ -307,18 +408,27 @@ def clean_value(field: Field, value: Any) -> Any:
             raise ConfigError(f"{field.label}应为列表")
         images: list[str] = []
         for item in value:
-            ref = str(item).strip()
+            ref = clean_image(item)
             if not ref or ref in images:
                 continue
-            if not (
-                re.match(r"https?://", ref, re.I)
-                or re.fullmatch(r"local:[\w-]+\.\w{2,5}", ref)
-            ):
-                raise ConfigError("图片只支持上传的文件或 http(s) 链接")
             images.append(ref)
         if len(images) > 20:
             raise ConfigError("每项最多 20 张图片")
         return images
+    if kind == "looks":
+        if not isinstance(value, dict):
+            raise ConfigError(f"{field.label}格式错误")
+        looks: dict[str, dict[str, str]] = {}
+        for persona, look in list(value.items())[:500]:
+            if not isinstance(look, dict):
+                raise ConfigError(f"{field.label}格式错误")
+            name = " ".join(str(look.get("name") or "").split())
+            if len(name) > 60:
+                raise ConfigError("机器人昵称不能超过 60 个字符")
+            avatar = clean_image(look.get("avatar"))
+            if name or avatar:
+                looks[str(persona)[:200]] = {"name": name, "avatar": avatar}
+        return looks
     if kind == "perms":
         if not isinstance(value, dict):
             raise ConfigError("指令权限格式错误")

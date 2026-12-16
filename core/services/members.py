@@ -1,8 +1,9 @@
-"""群友信息与清理不活跃成员。"""
+"""群友信息、清理不活跃成员和给大模型的群信息。"""
 
 from __future__ import annotations
 
 import html
+import json
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
 PAGE_ROWS = 300
 CLEAN_MAX = 100
 CONFIRM_SECONDS = 60
+# 给大模型的成员数：全量返回会撑爆上下文；人少时才附上等级、进群时间这些
+TOOL_MEMBERS = 200
+TOOL_DETAILED = 20
 _ROLES = {"owner": "群主", "admin": "管理员"}
 _HEADS = ["进群时间", "昵称", "ID", "身份"]
 _LEVEL_HEADS = ["群等级", "最后发言"]
@@ -75,6 +79,77 @@ class MemberService:
             if len(rows) > 60:
                 lines.append(f"……还有 {len(rows) - 60} 人")
             return [Plain("\n".join(lines))]
+
+    # ---------- 大模型工具 ----------
+
+    @staticmethod
+    def _dump(**data: Any) -> str:
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+    @staticmethod
+    def _brief(member: Member, detailed: bool) -> dict[str, Any]:
+        row: dict[str, Any] = {
+            "user_id": member.user_id,
+            "nickname": member.nickname,
+            "group_card": member.card,
+            "role": _ROLES.get(member.role, "成员"),
+        }
+        if detailed:
+            row.update(
+                title=member.title,
+                level=member.level,
+                join_time=day(member.join_time),
+                last_sent_time=day(member.last_sent),
+            )
+        return {k: v for k, v in row.items() if v not in (None, "", "—")}
+
+    async def tool_members(self, call: Call, keyword: str) -> str:
+        needle = keyword.strip().casefold()
+        found = [
+            m
+            for m in await call.ops.members(call.ctx)
+            if not needle
+            or any(
+                needle in x.casefold() for x in (m.user_id, m.nickname, m.card, m.title)
+            )
+        ]
+        # 群主和管理员排在前面，名单被截断时也能看到
+        found.sort(
+            key=lambda m: ("owner", "admin").index(m.role) if m.role in _ROLES else 2
+        )
+        detailed = len(found) <= TOOL_DETAILED
+        data: dict[str, Any] = {
+            "group_id": call.ctx.group_id,
+            "count": len(found),
+            "members": [self._brief(m, detailed) for m in found[:TOOL_MEMBERS]],
+        }
+        if len(found) > TOOL_MEMBERS:
+            data["note"] = f"只列出前 {TOOL_MEMBERS} 人，请用 keyword 缩小范围"
+        return self._dump(**data)
+
+    async def tool_group(self, call: Call) -> str:
+        info = await call.ops.group_detail(call.ctx)
+        members = await call.ops.members(call.ctx)
+        me = call.ops.bot_id(call.ctx)
+        data = {
+            "group_id": call.ctx.group_id,
+            **info,
+            "member_count": info.get("member_count") or len(members),
+            "owner": [self._brief(m, False) for m in members if m.role == "owner"],
+            "admins": [self._brief(m, False) for m in members if m.role == "admin"],
+            "my_role": next(
+                (_ROLES.get(m.role, "成员") for m in members if m.user_id == me), ""
+            ),
+        }
+        return self._dump(**{k: v for k, v in data.items() if v not in (None, "", [])})
+
+    async def tool_albums(self, call: Call) -> str:
+        albums = await call.ops.albums(call.ctx)
+        return self._dump(
+            albums=[{"name": x["name"], "count": x["count"]} for x in albums]
+        )
+
+    # ---------- 指令 ----------
 
     @staticmethod
     def _row(member: Member, has_level: bool) -> list[str]:

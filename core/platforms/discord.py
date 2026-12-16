@@ -414,3 +414,26 @@ class DiscordOps(BaseOps):
 
     async def notice_list(self, ctx: Ctx) -> list[str]:
         return await self.essence_list(ctx)
+
+    # ---------- 机器人资料 ----------
+
+    async def bots(self) -> list[dict[str, str]]:
+        return [await self.bot_info(Ctx(self.platform_id, ""))]
+
+    async def bot_info(self, ctx: Ctx) -> dict[str, str]:
+        user = self.client.user
+        return {
+            "id": str(user.id),
+            "name": str(user.name),
+            "avatar": str(user.display_avatar.url),
+            "signature": "",
+            "status": "",
+        }
+
+    async def set_bot_name(self, ctx: Ctx, name: str) -> None:
+        if not 2 <= len(name) <= 32:
+            raise OpError("Discord 机器人的昵称应为 2～32 个字符")
+        await self._call(self.client.user.edit(username=name))
+
+    async def set_bot_avatar(self, ctx: Ctx, data: bytes) -> None:
+        await self._call(self.client.user.edit(avatar=data))

@@ -71,6 +71,7 @@ async def test_bootstrap_groups_and_detail(bot):
         "audit",
         "alert",
         "inspect",
+        "persona",
         "chat",
         "chat_guard",
         "chat_perms",

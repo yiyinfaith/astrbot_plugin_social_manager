@@ -15,7 +15,7 @@ from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
 from .commands import COMMANDS
 from .platforms import CAPS, LABELS, capability_table
-from .platforms.base import BaseOps, Ctx, GroupEvent, OpError
+from .platforms.base import BaseOps, Ctx, GroupEvent, OpError, brief
 from .schema import (
     ACCOUNT_SECTIONS,
     CHAT_COMMANDS,
@@ -26,12 +26,15 @@ from .schema import (
     PERMS,
     PLACEHOLDERS,
     PLUGIN_NAME,
+    PROFILE_FIELDS,
     SECTION_LABELS,
     SECTIONS,
     ConfigError,
+    clean_image,
     clean_section,
     clean_words,
     default_section,
+    section_images,
 )
 from .store import CONTACT_SCOPE, GROUP_SCOPE, USER_SCOPE, chat_scope
 
@@ -39,6 +42,7 @@ if TYPE_CHECKING:
     from .app import App
 
 PLATFORM_TIMEOUT = 15
+UPLOAD_TIMEOUT = 60
 GREET_SECTIONS = ("welcome", "leave", "kick")
 # 加好友、拉机器人进群用的两份黑名单
 ACCOUNT_LISTS = {"users": USER_SCOPE, "groups": GROUP_SCOPE}
@@ -75,6 +79,9 @@ class WebApi:
             ("account/request", self.account_request, "POST", "处理一条申请"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
+            ("bots", self.bots, "POST", "某个平台的机器人账号"),
+            ("bot", self.bot, "POST", "机器人资料与人格设置"),
+            ("bot/profile", self.save_bot, "POST", "修改机器人资料"),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -211,6 +218,7 @@ class WebApi:
             "levels": LEVELS,
             "contact_modes": CONTACT_MODES,
             "placeholders": PLACEHOLDERS,
+            "profile_fields": PROFILE_FIELDS,
             "settings": self._settings(),
         }
 
@@ -312,9 +320,8 @@ class WebApi:
         }
 
     async def _check_images(self, config: Any) -> None:
-        images = config.get("images") if isinstance(config, dict) else None
-        for ref in images or []:
-            if str(ref).startswith("local:") and self.app.images.path(str(ref)) is None:
+        for ref in section_images(config):
+            if ref.startswith("local:") and self.app.images.path(ref) is None:
                 raise ConfigError("有图片文件已经不存在，请移除后重新上传")
 
     async def reset(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -517,6 +524,8 @@ class WebApi:
                     "default": None,
                 }
                 for name in ACCOUNT_SECTIONS
+                # 人格资料在「bot管理」里设置
+                if name != "persona"
             },
             "blocked": self._blocked(pid),
             "caps": self._caps(ops, ""),
@@ -592,6 +601,67 @@ class WebApi:
             raise OpError("当前平台不支持让机器人退群")
         await asyncio.wait_for(ops.leave(ops.stored_context(gid)), PLATFORM_TIMEOUT)
         return {"ok": True}
+
+    # ---------- bot管理 ----------
+
+    async def bots(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, ops = self._scope(body)
+        rows: list[dict[str, str]] = []
+        if ops is not None and self._editable(ops):
+            rows = await asyncio.wait_for(ops.bots(), PLATFORM_TIMEOUT)
+        return {"bots": [{**row, "own": []} for row in rows], "listed": True}
+
+    @staticmethod
+    def _editable(ops: BaseOps) -> set[str]:
+        return ops.caps & {"bot_name", "bot_avatar", "bot_signature", "bot_status"}
+
+    def _bot_ctx(self, body: dict[str, Any]) -> tuple[str, BaseOps, Ctx]:
+        pid, ops = self._account_ops(body)
+        bot_id = str(body.get("bot_id") or "")
+        if not bot_id or len(bot_id) > 128:
+            raise ConfigError("请先选择一个机器人")
+        return pid, ops, Ctx(pid, "", "", bot_id)
+
+    async def bot(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, ops, ctx = self._bot_ctx(body)
+        info = await asyncio.wait_for(ops.bot_info(ctx), PLATFORM_TIMEOUT)
+        store = self.app.store
+        return {
+            "platform_id": pid,
+            "group_id": "",
+            "bot_id": ctx.self_id,
+            "bot": info,
+            "statuses": ops.statuses,
+            "personas": [
+                {"id": x["id"], "prompt": brief(x["prompt"], 80)}
+                for x in self.app.bot.personas()
+            ],
+            "sections": {
+                "persona": {
+                    "own": "persona" in store.own_sections(pid, ""),
+                    "config": store.section(pid, "", "persona"),
+                    "default": None,
+                }
+            },
+            "caps": self._caps(ops, ""),
+        }
+
+    async def save_bot(self, body: dict[str, Any]) -> dict[str, Any]:
+        """changes 里只带改过的项；返回改好的资料和失败原因。"""
+        _, ops, ctx = self._bot_ctx(body)
+        changes = body.get("changes")
+        if not isinstance(changes, dict) or not changes:
+            raise ConfigError("没有要修改的内容")
+        wanted = {k: str(v or "") for k, v in changes.items()}
+        if avatar := wanted.get("avatar"):
+            wanted["avatar"] = clean_image(avatar)
+        done, errors = await asyncio.wait_for(
+            self.app.bot.update(ops, ctx, wanted), UPLOAD_TIMEOUT
+        )
+        info = await asyncio.wait_for(ops.bot_info(ctx), PLATFORM_TIMEOUT)
+        # 平台返回的资料可能要过一会儿才更新，以刚改成功的为准
+        info.update({k: wanted[k].strip() for k in done if k != "avatar"})
+        return {"bot": info, "done": done, "errors": errors}
 
     # ---------- 其他 ----------
 

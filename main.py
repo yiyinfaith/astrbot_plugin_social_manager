@@ -30,9 +30,13 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "set_group_info": ("group_name", "portrait"),
     "manage_group_notice": ("notice_send", "notice_list", "notice_delete"),
     "manage_group_file": ("file_view", "file_upload", "file_delete"),
+    "get_group_information": ("members", "ban_list", "album_upload"),
     "get_contact_list": ("group_list", "friend_list"),
     "manage_contact": ("friend_add", "friend_delete", "leave", "share"),
     "check_chat_history": ("chat_log",),
+    "get_qq_profile": ("profile",),
+    "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
+    "manage_persona": ("persona_list", "persona"),
 }
 
 
@@ -364,6 +368,54 @@ class SocialManagerPlugin(Star):
         async for result in self._run("chat_log", event):
             yield result
 
+    @command("profile")
+    async def cmd_profile(self, event: AstrMessageEvent):
+        """查看 QQ 资料卡片；不写则查自己。用法：盒 [QQ号|@群友]"""
+        async for result in self._run("profile", event):
+            yield result
+
+    @command("album_upload")
+    async def cmd_album_upload(self, event: AstrMessageEvent):
+        """引用图片或文字上传；写条数则把引用的和前面的消息拼成截图。用法：上传群相册 [相册名] [条数]"""
+        async for result in self._run("album_upload", event):
+            yield result
+
+    @command("bot_avatar")
+    async def cmd_bot_avatar(self, event: AstrMessageEvent):
+        """附上图片，或引用一张图片。用法：设置头像 <图片>"""
+        async for result in self._run("bot_avatar", event):
+            yield result
+
+    @command("bot_name")
+    async def cmd_bot_name(self, event: AstrMessageEvent):
+        """不写则用当前人格的名字。用法：设置昵称 [昵称]"""
+        async for result in self._run("bot_name", event):
+            yield result
+
+    @command("bot_signature")
+    async def cmd_bot_signature(self, event: AstrMessageEvent):
+        """修改机器人的签名；Telegram 为简介。用法：设置签名 <签名>"""
+        async for result in self._run("bot_signature", event):
+            yield result
+
+    @command("bot_status")
+    async def cmd_bot_status(self, event: AstrMessageEvent):
+        """如 忙碌、听歌中；不写则列出能用的状态。用法：设置状态 [状态]"""
+        async for result in self._run("bot_status", event):
+            yield result
+
+    @command("persona")
+    async def cmd_persona(self, event: AstrMessageEvent):
+        """切换当前会话的人格，可以同步机器人的昵称和头像。用法：切换人格 [人格名]"""
+        async for result in self._run("persona", event):
+            yield result
+
+    @command("persona_list")
+    async def cmd_persona_list(self, event: AstrMessageEvent):
+        """查看全部人格；写人格名则看完整设定。用法：人格列表 [人格名]"""
+        async for result in self._run("persona_list", event):
+            yield result
+
     # ---------- 大模型工具 ----------
 
     async def _tool(
@@ -665,6 +717,37 @@ class SocialManagerPlugin(Star):
             auth=need_auth,
         )
 
+    @filter.llm_tool(name="get_group_information")
+    async def get_group_information(
+        self,
+        event: AstrMessageEvent,
+        kind: str = "info",
+        keyword: str = "",
+        need_auth: bool = True,
+    ):
+        """查询当前群的信息：群资料、成员、正在禁言的人或群相册。需要 @ 某人或对某人操作时，先用它确认用户 ID。
+
+        Args:
+            kind(string): info 群资料（群名、人数、简介、群主、管理员、机器人的身份），members 成员（昵称、群名片、用户 ID、身份，人少时还有头衔、等级、进群和最后发言时间），muted 正在禁言的人，albums 群相册
+            keyword(string): 只用于 members，匹配昵称、群名片、头衔或用户 ID，留空返回全部成员
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
+        """
+        members, moderation = self.app.members, self.app.moderation
+        try:
+            kind = self._action(kind, ("info", "members", "muted", "albums"))
+        except OpError:
+            return "失败：kind 只能是 info / members / muted / albums"
+        key, action = {
+            "info": ("members", members.tool_group),
+            "members": (
+                "members",
+                lambda call: members.tool_members(call, str(keyword or "")),
+            ),
+            "muted": ("ban_list", moderation.cmd_ban_list),
+            "albums": ("album_upload", members.tool_albums),
+        }[kind]
+        return await self._tool(key, event, action, auth=need_auth)
+
     @filter.llm_tool(name="get_contact_list")
     async def get_contact_list(self, event: AstrMessageEvent, kind: str = "group"):
         """查看机器人加入的群或机器人的好友（始终检查当前用户的权限）。
@@ -765,4 +848,91 @@ class SocialManagerPlugin(Star):
             "chat_log",
             event,
             lambda call: self.app.relation.tool_chat_log(call, kind, target, limit),
+        )
+
+    @filter.llm_tool(name="get_qq_profile")
+    async def get_qq_profile(
+        self, event: AstrMessageEvent, user_id: str = "", send_image: bool = True
+    ):
+        """查询 QQ 用户的公开资料（昵称、群名片、等级、生日、加群时间、签名等）。
+
+        Args:
+            user_id(string): 对方的 QQ 号，留空则查当前用户
+            send_image(boolean): True 把资料卡片图片发到当前会话，False 只把文字资料返回给你
+        """
+        uid = str(user_id or "").strip()
+        return await self._tool(
+            "profile",
+            event,
+            lambda call: self.app.profile.tool(call, uid, flag(send_image)),
+        )
+
+    @filter.llm_tool(name="set_bot_profile")
+    async def set_bot_profile(
+        self,
+        event: AstrMessageEvent,
+        nickname: str = "",
+        signature: str = "",
+        status: str = "",
+        avatar: str = "",
+    ):
+        """修改机器人自己的昵称、签名、在线状态或头像，可以同时改几项（始终检查当前用户的权限）。
+
+        Args:
+            nickname(string): 新昵称，不改就不填
+            signature(string): 新签名，不改就不填
+            status(string): 在线状态，不改就不填。只能是：在线、Q我吧、离开、忙碌、请勿打扰、隐身、听歌中、春日限定、一起元梦、求星搭子、被掏空、今日天气、我crush了、爱你、恋爱中、好运锦鲤、水逆退散、嗨到飞起、元气满满、宝宝认证、一言难尽、难得糊涂、emo中、我太难了、我想开了、我没事、想静静、悠哉哉、去旅行、信号弱、出去浪、肝作业、学习中、搬砖中、摸鱼中、无聊中、timi中、睡觉中、熬夜中、追剧中、有亿点冷、一月你好、我的电量
+            avatar(string): 新头像图片的 http(s) 链接，填 message 则用当前消息里附带或引用的图片；不改就不填
+        """
+        bot = self.app.bot
+        nickname, signature, status, avatar = (
+            str(x or "").strip() for x in (nickname, signature, status, avatar)
+        )
+        tasks: list[tuple[str, Any]] = []
+        if nickname:
+            tasks.append(
+                ("bot_name", lambda call: bot.set_name(call.ops, call.ctx, nickname))
+            )
+        if signature:
+            tasks.append(
+                (
+                    "bot_signature",
+                    lambda call: bot.set_signature(call.ops, call.ctx, signature),
+                )
+            )
+        if status:
+            tasks.append(
+                ("bot_status", lambda call: bot.set_status(call.ops, call.ctx, status))
+            )
+        if avatar:
+            tasks.append(("bot_avatar", lambda call: bot.tool_avatar(call, avatar)))
+        if not tasks:
+            return "请至少填写 nickname、signature、status 或 avatar"
+        return "\n".join([await self._tool(key, event, task) for key, task in tasks])
+
+    @filter.llm_tool(name="manage_persona")
+    async def manage_persona(
+        self, event: AstrMessageEvent, action: str = "list", name: str = ""
+    ):
+        """查看全部人格，或切换当前会话的人格（始终检查当前用户的权限）。
+
+        Args:
+            action(string): list 查看人格列表，switch 切换人格
+            name(string): 人格名；switch 时必填，list 时填写则返回这个人格的完整设定
+        """
+        name = str(name or "").strip()
+        try:
+            action = self._action(action, ("list", "switch"))
+        except OpError as exc:
+            return f"失败：{exc}"
+        if action == "list":
+            return await self._tool(
+                "persona_list",
+                event,
+                lambda call: self.app.bot.list_personas(call, name),
+            )
+        if not name:
+            return "失败：请填写 name"
+        return await self._tool(
+            "persona", event, lambda call: self.app.bot.switch(call, name)
         )

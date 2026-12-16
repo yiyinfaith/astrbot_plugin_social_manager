@@ -867,9 +867,42 @@ textarea.input {
   font-size: 12px;
 }
 
-.chip:hover {
+.chip:hover,
+.chip.active {
   border-color: var(--primary);
   color: var(--primary);
+}
+
+.chip.active {
+  background: var(--tonal);
+}
+
+.picks {
+  margin-top: 0;
+}
+
+.face {
+  display: inline-flex;
+  flex: none;
+}
+
+/* 人格的昵称和头像 */
+.persona-look {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.persona-look > .input {
+  width: 260px;
+  max-width: 100%;
+}
+
+.persona-look .image-view,
+.persona-look .image-add {
+  width: 72px;
+  height: 72px;
 }
 
 .empty {

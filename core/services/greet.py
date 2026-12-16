@@ -72,6 +72,8 @@ class GreetService:
                         "[社交] 移出黑名单用户 %s 失败：%s", event.user_id, exc
                     )
             return
+        # 在后台进行，画卡片慢或失败都不影响欢迎
+        ops.spawn(self.app.profile.show(ops, event, "enter"))
         data = store.section(ctx.platform_id, ctx.group_id, "welcome")
         if data["mute_time"] > 0 and "mute" in ops.caps:
             try:
@@ -89,6 +91,8 @@ class GreetService:
             return
         ctx, store = event.ctx, self.app.store
         section = "kick" if event.kind == "kick" else "leave"
+        if section == "leave":
+            ops.spawn(self.app.profile.show(ops, event, "leave"))
         data = store.section(ctx.platform_id, ctx.group_id, section)
         if section == "leave" and data["block"]:
             await store.block(ctx.platform_id, ctx.group_id, event.user_id, "主动退群")

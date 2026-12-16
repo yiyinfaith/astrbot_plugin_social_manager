@@ -1,8 +1,8 @@
 // 社交管理页面入口：导航、群聊与私聊列表、其他管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-6";
+import { Editor } from "./editor.js?v=1.0.0-7";
 import { LOGOS } from "./logos.js?v=1.0.0";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-3";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-4";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   groups: { label: "群聊管理", icon: "groups", desc: "每个群可以跟随平台默认，也可以单独设置" },
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
+  bots: { label: "bot管理", icon: "bot", desc: "机器人自己的昵称、头像、签名和状态，以及每个人格对应的资料" },
   others: { label: "其他管理", icon: "layers", desc: "不属于某个群或私聊的事项，按平台分开处理" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
@@ -81,7 +82,7 @@ function render() {
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), others: renderOthers, defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), others: renderOthers, defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
 function makeEditor(root, kind, onsaved) {
@@ -131,6 +132,7 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  * 左边列表、右边设置。spec 描述群聊和私聊不同的部分：
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口
  *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
+ *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
 function renderBench(spec) {
@@ -152,13 +154,13 @@ function renderBench(spec) {
   const detail = h("div", { class: "detail" });
   const bench = h(
     "div",
-    { class: "workbench" },
-    h("aside", { class: "card list-panel" }, h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), note, list),
+    { class: `workbench${spec.compact ? " narrow" : ""}` },
+    h("aside", { class: `card list-panel${spec.compact ? " panel-nav" : ""}` }, !spec.compact && h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), note, list),
     detail,
   );
   // 重画当前详情的标题和按钮，不动正在编辑的内容
   let drawHead = () => {};
-  $("view").append(platformBar(load), metrics, bench);
+  $("view").append(platformBar(load), ...(spec.compact ? [] : [metrics]), bench);
   $("page-actions").append(
     button("刷新", {
       iconName: "refresh",
@@ -215,7 +217,7 @@ function renderBench(spec) {
               item.own.length ? h("span", { class: "mark", title: `单独设置了：${item.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
             ),
           )
-        : [empty(state.items.length ? `没有符合条件的${spec.noun}` : spec.none)]),
+        : [empty(state.items.length ? `没有符合条件的${spec.noun}` : typeof spec.none === "function" ? spec.none() : spec.none)]),
     );
   }
 
@@ -233,7 +235,8 @@ function renderBench(spec) {
     state.current = "";
     state.items = [];
     metrics.replaceChildren();
-    list.replaceChildren(loading());
+    if (spec.compact) bench.replaceChildren(h("section", { class: "card bench-empty" }, loading()));
+    else list.replaceChildren(loading());
     note.hidden = true;
     drawDetail();
     try {
@@ -252,11 +255,15 @@ function renderBench(spec) {
       if (mine !== ticket) return undefined;
       state.items = result[spec.list];
       state.listed = result.listed;
+      // 一项都没有时不分左右两栏
+      if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
       drawAll();
       if (before && state.items.some((item) => item.id === before)) await show(before);
+      else if (spec.compact && state.items.length && !window.matchMedia("(max-width: 860px)").matches) await show(state.items[0].id);
     } catch (error) {
       if (mine !== ticket) return undefined;
-      list.replaceChildren(empty(error.message));
+      if (spec.compact) bench.replaceChildren(h("section", { class: "card bench-empty" }, empty(error.message)));
+      else list.replaceChildren(empty(error.message));
     }
     return undefined;
   }
@@ -286,7 +293,9 @@ function renderBench(spec) {
     const item = state.items.find((x) => x.id === id);
     const body = h("div", {}, loading());
     const hint = h("p", { class: "notice", hidden: true });
+    const title = h("h3", {});
     const about = h("p", {});
+    const face = h("span", { class: "face" });
     const actions = h("div", { class: "detail-actions" });
     const reset = async () => {
       if (!(await confirm("全部跟随默认？", spec.resetText, "恢复"))) return;
@@ -296,10 +305,12 @@ function renderBench(spec) {
       if ((await act(item, "group/reset", "已恢复为跟随默认", done)) && state.current === id) await show(id);
     };
     drawHead = () => {
+      title.textContent = item.name || item.id;
+      face.replaceChildren(avatar(item, 44));
       about.textContent = spec.about(item).filter(Boolean).join(" · ");
       actions.replaceChildren(...[item.own.length && button("全部跟随默认", { iconName: "undo", small: true, onclick: reset }), ...spec.actions(item, { act, remove })].filter(Boolean));
     };
-    frame(avatar(item, 44), h("div", { class: "detail-copy" }, h("h3", {}, item.name || item.id), about), hint, body);
+    frame(face, h("div", { class: "detail-copy" }, title, about), hint, body);
     detail.querySelector(".detail-head").append(actions);
     drawHead();
     try {
@@ -308,7 +319,8 @@ function renderBench(spec) {
       hint.textContent = spec.note?.(result) ?? "";
       hint.hidden = !hint.textContent;
       const current = makeEditor(body, spec.kind, (saved) => {
-        item.own = Object.keys(saved.sections).filter((name) => saved.sections[name].own);
+        // 机器人的人格设置是整个平台共用的，不算单独设置
+        if (!spec.compact) item.own = Object.keys(saved.sections).filter((name) => saved.sections[name].own);
         spec.saved?.(item, saved);
         // 保存期间可能已经切到别的页面
         if (!bench.isConnected) return;
@@ -484,6 +496,28 @@ const chatBench = () => ({
         },
       }),
   ],
+});
+
+// ---------- bot管理 ----------
+
+const BOT_CAPS = ["bot_name", "bot_avatar", "bot_signature", "bot_status"];
+
+const botBench = () => ({
+  kind: "bot",
+  noun: "机器人",
+  key: "bot_id",
+  list: "bots",
+  detail: "bot",
+  compact: true,
+  none: () => (BOT_CAPS.some((cap) => platform().caps.includes(cap)) ? "没有在线的机器人" : "这个平台没有开放修改机器人资料的接口"),
+  metrics: () => [],
+  filters: () => [["all", "全部", () => true]],
+  faded: () => false,
+  sub: (b) => [b.status],
+  marks: () => null,
+  about: (b) => [b.id, b.status],
+  saved: (b, saved) => Object.assign(b, saved.bot),
+  actions: () => [],
 });
 
 // ---------- 其他管理 ----------

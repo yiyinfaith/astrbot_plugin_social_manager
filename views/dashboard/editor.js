@@ -1,6 +1,6 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-3";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.0-4";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -19,6 +19,7 @@ const GROUP_TABS = [
   { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
   { key: "guard", label: "违禁与刷屏", cards: ["guard"] },
   { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
+  { key: "profile", label: "资料卡与相册", cards: ["profile", "album"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
 ];
 
@@ -36,10 +37,17 @@ const ACCOUNT_TABS = [
   { key: "blocked", label: "黑名单", cards: ["block_users", "block_groups"] },
 ];
 
+// 「bot管理」里某一个机器人账号
+const BOT_TABS = [
+  { key: "bot", label: "资料", cards: ["bot"] },
+  { key: "persona", label: "人格", cards: ["persona"] },
+];
+
 const KINDS = {
   group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响", none: "这个平台没有开放群管理接口，没有可以设置的内容" },
   chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响", none: "" },
   account: { tabs: ACCOUNT_TABS, follow: "", none: "这个平台没有开放好友申请、群邀请和机器人动态的接口" },
+  bot: { tabs: BOT_TABS, follow: "", none: "这个平台没有开放修改机器人资料的接口" },
 };
 
 // 满足任意一项能力即可用
@@ -61,12 +69,16 @@ const NEEDS = {
   curfew: ["whole_mute"],
   vote: ["mute"],
   perms: [],
+  profile: ["profile"],
+  album: ["album"],
+  bot: ["bot_name", "bot_avatar", "bot_signature", "bot_status"],
+  persona: ["bot_name", "bot_avatar"],
 };
 
 const CARD_INFO = {
   chat: ["私聊回应", "要不要回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
   chat_guard: ["违禁与刷屏", "命中后不回应这条消息，还可以暂停回应一段时间"],
-  chat_perms: ["指令权限", "普通用户默认不能在私聊里用这些指令，打开后就可以用"],
+  chat_perms: ["指令权限", "普通用户在私聊里能用哪些指令"],
   audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑名单里的始终拒绝"],
   alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
   inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
@@ -81,6 +93,10 @@ const CARD_INFO = {
   curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天；群里发「开启宵禁」「关闭宵禁」可以立即开始或解除"],
   vote: ["禁言", "「禁言」指令不写时长时的随机范围"],
   perms: ["指令权限", "每条指令至少需要什么身份才能用"],
+  profile: ["资料卡片", "「盒」指令、进退群展示和大模型查资料都用这里的设置"],
+  album: ["群相册", "「上传群相册」指令的设置"],
+  bot: ["机器人资料", "只提交改过的项；QQ 对昵称和头像的修改次数有限制"],
+  persona: ["人格资料", "给每个人格配一份昵称和头像，这个平台的所有机器人共用"],
 };
 
 // 卡片 -> 后端的名单名称
@@ -133,7 +149,7 @@ export class Editor {
     this.caps = new Set(detail.caps);
     this.drafts = {};
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED) }[this.kind];
+    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED), bot: ["bot"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -143,6 +159,10 @@ export class Editor {
   base(name) {
     if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
     if (BLOCKED[name]) return { own: true, config: this.detail.blocked[BLOCKED[name]].map((x) => x.id) };
+    if (name === "bot") {
+      const { name: nickname, signature, status } = this.detail.bot;
+      return { own: true, config: { name: nickname, signature, status, avatar: "" } };
+    }
     if (name === "curfew") {
       const curfew = this.detail.curfew;
       return { own: true, config: { enable: Boolean(curfew), start: curfew?.start ?? "23:00", end: curfew?.end ?? "06:00" } };
@@ -368,6 +388,8 @@ export class Editor {
         const { curfew } = await this.api("curfew", { ...this.scope(), ...draft.config });
         this.detail.curfew = curfew;
       }, name, draw);
+    } else if (name === "bot") {
+      await this.saveBot(draft, draw);
     } else {
       await this.saveSection(name, draft.own ? draft.config : null, draw);
     }
@@ -378,6 +400,27 @@ export class Editor {
       const result = await this.api("group/section", { ...this.scope(), section: name, config });
       this.detail.sections[name] = { ...this.detail.sections[name], own: result.own, config: result.config };
     }, name, draw);
+  }
+
+  /** 几项分别提交，部分失败时只留下没改成的。 */
+  async saveBot(draft, draw) {
+    const { detail } = this;
+    const base = this.base("bot").config;
+    const changes = Object.fromEntries(Object.entries(draft.config).filter(([key, value]) => value !== base[key]));
+    try {
+      const result = await this.api("bot/profile", { platform_id: detail.platform_id, bot_id: detail.bot_id, changes });
+      detail.bot = result.bot;
+      if (result.errors.length) toast(result.errors.join("；"), "error");
+      else toast("已修改");
+      this.onsaved?.(detail);
+      if (this.detail !== detail) return;
+      const failed = Object.keys(changes).filter((key) => !result.done.includes(key));
+      this.resetDraft("bot");
+      for (const key of failed) this.drafts.bot.config[key] = changes[key];
+      draw();
+    } catch (error) {
+      toast(error.message, "error");
+    }
   }
 
   async run(task, name, draw) {
@@ -402,6 +445,7 @@ export class Editor {
       return;
     }
     if (name === "chat" && (!config.start || !config.end)) throw new Error("勿扰时段应为 24 小时制，如 23:00");
+    if (name === "bot" && this.caps.has("bot_name") && !config.name.trim()) throw new Error("昵称不能为空");
     const holes = (value) => value === null || (typeof value === "object" && Object.values(value).some(holes));
     if (holes(config)) throw new Error("有数值没有填写或超出范围，请检查标红的输入框");
     if (name === "vote") {
@@ -703,7 +747,7 @@ export class Editor {
       set("allow")(allow);
     };
     return [
-      h("p", { class: "notice" }, "这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
+      h("p", { class: "notice" }, "除了「盒」，这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
       usable.map((c) => row(c.label, c.desc, toggle(data.allow.includes(c.key), flip(c.key), c.label))),
       h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「同意」「拒绝」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
     ];
@@ -765,12 +809,106 @@ export class Editor {
     ];
   }
 
+  body_profile(data, set, update) {
+    const flip = (label) => (event) => {
+      const on = !data.items.includes(label);
+      event.currentTarget.classList.toggle("active", on);
+      event.currentTarget.setAttribute("aria-pressed", String(on));
+      set("items")(this.meta.profile_fields.filter((x) => (x === label ? on : data.items.includes(x))));
+    };
+    return [
+      row("展示新成员", "有人进群时自动发 TA 的资料卡片", toggle(data.enter, set("enter"), "展示新成员")),
+      row("展示主动退群的成员", "被踢的不展示", toggle(data.leave, set("leave"), "展示主动退群的成员")),
+      row("自动撤回", "卡片发出多久后撤回，0 为不撤回", number(data.recall_time, set("recall_time"), { max: 110, label: "自动撤回", suffix: "秒" })),
+      row("手机号打码", "对方公开的完整手机号只显示前三位和后四位", toggle(data.desensitize, set("desensitize"), "手机号打码")),
+      row("保护名单", this.isGroup ? "别人查不到这些人的资料；默认配置里的名单在这里也有效" : "别人查不到这些人的资料；机器人管理员始终受保护，不用填", tags(data.protect, set("protect"), { label: "保护名单", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
+      row(
+        "显示内容",
+        "点击切换；对方没有公开的不会显示",
+        h(
+          "div",
+          { class: "chips picks" },
+          this.meta.profile_fields.map((label) => {
+            const on = data.items.includes(label);
+            return h("button", { type: "button", class: `chip${on ? " active" : ""}`, "aria-pressed": String(on), onclick: flip(label) }, label);
+          }),
+        ),
+        { stack: true },
+      ),
+    ];
+  }
+
+  body_album(data, set) {
+    const name = h("input", { class: "input", type: "text", maxlength: 60, placeholder: "留空则用第一个相册", "aria-label": "默认相册", oninput: () => set("name")(name.value.trim()) });
+    name.value = data.name;
+    return [
+      row("默认相册", "指令没写相册名时传到哪里", h("span", { class: "with-suffix", style: "--w:200px" }, name)),
+      row("显示等级和头衔", "把文字画成聊天截图时，昵称前带上群等级和头衔", toggle(data.show_title, set("show_title"), "显示等级和头衔")),
+    ];
+  }
+
+  body_bot(data, set) {
+    const { bot, statuses } = this.detail;
+    const name = h("input", { class: "input", type: "text", maxlength: 60, "aria-label": "昵称", oninput: () => set("name")(name.value) });
+    name.value = data.name;
+    const signature = h("textarea", { class: "input", rows: 2, maxlength: 200, placeholder: "留空则没有签名", "aria-label": "签名", oninput: () => set("signature")(signature.value) });
+    signature.value = data.signature;
+    const options = statuses.map((x) => ({ value: x, label: x }));
+    // 在别处设置的状态不在列表里，原样显示，不改就不会动它
+    if (!statuses.includes(bot.status)) options.unshift({ value: bot.status, label: bot.status || "未知" });
+    return [
+      this.caps.has("bot_name") && row("昵称", null, h("span", { class: "with-suffix", style: "--w:260px" }, name)),
+      this.caps.has("bot_status") && row("在线状态", null, select(options, data.status, set("status"), { label: "在线状态", width: 200 })),
+      this.caps.has("bot_signature") && row(this.platform.name === "telegram" ? "简介" : "签名", null, signature, { stack: true }),
+      this.caps.has("bot_avatar") && row("换头像", "PNG、JPG、GIF、WebP，不超过 20 MB；保存后生效", this.picture(data.avatar, set("avatar")), { stack: true }),
+    ];
+  }
+
+  body_persona(data, set, update) {
+    const { personas } = this.detail;
+    const change = (id, key, value) => {
+      const look = { name: "", avatar: "", ...data.looks[id], [key]: value };
+      // 全空的不留记录，改回原样后就不算有修改
+      if (look.name || look.avatar) data.looks[id] = look;
+      else delete data.looks[id];
+      update();
+    };
+    return [
+      row("切换人格时同步", "用「切换人格」后，机器人的昵称和头像换成这个人格的；昵称和头像属于整个账号，所有群和好友都会看到", toggle(data.sync, set("sync"), "切换人格时同步")),
+      personas.length
+        ? personas.map(({ id, prompt }) => {
+            const look = data.looks[id] ?? {};
+            const name = h("input", { class: "input", type: "text", maxlength: 60, placeholder: `昵称，留空则用「${id}」`, "aria-label": `${id}的昵称`, oninput: () => change(id, "name", name.value.trim()) });
+            name.value = look.name ?? "";
+            return row(
+              id,
+              prompt || "没有写设定",
+              h(
+                "div",
+                { class: "persona-look" },
+                this.caps.has("bot_name") && name,
+                this.caps.has("bot_avatar") && this.picture(look.avatar ?? "", (ref) => change(id, "avatar", ref)),
+              ),
+              { stack: true },
+            );
+          })
+        : h("p", { class: "muted" }, "还没有人格，请先在 AstrBot 的「人格设定」里添加。"),
+      this.caps.has("bot_avatar") && personas.length > 0 && h("p", { class: "config-hint perm-note" }, "用「设置头像」换头像时，会自动记到当时正在用的人格上。"),
+    ];
+  }
+
   // ---------- 图片 ----------
 
-  images(data, onchange) {
+  /** 只放一张图片；换图时直接替换。 */
+  picture(ref, onchange) {
+    return this.images({ images: ref ? [ref] : [] }, (list) => onchange(list[0] ?? ""), true);
+  }
+
+  images(data, onchange, single = false) {
     const box = h("div", { class: "images" });
-    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/bmp", multiple: true, class: "sr-only", tabIndex: -1, "aria-hidden": "true" });
-    const change = (list) => {
+    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/bmp", multiple: !single, class: "sr-only", tabIndex: -1, "aria-hidden": "true" });
+    const change = (next) => {
+      const list = single ? next.slice(-1) : next;
       data.images = list;
       onchange(list);
       draw();
@@ -804,7 +942,7 @@ export class Editor {
     });
     const add = h("button", { type: "button", class: "image-add", onclick: () => file.click() }, icon("upload", 20), h("span", {}, "上传图片"));
     const link = h("button", { type: "button", class: "image-add", onclick: () => this.askLink(data, change) }, icon("link", 20), h("span", {}, "图片链接"));
-    const draw = () => box.replaceChildren(...data.images.map((ref) => this.thumb(ref, () => change(data.images.filter((x) => x !== ref)))), add, link, file);
+    const draw = () => box.replaceChildren(...data.images.map((ref) => this.thumb(ref, () => change(data.images.filter((x) => x !== ref)))), ...(single && data.images.length ? [] : [add, link]), file);
     box.addEventListener("dragover", (event) => {
       event.preventDefault();
       box.classList.add("drop");

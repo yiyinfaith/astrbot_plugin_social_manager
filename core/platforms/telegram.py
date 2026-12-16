@@ -408,6 +408,31 @@ class TelegramOps(BaseOps):
     async def notice_list(self, ctx: Ctx) -> list[str]:
         return await self.essence_list(ctx)
 
+    async def bots(self) -> list[dict[str, str]]:
+        return [await self.bot_info(Ctx(self.platform_id, ""))]
+
+    async def bot_info(self, ctx: Ctx) -> dict[str, str]:
+        me = await self._call(self.bot.get_me())
+        name = await self._call(self.bot.get_my_name())
+        about = await self._call(self.bot.get_my_short_description())
+        return {
+            "id": str(me.id),
+            "name": str(name.name or me.full_name or ""),
+            "avatar": "",
+            "signature": str(about.short_description or ""),
+            "status": "",
+        }
+
+    async def set_bot_name(self, ctx: Ctx, name: str) -> None:
+        if len(name) > 64:
+            raise OpError("Telegram 机器人的昵称不能超过 64 个字符")
+        await self._call(self.bot.set_my_name(name))
+
+    async def set_bot_signature(self, ctx: Ctx, text: str) -> None:
+        if len(text) > 120:
+            raise OpError("Telegram 机器人的简介不能超过 120 个字符")
+        await self._call(self.bot.set_my_short_description(text))
+
     async def handle_request(
         self, ctx: Ctx, request: dict[str, Any], approve: bool, reason: str
     ) -> None:

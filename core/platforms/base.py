@@ -46,6 +46,7 @@ CAPS: dict[str, str] = {
     "members": "成员列表",
     "clean": "清理不活跃成员",
     "files": "群文件",
+    "album": "群相册",
     "leave": "退出群聊",
     "bot_events": "机器人进群、被踢等动态",
     "friends": "好友列表 / 删除好友",
@@ -53,6 +54,11 @@ CAPS: dict[str, str] = {
     "add_friend": "主动加好友",
     "share": "推荐好友和群",
     "chat_log": "抽查聊天记录",
+    "profile": "查看 QQ 资料",
+    "bot_name": "修改机器人昵称",
+    "bot_avatar": "修改机器人头像",
+    "bot_signature": "修改机器人签名",
+    "bot_status": "修改机器人在线状态",
 }
 
 # 各平台接口真正开放的能力。集中写在这里，展示能力表时就不用加载所有平台的 SDK
@@ -75,10 +81,14 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
             "group_name",
             "portrait",
             "notice",
+            "bot_name",
+            "bot_signature",
         }
     ),
     "discord": frozenset(
         {
+            "bot_name",
+            "bot_avatar",
             "leave",
             "bot_events",
             "events",
@@ -199,6 +209,7 @@ class Member:
     level: int | None = None
     join_time: int = 0
     last_sent: int | None = None
+    title: str = ""
 
     @property
     def name(self) -> str:
@@ -254,6 +265,8 @@ class BaseOps:
     bot_levels: dict[str, str] = {}
     # 事件通过普通消息事件流下发，不需要额外挂接
     inline_events = False
+    # 能设置的在线状态
+    statuses: tuple[str, ...] = ()
 
     def __init__(self, inst: Any, store: Any) -> None:
         self.inst = inst
@@ -381,6 +394,10 @@ class BaseOps:
             "member_count": info.get("member_count"),
         }
 
+    async def group_detail(self, ctx: Ctx) -> dict[str, Any]:
+        """给大模型看的群资料，平台有多少给多少。"""
+        return await self.group_info(ctx)
+
     async def channels(self, gid: str) -> list[dict[str, str]]:
         """可选的发送频道 [{"id", "name"}]，仅 has_channels 的平台需要。"""
         return []
@@ -494,6 +511,51 @@ class BaseOps:
         """被平台拦下、不会推送事件的申请，以及好友申请已经完整读到的机器人账号。"""
         return [], set()
 
+    # ---------- 群相册 ----------
+
+    async def albums(self, ctx: Ctx) -> list[dict[str, Any]]:
+        """[{"id", "name", "count"}]"""
+        raise Unsupported("群相册")
+
+    async def upload_album(self, ctx: Ctx, album: dict[str, Any], data: bytes) -> None:
+        raise Unsupported("群相册")
+
+    async def messages_until(
+        self, ctx: Ctx, message_id: str, count: int
+    ) -> list[tuple[str, str]]:
+        """到这条消息为止最近的几条文字消息 [(user_id, 文字)]，旧的在前。"""
+        raise Unsupported("读取历史消息")
+
+    # ---------- 资料 ----------
+
+    async def profile(self, ctx: Ctx, uid: str) -> tuple[dict, dict]:
+        """(公开资料, 群成员资料)，字段名与 OneBot 一致。"""
+        raise Unsupported("查看资料")
+
+    async def send_image(self, ctx: Ctx, to_user: str, data: bytes) -> str:
+        """发一张图片并返回消息 ID；to_user 为空时发到 ctx 的群。"""
+        raise Unsupported("发送资料卡片")
+
+    async def bots(self) -> list[dict[str, str]]:
+        """这个平台实例上的机器人账号，元素同 bot_info。"""
+        return []
+
+    async def bot_info(self, ctx: Ctx) -> dict[str, str]:
+        """{"id", "name", "avatar", "signature", "status"}；自定义状态不在 statuses 里。"""
+        raise Unsupported("查看机器人资料")
+
+    async def set_bot_name(self, ctx: Ctx, name: str) -> None:
+        raise Unsupported("修改机器人昵称")
+
+    async def set_bot_avatar(self, ctx: Ctx, data: bytes) -> None:
+        raise Unsupported("修改机器人头像")
+
+    async def set_bot_signature(self, ctx: Ctx, text: str) -> None:
+        raise Unsupported("修改机器人签名")
+
+    async def set_bot_status(self, ctx: Ctx, status: str) -> None:
+        raise Unsupported("修改机器人在线状态")
+
     # ---------- 好友与群 ----------
 
     async def own_groups(self, ctx: Ctx) -> list[dict[str, Any]] | None:
@@ -514,7 +576,7 @@ class BaseOps:
         """[{"id", "name"}]"""
         raise Unsupported("查看好友列表")
 
-    def avatar(self, uid: str) -> str:
+    def avatar(self, uid: str, size: int = 100) -> str:
         """能直接由账号得出的头像链接。"""
         return ""
 
@@ -658,6 +720,16 @@ async def read_media(source: str, public: bool = False) -> bytes:
     if not await asyncio.to_thread(path.is_file):
         raise OpError("文件不存在")
     return await asyncio.to_thread(path.read_bytes)
+
+
+async def read_image(source: str) -> bytes:
+    """读取消息里的图片。QQ 的图片服务器有时握不上 HTTPS，这时改用 HTTP 再试。"""
+    try:
+        return await read_media(source)
+    except OpError:
+        if not source.lower().startswith("https://"):
+            raise
+        return await read_media("http://" + source[len("https://") :])
 
 
 def brief(text: Any, limit: int = 60) -> str:
