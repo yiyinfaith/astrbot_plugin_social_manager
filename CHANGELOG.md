@@ -5,7 +5,7 @@
 首个版本，基于 [astrbot_plugin_qqadmin](https://github.com/Zhalstar/astrbot_plugin_qqadmin) 重写，并合并了 [astrbot_plugin_hello-bye](https://github.com/1113-yangfanou/astrbot_plugin_hello-bye) 的进退群消息和 [astrbot_plugin_relationship](https://github.com/Zhalstar/astrbot_plugin_relationship) 的好友与群管理、[astrbot_plugin_box](https://github.com/Zhalstar/astrbot_plugin_box) 的资料卡片、[astrbot_plugin_qun_album](https://github.com/Zhalstar/astrbot_plugin_qun_album) 的群相册和 [astrbot_plugin_qqprofile](https://github.com/Zhalstar/astrbot_plugin_qqprofile) 的机器人资料管理。
 
 - **入群欢迎和退群通知**：支持文案和图片，图片可以在页面直接上传；「主动退群」和「被踢出群」分开设置。hello-bye 的 4 条指令已去掉，所有内容在页面里按群管理。
-- **好友与群**：好友申请和群邀请审批、机器人动态通知与自动退群、群列表和好友列表、加删好友、推荐、抽查；同意、拒绝、拉黑与进群审核共用一套指令，审批员改在页面里设置。修复原插件好友备注不生效、被踢后拉黑的是机器人自己、分批转发无效等问题。
+- **好友与群**：好友申请和群邀请审批、机器人动态通知与自动退群、群列表和好友列表、加删好友、推荐、抽查；同意、拒绝、忽略、拉黑与进群审核共用一套指令，审批员改在页面里设置。修复原插件好友备注不生效、被踢后拉黑的是机器人自己、分批转发无效等问题。
 - **多平台**：除 OneBot v11 外，支持 Telegram、Discord、飞书、Slack、Mattermost、KOOK、Satori、QQ 官方机器人和 LINE，按平台开放的接口提供功能，用不了的指令会直接说明。
 - **私聊管理**：要不要回应、只回应好友、勿扰时段、违禁与刷屏、指令权限，每个私聊都可以单独设置或跟随默认。
 - **bot管理**：在页面或用指令修改机器人的昵称、头像、签名和在线状态；给每个人格配一份昵称和头像，在 AstrBot 里切换人格时可以一起换；待审批的进群申请、好友申请和群邀请也在这里处理，包括被 QQ 判定为可疑或过滤掉的，这些也会主动通知。修复原插件手动改过昵称后不再同步、协议端在别的容器里时头像换不了、「Q我吧」状态不对等问题。

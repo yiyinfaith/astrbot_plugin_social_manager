@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 PLATFORM_TIMEOUT = 15
 UPLOAD_TIMEOUT = 60
+REQUEST_CAPS = ("join_request", "contact_request")
 GREET_SECTIONS = ("welcome", "leave", "kick")
 # 加好友、拉机器人进群用的两份黑名单
 ACCOUNT_LISTS = {"users": USER_SCOPE, "groups": GROUP_SCOPE}
@@ -75,7 +76,6 @@ class WebApi:
             ("chat/delete", self.delete_chat, "POST", "删除私聊数据"),
             ("account", self.account, "POST", "申请审批、机器人动态等账号设置"),
             ("account/blacklist", self.account_blacklist, "POST", "保存申请黑名单"),
-            ("account/requests", self.account_requests, "POST", "待处理的申请"),
             ("account/request", self.account_request, "POST", "处理一条申请"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
@@ -506,6 +506,7 @@ class WebApi:
                     "filtered": bool(row.get("filtered")),
                     "source": row.get("source") or "",
                     "note": row.get("note") or "",
+                    "self_id": str(row.get("self_id") or ""),
                 }
             )
         return result
@@ -547,14 +548,8 @@ class WebApi:
         )
         return {"blocked": self._blocked(pid)}
 
-    async def account_requests(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, _, ops = self._scope(body)
-        if ops is not None:
-            await self.app.contact.refresh(ops)
-        return {"requests": await self._requests(pid)}
-
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, _, _ = self._scope(body)
+        pid, _, ops = self._scope(body)
         action = str(body.get("action") or "")
         if action not in ("approve", "refuse", "reject", "ignore"):
             raise ConfigError("未知的操作")
@@ -564,11 +559,9 @@ class WebApi:
         if request_row is None:
             message = "这条申请已经处理过了"
         elif action == "ignore":
-            # 只从列表移除，不回应平台，所以平台离线时也能用
-            await self.app.store.close_request(pid, flag, "ignored")
-            message = "已忽略"
+            message = await self.app.contact.ignore(pid, request_row)
         else:
-            _, ops = self._account_ops(body)
+            self._account_ops(body)
             message = await asyncio.wait_for(
                 self.app.contact.handle(
                     ops,
@@ -581,7 +574,9 @@ class WebApi:
             )
         return {
             "message": message,
-            "requests": await self._requests(pid),
+            "requests": await self._bot_requests(
+                ops, pid, str(body.get("bot_id") or "")
+            ),
         }
 
     async def delete_friend(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -604,12 +599,53 @@ class WebApi:
 
     # ---------- bot管理 ----------
 
+    async def _bot_requests(
+        self, ops: BaseOps | None, pid: str, bot_id: str
+    ) -> list[dict[str, Any]]:
+        """某个机器人账号收到的申请；一个平台只有一个账号时全部算它的。"""
+        rows = await self._requests(pid)
+        if ops is not None and not ops.multi_account:
+            return rows
+        # 不知道是哪个账号收到的，每个账号下面都列出来
+        return [r for r in rows if r["self_id"] in ("", bot_id)]
+
     async def bots(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, ops = self._scope(body)
-        rows: list[dict[str, str]] = []
-        if ops is not None and self._editable(ops):
-            rows = await asyncio.wait_for(ops.bots(), PLATFORM_TIMEOUT)
+        rows: list[dict[str, Any]] = []
+        error: Exception | None = None
+        if ops is not None:
+            refresh = asyncio.create_task(self.app.contact.refresh(ops))
+            try:
+                if self._editable(ops):
+                    rows = await asyncio.wait_for(ops.bots(), PLATFORM_TIMEOUT)
+            except (OpError, TimeoutError) as exc:
+                error = exc
+            await refresh
+        requests = await self._requests(pid)
+        if ops is None or ops.multi_account:
+            # 没连着的账号可能还有申请没处理
+            ids = {r["self_id"] for r in requests} - {row["id"] for row in rows}
+            if len(ids) > 1 or rows:
+                ids.discard("")
+        else:
+            ids = {requests[0]["self_id"]} if requests and not rows else set()
+        rows += [self._offline_bot(ops, uid or pid) for uid in sorted(ids)]
+        if error and not rows:
+            raise error
+        for row in rows:
+            row["requests"] = len(await self._bot_requests(ops, pid, row["id"]))
         return {"bots": [{**row, "own": []} for row in rows], "listed": True}
+
+    @staticmethod
+    def _offline_bot(ops: BaseOps | None, uid: str) -> dict[str, Any]:
+        online = ops is not None and ops.is_connected(uid)
+        return {
+            "id": uid,
+            "name": "",
+            "avatar": ops.avatar(uid) if ops else "",
+            "signature": "",
+            "status": "" if online else "没有连接",
+        }
 
     @staticmethod
     def _editable(ops: BaseOps) -> set[str]:
@@ -617,21 +653,33 @@ class WebApi:
 
     def _bot_ctx(self, body: dict[str, Any]) -> tuple[str, BaseOps, Ctx]:
         pid, ops = self._account_ops(body)
+        return pid, ops, Ctx(pid, "", "", self._bot_id(body))
+
+    @staticmethod
+    def _bot_id(body: dict[str, Any]) -> str:
         bot_id = str(body.get("bot_id") or "")
         if not bot_id or len(bot_id) > 128:
             raise ConfigError("请先选择一个机器人")
-        return pid, ops, Ctx(pid, "", "", bot_id)
+        return bot_id
 
     async def bot(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, ops, ctx = self._bot_ctx(body)
-        info = await asyncio.wait_for(ops.bot_info(ctx), PLATFORM_TIMEOUT)
+        pid, _, ops = self._scope(body)
+        bot_id = self._bot_id(body)
         store = self.app.store
+        # 没连着的账号只能处理它收到的申请
+        online = ops is not None and ops.is_connected(bot_id)
+        info = self._offline_bot(ops, bot_id)
+        if online and self._editable(ops):
+            ctx = Ctx(pid, "", "", bot_id)
+            info = await asyncio.wait_for(ops.bot_info(ctx), PLATFORM_TIMEOUT)
+        caps = self._caps(ops, "")
         return {
             "platform_id": pid,
             "group_id": "",
-            "bot_id": ctx.self_id,
+            "bot_id": bot_id,
             "bot": info,
-            "statuses": ops.statuses,
+            "online": online,
+            "statuses": ops.statuses if ops else [],
             "personas": [
                 {"id": x["id"], "prompt": brief(x["prompt"], 80)}
                 for x in self.app.bot.personas()
@@ -643,7 +691,8 @@ class WebApi:
                     "default": None,
                 }
             },
-            "caps": self._caps(ops, ""),
+            "requests": await self._bot_requests(ops, pid, bot_id),
+            "caps": caps if online else [x for x in caps if x in REQUEST_CAPS],
         }
 
     async def save_bot(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -742,7 +791,6 @@ class WebApi:
 
         count = int(number("spam_count", 2, 50, "刷屏消息条数"))
         interval = number("spam_interval", 0.1, 60, "刷屏消息间隔")
-        delay = number("welcome_delay", 0, 60, "欢迎延迟")
         prompt = str(body.get("at_prompt") or "").replace("\r\n", "\n").strip()
         if len(prompt) > 5000:
             raise ConfigError("@ 说明不能超过 5000 个字符")
@@ -755,7 +803,6 @@ class WebApi:
                 "at_prompt": prompt or AT_PROMPT,
                 "spam_count": count,
                 "spam_interval": interval,
-                "welcome_delay": delay,
             }
         )
         return {"settings": self._settings()}

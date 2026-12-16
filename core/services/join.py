@@ -20,7 +20,7 @@ NOTICE_HEAD = "【进群申请】"
 FROM_GROUP = "来自群："
 # 接在通知标题后面
 FILTERED = "被 QQ 拦下"
-HOW_TO = "引用本条发送「同意」「拒绝」或「拉黑」，后面可以写理由，不写也行"
+HOW_TO = "引用本条发送「同意」「拒绝」「忽略」或「拉黑」，后面可以写理由，不写也行"
 
 
 class JoinService:

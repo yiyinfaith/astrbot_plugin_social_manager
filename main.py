@@ -330,6 +330,12 @@ class SocialManagerPlugin(Star):
         async for result in self._run("refuse", event):
             yield result
 
+    @command("ignore")
+    async def cmd_ignore(self, event: AstrMessageEvent):
+        """不同意也不拒绝，只从待处理里移除，对方不会收到结果；需要引用通知"""
+        async for result in self._run("ignore", event):
+            yield result
+
     @command("reject")
     async def cmd_reject(self, event: AstrMessageEvent):
         """拒绝并拉黑申请人，群邀请则拉黑那个群；需要引用通知。用法：拉黑 [理由]"""

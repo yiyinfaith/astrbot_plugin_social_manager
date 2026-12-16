@@ -1,6 +1,6 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.0-8";
+import { Editor } from "./editor.js?v=1.0.0-9";
 import { LOGOS } from "./logos.js?v=1.0.0";
 import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.0-5";
 
@@ -132,7 +132,6 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口
  *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
- *   panels(平台编号) 列表末尾的固定板块，自己画右边的内容：{ id, name, symbol, desc, own, load(), draw(root, changed) }
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
 function renderBench(spec) {
@@ -160,7 +159,6 @@ function renderBench(spec) {
   );
   // 重画当前详情的标题和按钮，不动正在编辑的内容
   let drawHead = () => {};
-  let unlisted = spec.unlisted;
   $("view").append(platformBar(load), ...(spec.compact ? [] : [metrics]), bench);
   $("page-actions").append(
     button("刷新", {
@@ -196,7 +194,7 @@ function renderBench(spec) {
         ),
       ),
     );
-    note.textContent = unlisted;
+    note.textContent = spec.unlisted;
     note.hidden = state.listed;
     const query = state.query.trim().toLowerCase();
     const picked = options.find(([key]) => key === state.filter)[2];
@@ -212,9 +210,9 @@ function renderBench(spec) {
                 "span",
                 { class: "group-copy" },
                 h("span", { class: "group-name" }, item.name || item.id),
-                h("span", { class: "group-sub" }, (item.symbol ? item.sub() : [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · "))),
+                h("span", { class: "group-sub" }, [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · ")),
               ),
-              item.symbol ? (item.count() ? h("span", { class: "count" }, item.count()) : null) : spec.marks(item),
+              spec.marks(item),
               item.own.length ? h("span", { class: "mark", title: `单独设置了：${item.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
             ),
           )
@@ -252,22 +250,10 @@ function renderBench(spec) {
         return render();
       }
       if (keep === true) document.querySelector(".platform-bar").replaceWith(platformBar(load));
-      const panels = spec.panels?.(platform()) ?? [];
-      let failure = "";
-      const [result] = await Promise.all([
-        api(spec.list, { platform_id: state.platform }).catch((error) => {
-          // 列表读不出来时，固定板块照样能用
-          if (!panels.length) throw error;
-          failure = error.message;
-          return { [spec.list]: [], listed: false };
-        }),
-        ...panels.map((panel) => panel.load()),
-      ]);
+      const result = await api(spec.list, { platform_id: state.platform });
       if (mine !== ticket) return undefined;
-      const rows = result[spec.list];
-      state.items = [...rows, ...panels];
-      state.listed = result.listed && (rows.length > 0 || !panels.length);
-      unlisted = failure || (panels.length ? spec.none() : spec.unlisted);
+      state.items = result[spec.list];
+      state.listed = result.listed;
       // 一项都没有时不分左右两栏
       if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
       drawAll();
@@ -317,16 +303,6 @@ function renderBench(spec) {
       };
       if ((await act(item, "group/reset", "已恢复为跟随默认", done)) && state.current === id) await show(id);
     };
-    if (item.symbol) {
-      title.textContent = item.name;
-      about.textContent = item.desc;
-      const card = h("div", { class: "card-body" });
-      frame(avatar(item, 44), h("div", { class: "detail-copy" }, title, about), h("section", { class: "card" }, card));
-      item.draw(card, () => {
-        if (bench.isConnected) drawList();
-      });
-      return;
-    }
     drawHead = () => {
       title.textContent = item.name || item.id;
       face.replaceChildren(avatar(item, 44));
@@ -394,7 +370,6 @@ function renderBench(spec) {
 }
 
 function avatar(item, size = 34) {
-  if (item.symbol) return h("span", { class: "avatar symbol", style: `width:${size}px;height:${size}px` }, icon(item.symbol, size / 2));
   const letter = h("span", { class: "avatar", style: `width:${size}px;height:${size}px` }, (item.name || item.id).trim().slice(0, 1).toUpperCase());
   if (item.avatar) {
     const img = h("img", { src: item.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: () => img.remove() });
@@ -533,117 +508,21 @@ const botBench = () => ({
   list: "bots",
   detail: "bot",
   compact: true,
-  none: () => (BOT_CAPS.some((cap) => platform().caps.includes(cap)) ? "没有在线的机器人" : "这个平台没有开放修改机器人资料的接口"),
+  none: () => {
+    const has = (caps) => caps.some((cap) => platform().caps.includes(cap));
+    if (has(BOT_CAPS)) return "没有在线的机器人";
+    return has(["join_request", "contact_request"]) ? "没有待处理的申请；这个平台没有开放修改机器人资料的接口" : "这个平台没有开放修改机器人资料的接口";
+  },
   metrics: () => [],
   filters: () => [["all", "全部", () => true]],
   faded: () => false,
   sub: (b) => [b.status],
-  marks: () => null,
+  marks: (b) => (b.requests ? h("span", { class: "count", title: `${b.requests} 条待处理的申请` }, b.requests) : null),
   about: (b) => [b.id, b.status],
-  saved: (b, saved) => Object.assign(b, saved.bot),
+  note: (result) => (result.online ? "" : "这个账号没有连接，它收到的申请现在只能忽略。"),
+  saved: (b, saved) => Object.assign(b, saved.bot, { requests: saved.requests.length }),
   actions: () => [],
-  panels: (p) => (p.caps.includes("join_request") || p.caps.includes("contact_request") ? [requestPanel(p)] : []),
 });
-
-// ---------- 待处理的申请 ----------
-
-const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
-
-function requestPanel({ id: pid, online }) {
-  let requests = [];
-  let failure = "";
-  return {
-    id: "*requests",
-    name: "待处理的申请",
-    symbol: "contacts",
-    own: [],
-    desc: "进群申请、好友申请和群邀请都在这里，包括被 QQ 拦下的；这个平台的所有机器人共用",
-    load: async () => {
-      try {
-        ({ requests } = await api("account/requests", { platform_id: pid }));
-      } catch (error) {
-        failure = error.message;
-      }
-    },
-    count: () => requests.length,
-    sub: () => failure || (requests.length ? "等待处理" : "没有新的申请"),
-    draw: (root, changed) =>
-      failure
-        ? root.replaceChildren(empty(failure))
-        : drawRequests(root, pid, online, requests, (value) => {
-            requests = value;
-            changed();
-          }),
-  };
-}
-
-function drawRequests(root, pid, online, requests, changed) {
-  const send = (btn, item, action, text) =>
-    busy(btn, async () => {
-      try {
-        const result = await api("account/request", { platform_id: pid, flag: item.flag, action, text });
-        toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
-        requests = result.requests;
-        changed(requests);
-        if (root.isConnected) draw();
-      } catch (error) {
-        toast(error.message, "error");
-      }
-    });
-  // 处理一条后会重画，别的行里写到一半的内容要留着
-  const texts = new Map();
-  const draw = () => {
-    if (!requests.length) return root.replaceChildren(empty("没有待处理的申请"));
-    return root.replaceChildren(
-      ...requests.map((item) => {
-        const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
-        const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
-        const friend = item.kind === "friend";
-        // 直接点按钮就处理，想写再写
-        const text = h("input", {
-          class: "input",
-          type: "text",
-          maxlength: 100,
-          placeholder: friend ? "备注，可不写" : "理由，可不写",
-          title: friend ? "同意时设为好友备注，拉黑时记到黑名单里" : "拒绝或拉黑时告诉对方",
-          "aria-label": `给 ${who} 的${friend ? "备注" : "理由"}`,
-          oninput: () => texts.set(item.flag, text.value),
-        });
-        text.value = texts.get(item.flag) ?? "";
-        const approve = button("同意", { kind: "tonal", small: true, disabled: !online, onclick: () => send(approve, item, "approve", text.value) });
-        // 好友申请的接口不支持附带理由
-        const refuse = button("拒绝", { small: true, disabled: !online, onclick: () => send(refuse, item, "refuse", friend ? "" : text.value) });
-        const ignore = button("忽略", {
-          small: true,
-          title: "只从这里移除，不同意也不拒绝，对方不会收到结果",
-          onclick: () => send(ignore, item, "ignore"),
-        });
-        const reject = button("拉黑", {
-          small: true,
-          kind: "text-danger",
-          disabled: !online,
-          onclick: async () => {
-            const target = item.kind === "invite" ? `群 ${where}` : who;
-            const effect = { join: "以后申请进这个群会自动拒绝", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
-            if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject", text.value);
-          },
-        });
-        return h(
-          "div",
-          { class: "contact-item" },
-          h(
-            "div",
-            { class: "contact-copy" },
-            h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请" }, "被拦下"), who),
-            h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, item.source && `来源：${item.source}`, item.note, timeText(item.time)].filter(Boolean).join(" · ")),
-          ),
-          h("div", { class: "contact-actions" }, text, approve, refuse, ignore, reject),
-        );
-      }),
-    );
-  };
-  draw();
-}
 
 // ---------- 默认配置 ----------
 
@@ -860,7 +739,6 @@ function renderSettings() {
         row("连续消息条数", null, number(draft.spam_count, set("spam_count"), { min: 2, max: 50, label: "连续消息条数", suffix: "条" })),
         row("消息间隔", "相邻两条的间隔小于这个值才算", number(draft.spam_interval, set("spam_interval"), { min: 0.1, max: 60, step: 0.1, label: "消息间隔", suffix: "秒" })),
       ),
-      section("入群欢迎", "所有群共用", row("延迟发送", "等新成员加载完聊天界面再发，避免看不到", number(draft.welcome_delay, set("welcome_delay"), { max: 60, step: 0.5, label: "延迟发送", suffix: "秒" }))),
     );
     update();
   };

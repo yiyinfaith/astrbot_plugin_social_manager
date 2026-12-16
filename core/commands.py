@@ -362,6 +362,17 @@ COMMANDS: dict[str, Command] = {
             private=True,
         ),
         _C(
+            "ignore",
+            "忽略",
+            "申请审批",
+            "",
+            "不同意也不拒绝，只从待处理里移除，对方不会收到结果；需要引用通知",
+            caps=("join_request", "contact_request"),
+            perm="approve",
+            bot="member",
+            private=True,
+        ),
+        _C(
             "reject",
             "拉黑",
             "申请审批",

@@ -479,12 +479,12 @@ async def test_tools_offered_in_private(bot, qq):
 
 
 async def test_account_page(bot, qq):
-    scope = {"platform_id": "qq"}
+    scope = {"platform_id": "qq", "bot_id": BOT}
     await bot.request("777", "想进群", flag="j1")
     await friend(bot)
     page = await post(bot, "account", **scope)
     assert set(page["sections"]) == {"audit", "alert", "inspect"}
-    page = await post(bot, "account/requests", **scope)
+    page = await post(bot, "bot", **scope)
     kinds = {r["kind"]: r for r in page["requests"]}
     assert kinds["join"]["group_id"] == GROUP and kinds["friend"]["user_id"] == FRIEND
     result = await post(
@@ -499,7 +499,7 @@ async def test_account_page(bot, qq):
     mid = bot.remember(BOT, private(bot)[0])
     before = len(qq.calls)
     result = await post(bot, "account/request", **scope, flag="fr9", action="ignore")
-    assert result["message"] == "已忽略" and not result["requests"]
+    assert "已忽略" in result["message"] and not result["requests"]
     assert len(qq.calls) == before
     assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
@@ -552,3 +552,51 @@ def test_packet_roundtrip():
 async def test_old_help_name_still_works(bot):
     await bot.say(MEMBER, "/群管帮助")
     assert bot.components
+
+
+async def test_ignore_command(bot, qq):
+    await bot.request("777", "想进群", flag="j1")
+    await friend(bot)
+    mid = bot.remember(BOT, private(bot)[0])
+    assert "引用" in await bot.say(SUPER, "/忽略", group="")
+    # 不是审批员的人说「忽略」照常聊天
+    await bot.say(MEMBER, reply(mid), "/忽略", group="")
+    assert not bot.stopped
+    text = await bot.say(SUPER, reply(mid), "/忽略", group="")
+    assert "已忽略" in text and FRIEND in text
+    assert not qq.named("set_friend_add_request")
+    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    rows = await post(bot, "bot", platform_id="qq", bot_id=BOT)
+    assert [r["flag"] for r in rows["requests"]] == ["j1"]
+
+
+async def test_requests_belong_to_the_account_that_got_them(bot, qq):
+    """多个账号各看各的申请；没连着的账号有申请时也要列出来。"""
+    await friend(bot)
+    store = bot.app.store
+    for uid in ("20000", "30000"):
+        row = {"kind": "friend", "user_id": "9", "nickname": "x", "comment": ""}
+        row |= {"self_id": uid, "flag": uid}
+        await store.save_request("qq", uid, "*contact", {**row, "user_id": uid})
+    bot.adapter.bot._wsr_api_clients = {BOT: object(), "20000": object()}
+    rows = {x["id"]: x for x in (await post(bot, "bots", platform_id="qq"))["bots"]}
+    assert {k: x["requests"] for k, x in rows.items()} == {
+        BOT: 1,
+        "20000": 1,
+        "30000": 1,
+    }
+    assert rows["30000"]["status"] == "没有连接"
+    page = await post(bot, "bot", platform_id="qq", bot_id="30000")
+    assert not page["online"] and set(page["caps"]) == {
+        "join_request",
+        "contact_request",
+    }
+    body = {"platform_id": "qq", "bot_id": "30000", "flag": "30000"}
+    result = await post(bot, "account/request", **body, action="ignore")
+    assert "已忽略" in result["message"] and not result["requests"]
+    rows = (await post(bot, "bots", platform_id="qq"))["bots"]
+    assert [x["id"] for x in rows] == [BOT, "20000"]
+    # 一个账号都没连着时，有申请就不报错
+    bot.adapter.bot._wsr_api_clients = {}
+    rows = (await post(bot, "bots", platform_id="qq"))["bots"]
+    assert sorted(x["id"] for x in rows) == sorted([BOT, "20000"])

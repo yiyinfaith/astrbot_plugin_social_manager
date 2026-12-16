@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -28,6 +29,10 @@ from astrbot.core.star.star import star_map  # noqa: E402
 
 PACKAGE = ROOT.name
 main = importlib.import_module(f"{PACKAGE}.main")
+# 测试里欢迎不延迟
+_schema = importlib.import_module(f"{PACKAGE}.core.schema")
+_welcome = _schema.SECTIONS["welcome"]
+_welcome["delay"] = replace(_welcome["delay"], default=0.0)
 star_map[main.__name__].name = "astrbot_plugin_social_manager"
 
 BOT, OWNER, ADMIN, MEMBER, OTHER, SUPER = "10000", "1", "2", "3", "4", "9"
@@ -158,9 +163,7 @@ class Harness:
         # 测试里不下载字体
         self.app.fonts.prepare = lambda: None
         await self.plugin.initialize()
-        await self.app.store.save_settings(
-            {"spam_count": 3, "spam_interval": 5, "welcome_delay": 0}
-        )
+        await self.app.store.save_settings({"spam_count": 3, "spam_interval": 5})
         self.stage = WakingCheckStage()
         await self.stage.initialize(
             SimpleNamespace(

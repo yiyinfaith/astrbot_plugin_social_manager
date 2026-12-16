@@ -184,12 +184,10 @@ async def test_settings_live_in_plugin_config(bot):
         assert settings["spam_count"] == 50  # 配置页填超了，收回上限
         assert settings["spam_interval"] == 0.5
         assert settings["llm_auth"] is True
-        assert settings["welcome_delay"] == 1.5
         # 面板保存写回插件配置
-        await bot.app.store.save_settings({"welcome_delay": 3, "spam_count": 8})
-        assert config["welcome"] == {"delay": 3}
+        await bot.app.store.save_settings({"llm_auth": False, "spam_count": 8})
+        assert config["llm_tools"] == {"llm_auth": False}
         assert config["spam"]["count"] == 8
         assert Config.saved == 1
-        assert bot.app.store.settings()["welcome_delay"] == 3
     finally:
         bot.app.store.config = None

@@ -1166,6 +1166,11 @@ textarea.input {
   outline-offset: -3px;
 }
 
+.tabs .count {
+  display: inline-block;
+  margin-left: 6px;
+}
+
 .tabs .dot {
   display: none;
   position: absolute;
@@ -1314,10 +1319,6 @@ textarea.input {
 
 .bench-empty {
   grid-column: 1 / -1;
-}
-
-.avatar.symbol {
-  background: var(--field);
 }
 
 .count {

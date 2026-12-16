@@ -175,7 +175,6 @@ async def test_settings(bot):
         "at_prompt": "写 [at:QQ号]",
         "spam_count": 8,
         "spam_interval": 1.5,
-        "welcome_delay": 2,
     }
     assert (await post(bot, "settings", **body))["settings"] == body
     bad = {**body, "spam_count": 1}

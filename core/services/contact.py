@@ -23,8 +23,8 @@ FRIEND_HEAD = "【好友申请】"
 INVITE_HEAD = "【群邀请】"
 HEADS = {FRIEND_HEAD: "friend", INVITE_HEAD: "invite"}
 HOW_TO = {
-    "friend": "引用本条发送「同意」「拒绝」或「拉黑」；同意时可以在后面写好友备注，不写也行",
-    "invite": "引用本条发送「同意」「拒绝」或「拉黑」（拉黑这个群）；后面可以写理由，不写也行",
+    "friend": "引用本条发送「同意」「拒绝」「忽略」或「拉黑」；同意时可以在后面写好友备注，不写也行",
+    "invite": "引用本条发送「同意」「拒绝」「忽略」或「拉黑」（拉黑这个群）；后面可以写理由，不写也行",
 }
 DEDUP_SECONDS = 15
 # 人工同意的群邀请，在这段时间内进群不再按规则退出
@@ -55,6 +55,7 @@ class ContactService:
             "approve": self.cmd_approve,
             "refuse": self.cmd_refuse,
             "reject": self.cmd_reject,
+            "ignore": self.cmd_ignore,
         }
 
     # ---------- 公共 ----------
@@ -461,6 +462,17 @@ class ContactService:
         except OpError:
             return False
 
+    async def ignore(self, pid: str, request: dict[str, Any]) -> str:
+        """只从待处理里移除，不回应平台，所以平台离线时也能用。"""
+        key = (pid, str(request["flag"]))
+        if key in self._handling:
+            return "这条申请正在处理"
+        if not await self.app.store.is_pending(*key):
+            return DONE
+        await self.app.store.close_request(*key, "ignored")
+        who = f"{request.get('nickname') or '未知昵称'}（{request['user_id']}）"
+        return f"已忽略 {who} 的申请，对方不会收到结果"
+
     async def _command(self, call: Call, approve: bool, block: bool = False) -> str:
         if call.request is None:
             return DONE
@@ -474,6 +486,11 @@ class ContactService:
 
     async def cmd_reject(self, call: Call) -> str:
         return await self._command(call, False, block=True)
+
+    async def cmd_ignore(self, call: Call) -> str:
+        if call.request is None:
+            return DONE
+        return await self.ignore(call.ctx.platform_id, call.request)
 
     # ---------- 机器人动态 ----------
 

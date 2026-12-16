@@ -44,7 +44,6 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "at_prompt": AT_PROMPT,
     "spam_count": 5,
     "spam_interval": 0.5,
-    "welcome_delay": 1.5,
 }
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
@@ -54,13 +53,11 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
     "at_prompt": ("at_tool", "llm_prompt"),
     "spam_count": ("spam", "count"),
     "spam_interval": ("spam", "interval"),
-    "welcome_delay": ("welcome", "delay"),
 }
 # (最小值, 最大值)；配置页可以随便填，读取时收回范围内
 SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_count": (2, 50),
     "spam_interval": (0.1, 60),
-    "welcome_delay": (0, 60),
 }
 
 

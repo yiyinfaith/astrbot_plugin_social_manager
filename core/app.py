@@ -44,7 +44,7 @@ TICK_SECONDS = 20
 COMMAND_PREFIX = "cmd_"
 MAX_TARGETS = 20
 # 处理申请的指令：先找到是哪条申请，再决定按什么权限检查
-REVIEW_COMMANDS = ("approve", "refuse", "reject")
+REVIEW_COMMANDS = ("approve", "refuse", "reject", "ignore")
 
 
 @dataclass

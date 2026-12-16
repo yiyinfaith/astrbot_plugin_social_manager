@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from conftest import ADMIN, GROUP, MEMBER, OTHER, PACKAGE, SUPER, at, main, reply
 from PIL import Image
+from test_web_and_tools import post
 
 STORE = ("qq", GROUP)
 curfew_module = importlib.import_module(f"{PACKAGE}.core.services.curfew")
@@ -432,3 +433,27 @@ async def test_concurrent_saves(bot):
         )
     )
     assert len(bot.app.store.stored_group_ids("qq")) >= 30
+
+
+async def test_welcome_delay_per_group(bot, monkeypatch):
+    waits = []
+
+    async def sleep(seconds, *_):
+        waits.append(seconds)
+
+    module = type(bot.app.greet).__module__
+    monkeypatch.setattr(f"{module}.asyncio", SimpleNamespace(sleep=sleep))
+    scope = {"platform_id": "qq", "section": "welcome"}
+    config = {"enabled": True, "text": "hi", "delay": 3}
+    await post(bot, "group/section", **scope, group_id="", config=config)
+    await bot.notice("group_increase", "901")
+    config["delay"] = 0.5
+    await post(bot, "group/section", **scope, group_id=GROUP, config=config)
+    await bot.notice("group_increase", "902")
+    assert waits == [3, 0.5]
+    for bad in (-1, 61, "abc", True, "nan"):
+        config["delay"] = bad
+        result = await post(
+            bot, "group/section", **scope, group_id=GROUP, config=config
+        )
+        assert result["status"] == "error"

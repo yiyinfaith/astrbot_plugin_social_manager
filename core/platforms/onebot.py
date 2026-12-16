@@ -103,6 +103,7 @@ def _items(data: Any, *keys: str) -> list[dict]:
 class OneBotOps(BaseOps):
     name = "aiocqhttp"
     caps = PLATFORM_CAPS["aiocqhttp"]
+    multi_account = True
     inline_events = True
     strict_bot_role = True
     statuses = tuple(STATUSES)
@@ -115,6 +116,9 @@ class OneBotOps(BaseOps):
 
     def own_ids(self) -> list[str]:
         return self.connected_ids()
+
+    def is_connected(self, self_id: str) -> bool:
+        return self_id in self.connected_ids()
 
     def _self_id(self, ctx: Ctx) -> str:
         """优先用事件所属的号；那个号已离线时换成同样在群里的在线号。"""

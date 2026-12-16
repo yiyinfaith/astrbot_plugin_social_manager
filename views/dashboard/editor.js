@@ -41,7 +41,10 @@ const ACCOUNT_TABS = [
 const BOT_TABS = [
   { key: "bot", label: "资料", cards: ["bot"] },
   { key: "persona", label: "人格", cards: ["persona"] },
+  { key: "requests", label: "待处理的申请", cards: ["requests"] },
 ];
+
+const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 
 const KINDS = {
   group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响", none: "这个平台没有开放群管理接口，没有可以设置的内容" },
@@ -73,6 +76,7 @@ const NEEDS = {
   album: ["album"],
   bot: ["bot_name", "bot_avatar", "bot_signature", "bot_status"],
   persona: ["bot_name", "bot_avatar"],
+  requests: ["join_request", "contact_request"],
 };
 
 const CARD_INFO = {
@@ -97,6 +101,7 @@ const CARD_INFO = {
   album: ["群相册", "「上传群相册」指令的设置"],
   bot: ["机器人资料", "只提交改过的项；QQ 对昵称和头像的修改次数有限制"],
   persona: ["人格资料", "给每个人格配一份昵称和头像，这个平台的所有机器人共用"],
+  requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
 };
 
 // 卡片 -> 后端的名单名称
@@ -148,8 +153,10 @@ export class Editor {
     this.detail = detail;
     this.caps = new Set(detail.caps);
     this.drafts = {};
+    // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
+    this.remarks = new Map();
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED), bot: ["bot"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -159,6 +166,8 @@ export class Editor {
   base(name) {
     if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
     if (BLOCKED[name]) return { own: true, config: this.detail.blocked[BLOCKED[name]].map((x) => x.id) };
+    // 申请是直接处理的，没有要保存的内容
+    if (name === "requests") return { own: true, config: null };
     if (name === "bot") {
       const { name: nickname, signature, status } = this.detail.bot;
       return { own: true, config: { name: nickname, signature, status, avatar: "" } };
@@ -233,13 +242,15 @@ export class Editor {
             },
           },
           tab.label,
+          tab.key === "requests" && this.detail.requests.length ? h("span", { class: "count" }, this.detail.requests.length) : null,
           h("i", { class: "dot", title: "有未保存的修改" }),
         );
         this.tabButtons[tab.key] = { btn, cards: tab.cards };
         return btn;
       }),
     );
-    const missing = this.tabs.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
+    // 没连着的账号不是平台不支持，不用列
+    const missing = this.detail.online === false ? [] : this.tabs.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
     this.root.replaceChildren(
       bar,
       h(
@@ -312,7 +323,7 @@ export class Editor {
             ),
         ),
         body,
-        footer,
+        name === "requests" ? "" : footer,
       );
       footer.append(...this.footer(name, draft, draw).filter(Boolean));
       update();
@@ -526,6 +537,7 @@ export class Editor {
     return [
       this.message(data, set, { title: "发送欢迎消息", hint: "关闭后不发欢迎，下面的进群禁言仍然有效" }),
       row("@ 新成员", "在欢迎消息开头 @ TA", toggle(data.at, set("at"), "@ 新成员")),
+      row("延迟发送", "等新成员加载完聊天界面再发，避免看不到", number(data.delay, set("delay"), { max: 60, step: 0.5, label: "延迟发送", suffix: "秒" })),
       this.caps.has("mute") && row("进群禁言", "新成员进群后先禁言一段时间，0 为关闭", duration(data.mute_time, set("mute_time"), { label: "进群禁言时长" })),
     ];
   }
@@ -749,7 +761,7 @@ export class Editor {
     return [
       h("p", { class: "notice" }, "除了「盒」，这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
       usable.map((c) => row(c.label, c.desc, toggle(data.allow.includes(c.key), flip(c.key), c.label))),
-      h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「同意」「拒绝」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
+      h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「同意」「拒绝」「忽略」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
     ];
   }
 
@@ -895,6 +907,66 @@ export class Editor {
         : h("p", { class: "muted" }, "还没有人格，请先在 AstrBot 的「人格设定」里添加。"),
       this.caps.has("bot_avatar") && personas.length > 0 && h("p", { class: "config-hint perm-note" }, "用「设置bot头像」换头像时，会自动记到当时正在用的人格上。"),
     ];
+  }
+
+  body_requests() {
+    const { detail } = this;
+    if (!detail.requests.length) return empty("没有待处理的申请");
+    const offline = !this.platform.online || !detail.online;
+    const send = (btn, item, action, text) =>
+      busy(btn, async () => {
+        try {
+          const result = await this.api("account/request", { platform_id: detail.platform_id, bot_id: detail.bot_id, flag: item.flag, action, text });
+          toast(result.message, /失败|处理过/.test(result.message) ? "error" : "success");
+          detail.requests = result.requests;
+          this.onsaved?.(detail);
+          if (this.detail === detail) this.render();
+        } catch (error) {
+          toast(error.message, "error");
+        }
+      });
+    return detail.requests.map((item) => {
+      const who = `${item.nickname || "未知昵称"}（${item.user_id}）`;
+      const where = item.group_id && `${item.group_name || "群"}（${item.group_id}）`;
+      const friend = item.kind === "friend";
+      // 直接点按钮就处理，想写再写
+      const text = h("input", {
+        class: "input",
+        type: "text",
+        maxlength: 100,
+        placeholder: friend ? "备注，可不写" : "理由，可不写",
+        title: friend ? "同意时设为好友备注，拉黑时记到黑名单里" : "拒绝或拉黑时告诉对方",
+        "aria-label": `给 ${who} 的${friend ? "备注" : "理由"}`,
+        oninput: () => this.remarks.set(item.flag, text.value),
+      });
+      text.value = this.remarks.get(item.flag) ?? "";
+      const approve = button("同意", { kind: "tonal", small: true, disabled: offline, onclick: () => send(approve, item, "approve", text.value) });
+      // 好友申请的接口不支持附带理由
+      const refuse = button("拒绝", { small: true, disabled: offline, onclick: () => send(refuse, item, "refuse", friend ? "" : text.value) });
+      const ignore = button("忽略", { small: true, title: "只从这里移除，不同意也不拒绝，对方不会收到结果", onclick: () => send(ignore, item, "ignore") });
+      const reject = button("拉黑", {
+        small: true,
+        kind: "text-danger",
+        disabled: offline,
+        onclick: async () => {
+          const target = item.kind === "invite" ? `群 ${where}` : who;
+          const effect = { join: "以后申请进这个群会自动拒绝", friend: "以后加好友、拉机器人进群会自动拒绝", invite: "以后邀请机器人进这个群会自动拒绝" }[item.kind];
+          if (await confirm("拒绝并拉黑？", `会拉黑 ${target}，${effect}。`, "拉黑", true)) await send(reject, item, "reject", text.value);
+        },
+      });
+      const when = new Date(item.time * 1000).toLocaleString("zh-CN", { hour12: false });
+      return h(
+        "div",
+        { class: "contact-item" },
+        h(
+          "div",
+          { class: "contact-copy" },
+          h("div", { class: "config-title" }, h("span", { class: "badge" }, REQUEST_KINDS[item.kind]), item.filtered && h("span", { class: "badge warn", title: "被 QQ 判定为可疑或过滤掉的申请" }, "被拦下"), who),
+          h("div", { class: "config-hint" }, [where, item.comment && `验证信息：${item.comment}`, item.source && `来源：${item.source}`, item.note, when].filter(Boolean).join(" · ")),
+        ),
+        h("div", { class: "contact-actions" }, text, approve, refuse, ignore, reject),
+      );
+    });
   }
 
   // ---------- 图片 ----------

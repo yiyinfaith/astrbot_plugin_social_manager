@@ -81,9 +81,7 @@ class GreetService:
             except OpError as exc:
                 logger.warning("[社交] 群 %s 进群禁言失败：%s", ctx.group_id, exc)
         if data["enabled"]:
-            await asyncio.sleep(
-                max(0.0, float(self.app.store.settings()["welcome_delay"]))
-            )
+            await asyncio.sleep(data["delay"])
             await self.send(ops, event, data, at=data["at"])
 
     async def on_leave(self, ops: BaseOps, event: GroupEvent) -> None:

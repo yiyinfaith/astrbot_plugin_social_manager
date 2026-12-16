@@ -259,6 +259,8 @@ class BaseOps:
     caps: frozenset[str] = frozenset()
     # 配置单位是「服务器」、需要另选发送频道的平台
     has_channels = False
+    # 一个平台实例能不能同时连着多个机器人账号
+    multi_account = False
     # 成员接口能准确反映机器人身份时为 True，会在执行前先检查机器人是不是管理员；
     # 其他平台的权限由角色或应用授权决定，直接以接口返回为准
     strict_bot_role = False
@@ -306,6 +308,10 @@ class BaseOps:
     def own_ids(self) -> list[str]:
         """同一个平台实例连着的所有机器人账号。"""
         return []
+
+    def is_connected(self, self_id: str) -> bool:
+        """平台在运行时，这个账号是不是也连着；只有能连多个账号的平台才会不同。"""
+        return True
 
     def message_id(self, event: Any) -> str:
         return str(event.message_obj.message_id or "")

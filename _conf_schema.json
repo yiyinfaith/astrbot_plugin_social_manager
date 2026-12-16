@@ -57,18 +57,5 @@
         "hint": "相邻两条的间隔小于这个值才算，0.1～60 秒"
       }
     }
-  },
-  "welcome": {
-    "description": "入群欢迎",
-    "type": "object",
-    "hint": "所有群共用",
-    "items": {
-      "delay": {
-        "description": "延迟发送（秒）",
-        "type": "float",
-        "default": 1.5,
-        "hint": "等新成员加载完聊天界面再发，避免看不到，0～60 秒"
-      }
-    }
   }
 }

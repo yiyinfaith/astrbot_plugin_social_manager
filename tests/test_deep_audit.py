@@ -24,7 +24,9 @@ SCOPE = {"platform_id": "qq", "group_id": GROUP}
 
 
 async def requests(bot):
-    return (await post(bot, "account/requests", platform_id="qq"))["requests"]
+    await post(bot, "bots", platform_id="qq")
+    scope = {"platform_id": "qq", "bot_id": BOT}
+    return (await post(bot, "bot", **scope))["requests"]
 
 
 async def act(bot, flag, action):
@@ -318,7 +320,7 @@ async def test_doubtful_friend_requests_are_listed(bot, qq):  # noqa: F811
 async def test_ignored_doubt_stays_hidden(bot, qq):  # noqa: F811
     qq.replies["get_doubt_friends_add_request"] = [doubt(when=1)]
     (row,) = await requests(bot)
-    assert await act(bot, row["flag"], "ignore") == "已忽略"
+    assert "已忽略" in await act(bot, row["flag"], "ignore")
     await bot.app.store.close()
     await bot.app.store.open()
     assert not await requests(bot)

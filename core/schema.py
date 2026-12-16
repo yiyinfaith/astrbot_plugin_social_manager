@@ -98,6 +98,10 @@ def _i(default: int, low: int, high: int, label: str) -> Field:
     return Field("int", default, label, low, high)
 
 
+def _f(default: float, low: int, high: int, label: str) -> Field:
+    return Field("float", default, label, low, high)
+
+
 def _t(default: str, label: str, limit: int = 2000) -> Field:
     return Field("text", default, label, limit=limit)
 
@@ -113,6 +117,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "text": _t("欢迎 {nickname} 加入 {group_name}～", "进群欢迎词"),
         "images": Field("images", [], "欢迎图片"),
         "channel": _t("", "欢迎发送频道", 64),
+        "delay": _f(1.5, 0, 60, "欢迎延迟"),
         "mute_time": _i(0, 0, BAN_TIME_MAX, "进群禁言时长"),
     },
     "leave": {
@@ -265,7 +270,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "set_group_portrait": ("设置群头像", "管理员"),
     "set_group_name": ("设置群名", "管理员"),
     "curfew": ("开启宵禁 / 关闭宵禁", "管理员"),
-    "approve": ("同意 / 拒绝", "高等级成员"),
+    "approve": ("同意 / 拒绝 / 忽略", "高等级成员"),
     "get_group_member_list": ("群友信息", "成员"),
     "clear_group_member": ("清理群友", "管理员"),
     "upload_group_file": ("上传群文件", "成员"),
@@ -375,6 +380,15 @@ def clean_value(field: Field, value: Any) -> Any:
             number = int(value)
         except (TypeError, ValueError, OverflowError):
             raise ConfigError(f"{field.label}应为整数") from None
+        if not field.low <= number <= field.high:
+            raise ConfigError(f"{field.label}应在 {field.low}～{field.high} 之间")
+        return number
+    if kind == "float":
+        try:
+            number = float("nan") if isinstance(value, bool) else float(value)
+        except (TypeError, ValueError, OverflowError):
+            raise ConfigError(f"{field.label}应为数字") from None
+        # NaN 和任何数比较都不成立，也会在这里拦下
         if not field.low <= number <= field.high:
             raise ConfigError(f"{field.label}应在 {field.low}～{field.high} 之间")
         return number
