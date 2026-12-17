@@ -403,7 +403,7 @@ class WebApi:
         if ops is not None and "friends" in ops.caps:
             try:
                 friends = await asyncio.wait_for(
-                    ops.friends(Ctx(pid, "", "", "")), PLATFORM_TIMEOUT
+                    ops.contacts(Ctx(pid, "", "", "")), PLATFORM_TIMEOUT
                 )
             except (OpError, TimeoutError) as exc:
                 logger.info("[社交] 获取 %s 的好友列表失败：%s", pid, exc)
@@ -414,14 +414,17 @@ class WebApi:
         result = []
         for uid in {**rows, **known}:
             row, info = rows.get(uid, {}), known.get(uid, {})
+            device, name = ops.own_devices.get(uid, ("", "")) if ops else ("", "")
             avatar = row.get("avatar") or (ops.avatar(uid) if ops else "")
             result.append(
                 {
                     "id": uid,
-                    "name": row.get("name") or info.get("name") or "",
-                    "avatar": avatar,
-                    # 平台给不出好友列表时为空，表示不知道
-                    "friend": None if friends is None else uid in rows,
+                    "name": name or row.get("name") or info.get("name") or "",
+                    # 设备的编号和别人的 QQ 号相同，不能用来取头像
+                    "avatar": "" if device else avatar,
+                    "device": device,
+                    # 平台给不出好友列表时为空，表示不知道；设备不算好友
+                    "friend": None if friends is None or device else uid in rows,
                     "own": sorted(store.own_sections(pid, chat_scope(uid))),
                     "paused": store.paused_until(pid, uid),
                     "last_seen": info.get("last_seen", 0),
@@ -430,6 +433,7 @@ class WebApi:
         result.sort(
             key=lambda r: (
                 r["friend"] is False,
+                bool(r["device"]),
                 not (r["own"] or r["paused"]),
                 -r["last_seen"],
                 r["name"] or r["id"],

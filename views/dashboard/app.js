@@ -1,8 +1,8 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.1-2";
-import { LOGOS } from "./logos.js?v=1.0.1-2";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.1-2";
+import { Editor } from "./editor.js?v=1.0.4";
+import { LOGOS } from "./logos.js?v=1.0.4";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.4";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -210,7 +210,7 @@ function renderBench(spec) {
                 "span",
                 { class: "group-copy" },
                 h("span", { class: "group-name" }, item.name || item.id),
-                h("span", { class: "group-sub" }, [item.name && item.id, ...spec.sub(item)].filter(Boolean).join(" · ")),
+                h("span", { class: "group-sub" }, [item.name && !item.device && item.id, ...spec.sub(item)].filter(Boolean).join(" · ")),
               ),
               spec.marks(item),
               item.own.length ? h("span", { class: "mark", title: `单独设置了：${item.own.map((s) => state.meta.sections[s]).join("、")}` }, icon("sliders", 15)) : null,
@@ -370,6 +370,7 @@ function renderBench(spec) {
 }
 
 function avatar(item, size = 34) {
+  if (item.device) return h("span", { class: "avatar device", style: `width:${size}px;height:${size}px` }, icon(item.device, Math.round(size * 0.56)));
   const letter = h("span", { class: "avatar", style: `width:${size}px;height:${size}px` }, (item.name || item.id).trim().slice(0, 1).toUpperCase());
   if (item.avatar) {
     const img = h("img", { src: item.avatar, alt: "", loading: "lazy", referrerpolicy: "no-referrer", onerror: () => img.remove() });
@@ -458,9 +459,9 @@ const chatBench = () => ({
     items.some((c) => c.friend === false) && ["stranger", "非好友", (c) => c.friend === false],
   ],
   faded: () => false,
-  sub: (c) => [c.friend === false && "非好友"],
+  sub: (c) => [c.device && "自己的设备", c.friend === false && "非好友"],
   marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
-  about: (c) => [c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
+  about: (c) => [c.device ? "机器人账号自己的设备" : c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
   note: (result) => (result.exempt ? "TA 是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对 TA 不生效。" : ""),
   actions: (c, { act, remove }) => [
     c.paused &&
@@ -486,6 +487,7 @@ const chatBench = () => ({
         },
       }),
     !c.friend &&
+      !c.device &&
       button("删除数据", {
         iconName: "trash",
         small: true,

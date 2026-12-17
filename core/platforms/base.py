@@ -270,8 +270,8 @@ class BaseOps:
     inline_events = False
     # 能设置的在线状态
     statuses: tuple[str, ...] = ()
-    # 机器人账号自己的设备在私聊里用的号码，不是好友，当作机器人自己
-    own_devices: frozenset[str] = frozenset()
+    # 机器人账号自己的设备在私聊里用的编号 -> (图标, 名称)，只用来显示
+    own_devices: dict[str, tuple[str, str]] = {}
 
     def __init__(self, inst: Any, store: Any) -> None:
         self.inst = inst
@@ -588,6 +588,10 @@ class BaseOps:
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
         """[{"id", "name"}]"""
         raise Unsupported("查看好友列表")
+
+    async def contacts(self, ctx: Ctx) -> list[dict[str, str]]:
+        """好友，加上 own_devices 里的设备；只用来显示，要操作好友用 friends。"""
+        return await self.friends(ctx)
 
     def avatar(self, uid: str, size: int = 100) -> str:
         """能直接由账号得出的头像链接。"""

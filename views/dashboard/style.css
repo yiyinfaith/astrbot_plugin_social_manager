@@ -1057,6 +1057,11 @@ textarea.input {
   font-weight: 600;
 }
 
+.avatar.device {
+  background: linear-gradient(180deg, #3fb4ff, #1a8cf5);
+  color: #fff;
+}
+
 .avatar img {
   position: absolute;
   inset: 0;

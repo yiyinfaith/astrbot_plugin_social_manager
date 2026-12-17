@@ -44,6 +44,9 @@ const PATHS = {
   check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
   copy: '<rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2"/><path d="M15.500 8.500V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.500a2 2 0 0 0 2 2h2.500"/>',
   info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 7.800v.1"/>',
+  desktop: '<rect x="3.500" y="4.500" width="17" height="11.500" rx="1.500"/><path d="M12 16v3.500M8.500 19.500h7"/>',
+  phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  tablet: '<rect x="4.500" y="3" width="15" height="18" rx="2"/><path d="M11 18h2"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
 };
 

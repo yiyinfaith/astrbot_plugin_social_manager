@@ -61,22 +61,31 @@ class RelationService:
         return (call.ctx.platform_id, call.ctx.self_id, sender, kind)
 
     async def listing(self, call: Call, kind: str) -> str:
-        rows = await self.fetch(call.ops, call.ctx, kind)
+        friend, devices = kind == "friend", []
+        if friend:
+            own = call.ops.own_devices
+            contacts = await call.ops.contacts(call.ctx)
+            rows = [row for row in contacts if row["id"] not in own]
+            devices = [own[row["id"]][1] for row in contacts if row["id"] in own]
+        else:
+            rows = await self.fetch(call.ops, call.ctx, kind)
         now = time.monotonic()
         self._lists = {
             k: v for k, v in self._lists.items() if now - v[0] < LIST_SECONDS
         }
         self._lists[self._key(call, kind)] = (now, rows)
-        friend = kind == "friend"
-        if not rows:
-            return "还没有好友" if friend else "还没有加入任何群"
-        lines = [f"共 {len(rows)} 个{'好友' if friend else '群'}"]
+        if rows:
+            lines = [f"共 {len(rows)} 个{'好友' if friend else '群'}"]
+        else:
+            lines = ["还没有好友" if friend else "还没有加入任何群"]
         for index, row in enumerate(rows, 1):
             count = row.get("member_count")
             lines.append(
                 f"{index}. {brief(row.get('name') or '未命名', 30)}（{row['id']}）"
                 + (f" {count} 人" if count else "")
             )
+        if devices:
+            lines.append(f"自己的设备：{'、'.join(devices)}")
         return "\n".join(lines)
 
     async def cmd_group_list(self, call: Call) -> str:

@@ -39,9 +39,7 @@ class ChatService:
 
     async def inspect(self, ops: BaseOps, ctx: Ctx, event: Any) -> None:
         pid, uid = ctx.platform_id, str(event.get_sender_id() or "")
-        if not uid or uid == ctx.self_id or uid in ops.own_devices:
-            return
-        if not event.get_messages():
+        if not uid or uid == ctx.self_id or not event.get_messages():
             return
         store = self.app.store
         await store.touch_chat(pid, uid, str(event.get_sender_name() or ""))
@@ -74,7 +72,7 @@ class ChatService:
 
     async def _is_friend(self, ops: BaseOps, ctx: Ctx, uid: str) -> bool:
         """平台不提供好友列表或查询失败时当作好友，宁可回应。"""
-        if "friends" not in ops.caps:
+        if "friends" not in ops.caps or uid in ops.own_devices:
             return True
         key, now = (ctx.platform_id, ctx.self_id), time.monotonic()
         at, known = self._friends.get(key, (None, set()))

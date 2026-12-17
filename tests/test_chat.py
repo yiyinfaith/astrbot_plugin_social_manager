@@ -170,7 +170,7 @@ async def test_chat_list_and_delete(bot, qq):
     await save(bot, "chat", "888", enabled=False)
     page = await post(bot, "chats", **SCOPE)
     rows = {r["id"]: r for r in page["chats"]}
-    assert page["listed"] and set(rows) == {MEMBER, "6", OTHER, "888"}
+    assert page["listed"] and set(rows) == {MEMBER, "6", OTHER, "888", *DEVICES}
     assert rows["6"]["friend"] and rows["6"]["name"] == "老乙"
     assert rows[OTHER]["friend"] is False and rows[OTHER]["name"] == "小红"
     assert rows["888"]["own"] == ["chat"]
@@ -181,19 +181,59 @@ async def test_chat_list_and_delete(bot, qq):
     assert {r["id"] for r in (await post(bot, "chats", **SCOPE))["chats"]} == {
         MEMBER,
         "6",
+        *DEVICES,
     }
     qq.fail["get_friend_list"] = "坏了"
     page = await post(bot, "chats", **SCOPE)
     assert not page["listed"] and page["chats"] == []
 
 
-async def test_own_devices_are_not_friends(bot, qq):
+DEVICES = {"2113929217", "2113929218", "2113929219"}
+
+
+async def test_own_devices_are_only_shown(bot, qq):
     await save(bot, "chat", friend_only=True)
     assert (await talk(bot, OTHER))[0] is True
-    # 从自己的手机发来的消息照常回应，也不会出现在私聊列表里
+    # 从自己的手机发来的消息照常回应，也能单独设置
     assert (await talk(bot, "2113929218"))[0] is False
-    rows = {r["id"] for r in (await post(bot, "chats", **SCOPE))["chats"]}
-    assert rows == {MEMBER, "6", OTHER}
+    rows = {r["id"]: r for r in (await post(bot, "chats", **SCOPE))["chats"]}
+    assert set(rows) == {MEMBER, "6", OTHER, *DEVICES}
+    shown = [rows[uid] for uid in sorted(DEVICES)]
+    assert [r["name"] for r in shown] == ["我的电脑", "我的手机", "我的Pad"]
+    assert [r["device"] for r in shown] == ["desktop", "phone", "tablet"]
+    # 头像按编号取会取到陌生人的
+    assert all(r["avatar"] == "" and r["friend"] is None for r in shown)
+    assert rows["6"]["device"] == "" and rows["6"]["avatar"]
+    await save(bot, "chat", "2113929218", enabled=False)
+    assert (await talk(bot, "2113929218"))[0] is True
+    _, text = await talk(bot, SUPER, "/好友列表")
+    assert "共 2 个好友" in text and "自己的设备：我的电脑、我的手机、我的Pad" in text
+    assert "21139292" not in text
+
+
+async def test_own_devices_never_reach_the_stranger(bot, qq):
+    ops = bot.app.ops["qq"]
+    ctx = main.App.__init__.__globals__["ChatService"].inspect.__globals__["Ctx"](
+        "qq", "", "", BOT
+    )
+    qq.calls.clear()
+    for uid in DEVICES:
+        for attempt in (
+            ops.add_friend(ctx, uid, "你好", ""),
+            ops.delete_friend(ctx, uid),
+            ops.share(ctx, MEMBER, "user", uid),
+            ops.chat_log(ctx, "user", uid, 5),
+            ops.send_private(uid, "通知"),
+            ops.forward(ctx, uid, [{"message": "记录"}], 50),
+        ):
+            with pytest.raises(Exception, match="自带的设备"):
+                await attempt
+        assert "自带的设备" in await bot.say(SUPER, f"/加好友 {uid}", group="")
+        assert "不是好友" in await bot.say(SUPER, f"/删好友 {uid}", group="")
+        assert not qq.named("send_packet") and not qq.named("delete_friend")
+    # 随机推荐只从真正的好友和群里选
+    pool = {await bot.app.relation.random_target(ops, ctx) for _ in range(200)}
+    assert not {uid for _, uid in pool} & DEVICES
 
 
 async def test_sections_stay_in_their_scope(bot, qq):
