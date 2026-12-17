@@ -18,6 +18,9 @@ async def qq(bot):
         {"user_id": int(MEMBER), "nickname": "小明"},
         {"user_id": 6, "nickname": "好友乙", "remark": "老乙"},
         {"user_id": int(BOT), "nickname": "机器人"},
+        {"user_id": 2113929217, "nickname": "我的电脑"},
+        {"user_id": 2113929218, "nickname": "我的手机"},
+        {"user_id": 2113929219, "nickname": "我的Pad"},
     ]
     return bot.qq
 
@@ -182,6 +185,15 @@ async def test_chat_list_and_delete(bot, qq):
     qq.fail["get_friend_list"] = "坏了"
     page = await post(bot, "chats", **SCOPE)
     assert not page["listed"] and page["chats"] == []
+
+
+async def test_own_devices_are_not_friends(bot, qq):
+    await save(bot, "chat", friend_only=True)
+    assert (await talk(bot, OTHER))[0] is True
+    # 从自己的手机发来的消息照常回应，也不会出现在私聊列表里
+    assert (await talk(bot, "2113929218"))[0] is False
+    rows = {r["id"] for r in (await post(bot, "chats", **SCOPE))["chats"]}
+    assert rows == {MEMBER, "6", OTHER}
 
 
 async def test_sections_stay_in_their_scope(bot, qq):

@@ -39,7 +39,9 @@ class ChatService:
 
     async def inspect(self, ops: BaseOps, ctx: Ctx, event: Any) -> None:
         pid, uid = ctx.platform_id, str(event.get_sender_id() or "")
-        if not uid or uid == ctx.self_id or not event.get_messages():
+        if not uid or uid == ctx.self_id or uid in ops.own_devices:
+            return
+        if not event.get_messages():
             return
         store = self.app.store
         await store.touch_chat(pid, uid, str(event.get_sender_name() or ""))

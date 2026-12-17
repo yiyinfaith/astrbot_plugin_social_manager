@@ -37,6 +37,9 @@ from .base import (
     to_int,
 )
 
+# QQ 的「我的电脑」「我的手机」「我的Pad」，协议端会放进好友列表，
+# 但按号码取到的头像和资料是别人的
+OWN_DEVICES = frozenset({"2113929217", "2113929218", "2113929219"})
 # 一次最多读取的可疑好友申请
 MAX_DOUBT = 50
 REMARK_DELAY = 2
@@ -108,6 +111,7 @@ class OneBotOps(BaseOps):
     inline_events = True
     strict_bot_role = True
     statuses = tuple(STATUSES)
+    own_devices = OWN_DEVICES
 
     # ---------- 调用 ----------
 
@@ -735,8 +739,9 @@ class OneBotOps(BaseOps):
                 "avatar": self.avatar(str(row["user_id"])),
             }
             for row in _items(await self.call(ctx, "get_friend_list"), "friends")
-            # 好友列表里有的协议端会带上机器人自己
-            if row.get("user_id") and str(row["user_id"]) != ctx.self_id
+            # 有的协议端会带上机器人自己和自己的设备
+            if row.get("user_id")
+            and str(row["user_id"]) not in {ctx.self_id, *OWN_DEVICES}
         ]
 
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:

@@ -270,6 +270,8 @@ class BaseOps:
     inline_events = False
     # 能设置的在线状态
     statuses: tuple[str, ...] = ()
+    # 机器人账号自己的设备在私聊里用的号码，不是好友，当作机器人自己
+    own_devices: frozenset[str] = frozenset()
 
     def __init__(self, inst: Any, store: Any) -> None:
         self.inst = inst
