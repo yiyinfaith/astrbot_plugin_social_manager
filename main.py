@@ -746,7 +746,7 @@ class SocialManagerPlugin(Star):
             ),
             "add_friend": (
                 "friend_add",
-                lambda call: relation.add_friend(
+                lambda call: relation.tool_add(
                     call, target, str(message or "").strip(), str(remark or "").strip()
                 ),
             ),

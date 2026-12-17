@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from ..app import App, Call
 
 MAX_USERS = 5
+DEVICE = "这是机器人账号自己的设备，没有资料卡片；查别人请写 QQ 号"
 
 
 class ProfileService:
@@ -93,6 +94,8 @@ class ProfileService:
         users = [t.user_id for t in call.targets]
         users += [x.removeprefix("@") for x in tokens]
         sender = str(call.event.get_sender_id())
+        if not users and call.ops.from_device(call.event):
+            return DEVICE
         receiver = "" if call.ctx.group_id else sender
         problems = []
         for uid in list(dict.fromkeys(users or [sender]))[:MAX_USERS]:
@@ -111,6 +114,8 @@ class ProfileService:
         uid = uid or sender
         if not is_id(uid):
             return "user_id 应为 QQ 号"
+        if uid == sender and call.ops.from_device(call.event):
+            return DEVICE
         if reason := self._refusal(call, uid):
             return reason
         if not send_image:

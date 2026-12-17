@@ -63,10 +63,9 @@ class RelationService:
     async def listing(self, call: Call, kind: str) -> str:
         friend, devices = kind == "friend", []
         if friend:
-            own = call.ops.own_devices
             contacts = await call.ops.contacts(call.ctx)
-            rows = [row for row in contacts if row["id"] not in own]
-            devices = [own[row["id"]][1] for row in contacts if row["id"] in own]
+            rows = [row for row in contacts if not row.get("device")]
+            devices = [row["name"] for row in contacts if row.get("device")]
         else:
             rows = await self.fetch(call.ops, call.ctx, kind)
         now = time.monotonic()
@@ -205,6 +204,12 @@ class RelationService:
         if row is None:
             return f"不是好友：{uid}"
         return await self.delete_friend(call.ops, call.ctx, row)
+
+    async def tool_add(self, call: Call, uid: str, text: str, remark: str) -> str:
+        # 模型只看得到发送者的编号，从自己的设备说「加我」会加到同号的陌生人
+        if uid == str(call.event.get_sender_id()) and call.ops.from_device(call.event):
+            return "对方是机器人账号自己的设备，不用加好友"
+        return await self.add_friend(call, uid, text, remark)
 
     async def tool_share(self, call: Call, kind: str, target: str) -> str:
         if not target:

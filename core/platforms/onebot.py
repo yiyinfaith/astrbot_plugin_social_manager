@@ -38,7 +38,7 @@ from .base import (
 )
 
 # QQ 自带的设备入口，用来给自己的设备传文件。它们没有 QQ 号，协议端用这几个
-# 内部编号代替，而同号的 QQ 属于别人，所以只显示，绝不能拿来操作
+# 内部编号代替，而同号的 QQ 属于别人，所以要连名称一起认，见 BaseOps.is_device
 OWN_DEVICES = {
     "2113929217": ("desktop", "我的电脑"),
     "2113929218": ("phone", "我的手机"),
@@ -140,9 +140,6 @@ class OneBotOps(BaseOps):
         )
 
     async def call(self, ctx: Ctx, action: str, **params: Any) -> Any:
-        # 带群号的是群成员操作，对方确实是这个 QQ 号的主人
-        if "group_id" not in params and action != "get_stranger_info":
-            self._reject_device(params.get("user_id"))
         self_id = self._self_id(ctx)
         if is_id(self_id):
             params["self_id"] = int(self_id)
@@ -189,11 +186,6 @@ class OneBotOps(BaseOps):
         if not is_id(ctx.group_id):
             raise OpError("无效的群号")
         return int(ctx.group_id)
-
-    @staticmethod
-    def _reject_device(uid: Any) -> None:
-        if str(uid) in OWN_DEVICES:
-            raise OpError("这是 QQ 自带的设备，不是好友，不能这样操作")
 
     @staticmethod
     def _uid(uid: str) -> int:
@@ -724,13 +716,13 @@ class OneBotOps(BaseOps):
         return f"https://q1.qlogo.cn/g?b=qq&nk={uid}&s={size}" if is_id(uid) else ""
 
     async def friends(self, ctx: Ctx) -> list[dict[str, str]]:
-        return [r for r in await self.contacts(ctx) if r["id"] not in OWN_DEVICES]
+        return [row for row in await self.contacts(ctx) if not row["device"]]
 
-    async def contacts(self, ctx: Ctx) -> list[dict[str, str]]:
+    async def contacts(self, ctx: Ctx) -> list[dict[str, Any]]:
         if ctx.self_id:
             return await self._contacts(ctx)
         # 页面查询时没有指定是哪个号，把所有在线号的好友合在一起
-        merged: dict[str, dict[str, str]] = {}
+        merged: dict[str, dict[str, Any]] = {}
         error: OpError | None = Unreachable("没有在线的 QQ 号")
         for self_id in self.connected_ids():
             try:
@@ -740,18 +732,23 @@ class OneBotOps(BaseOps):
                 break
             error = None
             for row in rows:
-                merged.setdefault(row["id"], row)
+                # 同一个编号，在这个号里是设备，在另一个号里可能真是好友
+                if merged.get(row["id"], {"device": True})["device"]:
+                    merged[row["id"]] = row
         if error:
             # 只拿到一部分时也算失败，否则另一个号的好友会被当成非好友
             raise error
         return list(merged.values())
 
-    async def _contacts(self, ctx: Ctx) -> list[dict[str, str]]:
+    async def _contacts(self, ctx: Ctx) -> list[dict[str, Any]]:
         return [
             {
                 "id": str(row["user_id"]),
                 "name": str(row.get("remark") or row.get("nickname") or ""),
                 "avatar": self.avatar(str(row["user_id"])),
+                "device": self.is_device(
+                    str(row["user_id"]), str(row.get("nickname") or "")
+                ),
             }
             for row in _items(await self.call(ctx, "get_friend_list"), "friends")
             # 好友列表里有的协议端会带上机器人自己
@@ -759,7 +756,6 @@ class OneBotOps(BaseOps):
         ]
 
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:
-        self._reject_device(uid)
         user_id = self._uid(uid)
         targets = [ctx]
         if not ctx.self_id:
@@ -768,7 +764,7 @@ class OneBotOps(BaseOps):
                 each
                 for self_id in self.connected_ids()
                 for each in [Ctx(self.platform_id, "", "", self_id)]
-                if any(row["id"] == uid for row in await self._contacts(each))
+                if any(row["id"] == uid for row in await self.friends(each))
             ]
             if not targets:
                 raise OpError("TA 已经不是好友了")
@@ -776,7 +772,6 @@ class OneBotOps(BaseOps):
             await self.call(each, "delete_friend", user_id=user_id)
 
     async def add_friend(self, ctx: Ctx, uid: str, text: str, remark: str) -> bool:
-        self._reject_device(uid)
         if not is_id(ctx.self_id):
             raise OpError("不知道当前是哪个 QQ 号")
         packet = qqpacket.friend_request(
@@ -851,8 +846,6 @@ class OneBotOps(BaseOps):
     async def share(self, ctx: Ctx, to_user: str, kind: str, target: str) -> None:
         if not is_id(target):
             raise OpError(f"「{brief(target, 30)}」不是群号或 QQ 号")
-        if kind == "user":
-            self._reject_device(target)
         data = {"type": "qq" if kind == "user" else "group", "id": target}
         await self._send_to(
             ctx, to_user, "msg", message=[{"type": "contact", "data": data}]

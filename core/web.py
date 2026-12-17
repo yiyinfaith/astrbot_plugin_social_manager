@@ -414,12 +414,15 @@ class WebApi:
         result = []
         for uid in {**rows, **known}:
             row, info = rows.get(uid, {}), known.get(uid, {})
-            device, name = ops.own_devices.get(uid, ("", "")) if ops else ("", "")
+            name = row.get("name") or info.get("name") or ""
+            device = ""
+            if ops and (row["device"] if "device" in row else ops.is_device(uid, name)):
+                device, name = ops.own_devices[uid]
             avatar = row.get("avatar") or (ops.avatar(uid) if ops else "")
             result.append(
                 {
                     "id": uid,
-                    "name": name or row.get("name") or info.get("name") or "",
+                    "name": name,
                     # 设备的编号和别人的 QQ 号相同，不能用来取头像
                     "avatar": "" if device else avatar,
                     "device": device,

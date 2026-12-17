@@ -270,7 +270,7 @@ class BaseOps:
     inline_events = False
     # 能设置的在线状态
     statuses: tuple[str, ...] = ()
-    # 机器人账号自己的设备在私聊里用的编号 -> (图标, 名称)，只用来显示
+    # 机器人账号自己的设备在私聊里用的编号 -> (图标, 名称)
     own_devices: dict[str, tuple[str, str]] = {}
 
     def __init__(self, inst: Any, store: Any) -> None:
@@ -589,9 +589,19 @@ class BaseOps:
         """[{"id", "name"}]"""
         raise Unsupported("查看好友列表")
 
-    async def contacts(self, ctx: Ctx) -> list[dict[str, str]]:
-        """好友，加上 own_devices 里的设备；只用来显示，要操作好友用 friends。"""
+    async def contacts(self, ctx: Ctx) -> list[dict[str, Any]]:
+        """好友，加上机器人账号自己的设备（device 为 True）。"""
         return await self.friends(ctx)
+
+    def is_device(self, uid: str, name: str) -> bool:
+        """是不是自己的设备；编号可能和别人的账号相同，名称也对得上才算。"""
+        return uid in self.own_devices and self.own_devices[uid][1] == name
+
+    def from_device(self, event: Any) -> bool:
+        """这条消息是不是从机器人账号自己的设备发来的。"""
+        return self.is_device(
+            str(event.get_sender_id()), str(event.get_sender_name() or "")
+        )
 
     def avatar(self, uid: str, size: int = 100) -> str:
         """能直接由账号得出的头像链接。"""

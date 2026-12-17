@@ -72,7 +72,7 @@ class ChatService:
 
     async def _is_friend(self, ops: BaseOps, ctx: Ctx, uid: str) -> bool:
         """平台不提供好友列表或查询失败时当作好友，宁可回应。"""
-        if "friends" not in ops.caps or uid in ops.own_devices:
+        if "friends" not in ops.caps:
             return True
         key, now = (ctx.platform_id, ctx.self_id), time.monotonic()
         at, known = self._friends.get(key, (None, set()))
@@ -82,7 +82,7 @@ class ChatService:
             if now - at < FRIENDS_RETRY:
                 return uid in known
         try:
-            rows = await asyncio.wait_for(ops.friends(ctx), FRIENDS_TIMEOUT)
+            rows = await asyncio.wait_for(ops.contacts(ctx), FRIENDS_TIMEOUT)
         except Exception as exc:
             logger.warning("[社交] 获取好友列表失败，照常回应私聊：%s", exc)
             return True

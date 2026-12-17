@@ -188,10 +188,12 @@ async def test_chat_list_and_delete(bot, qq):
     assert not page["listed"] and page["chats"] == []
 
 
-DEVICES = {"2113929217", "2113929218", "2113929219"}
+PHONE = "2113929218"
+DEVICES = {"2113929217", PHONE, "2113929219"}
 
 
 async def test_own_devices_are_only_shown(bot, qq):
+    qq.names[PHONE] = "我的手机"
     await save(bot, "chat", friend_only=True)
     assert (await talk(bot, OTHER))[0] is True
     # 从自己的手机发来的消息照常回应，也能单独设置
@@ -211,29 +213,44 @@ async def test_own_devices_are_only_shown(bot, qq):
     assert "21139292" not in text
 
 
-async def test_own_devices_never_reach_the_stranger(bot, qq):
+async def test_own_device_is_not_mistaken_for_the_stranger(bot, qq):
+    """设备的编号和某个人的 QQ 号相同，没有明确指定那个人时不能动到 TA。"""
     ops = bot.app.ops["qq"]
-    ctx = main.App.__init__.__globals__["ChatService"].inspect.__globals__["Ctx"](
-        "qq", "", "", BOT
-    )
-    qq.calls.clear()
-    for uid in DEVICES:
-        for attempt in (
-            ops.add_friend(ctx, uid, "你好", ""),
-            ops.delete_friend(ctx, uid),
-            ops.share(ctx, MEMBER, "user", uid),
-            ops.chat_log(ctx, "user", uid, 5),
-            ops.send_private(uid, "通知"),
-            ops.forward(ctx, uid, [{"message": "记录"}], 50),
-        ):
-            with pytest.raises(Exception, match="自带的设备"):
-                await attempt
-        assert "自带的设备" in await bot.say(SUPER, f"/加好友 {uid}", group="")
-        assert "不是好友" in await bot.say(SUPER, f"/删好友 {uid}", group="")
-        assert not qq.named("send_packet") and not qq.named("delete_friend")
-    # 随机推荐只从真正的好友和群里选
+    qq.names[PHONE] = "我的手机"
+    await bot.app.store.save_section("qq", "", "chat_perms", {"allow": ["profile"]})
+    assert "自己的设备" in await bot.say(PHONE, "/盒", group="")
+    assert "不是好友" in await bot.say(SUPER, f"/删好友 {PHONE}", group="")
+    assert not qq.named("delete_friend")
+    page = {**SCOPE, "user_id": PHONE}
+    assert "不是好友" in str(await post(bot, "account/friend/delete", **page))
+    ctx = SimpleNamespace(platform_id="qq", group_id="", target="", self_id=BOT)
     pool = {await bot.app.relation.random_target(ops, ctx) for _ in range(200)}
     assert not {uid for _, uid in pool} & DEVICES
+    # 从自己的手机对模型说「加我」
+    event = await bot.event(bot._payload(PHONE, ["加我"], "", 1))
+    call = SimpleNamespace(event=event, ops=ops, ctx=ctx)
+    assert "自己的设备" in await bot.app.relation.tool_add(call, PHONE, "", "")
+    assert not qq.named("send_packet")
+
+
+async def test_the_stranger_can_be_used_normally(bot, qq):
+    """明确指定那个 QQ 号时照常执行，加上以后就是普通好友。"""
+    qq.replies["send_packet"] = ""
+    assert "好友申请" in await bot.say(SUPER, f"/加好友 {PHONE} 你好", group="")
+    assert qq.named("send_packet")
+    qq.replies["get_friend_list"] = [
+        {"user_id": int(MEMBER), "nickname": "小明"},
+        {"user_id": int(PHONE), "nickname": "路人", "remark": "我的手机"},
+    ]
+    rows = {r["id"]: r for r in (await post(bot, "chats", **SCOPE))["chats"]}
+    assert rows[PHONE]["friend"] and rows[PHONE]["avatar"]
+    assert rows[PHONE]["device"] == "" and rows[PHONE]["name"] == "我的手机"
+    assert PHONE in await bot.say(SUPER, "/好友列表", group="")
+    await bot.say(SUPER, f"/推荐 {PHONE}", group="")
+    sent = qq.named("send_private_msg")[0]["message"][0]["data"]
+    assert sent == {"type": "qq", "id": PHONE}
+    assert "已删除" in await bot.say(SUPER, f"/删好友 {PHONE}", group="")
+    assert qq.named("delete_friend")
 
 
 async def test_sections_stay_in_their_scope(bot, qq):
