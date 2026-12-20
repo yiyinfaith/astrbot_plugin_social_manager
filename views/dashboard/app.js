@@ -1,9 +1,9 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.6b";
-import { Editor } from "./editor.js?v=1.0.6b";
-import { LOGOS } from "./logos.js?v=1.0.6b";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.6b";
+import { renderBilling } from "./billing.js?v=1.0.6c";
+import { Editor } from "./editor.js?v=1.0.6c";
+import { LOGOS } from "./logos.js?v=1.0.6c";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6c";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -739,6 +739,11 @@ function renderSettings() {
     prompt.value = draft.at_prompt;
     holder.replaceChildren(
       section(
+        "管理员",
+        "机器人管理员能用全部指令，会收到申请通知，也不受使用名单和收费限制",
+        row("管理员账号", "本插件以这里填的为准；不填则使用 AstrBot 的管理员 ID。给机器人发送 /sid 可以查看自己的账号", tags(draft.admins, set("admins"), { label: "管理员账号", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
+      ),
+      section(
         "大模型工具",
         "让机器人在对话里帮忙管理群，比如「把他禁言 10 分钟」",
         row(
@@ -751,7 +756,7 @@ function renderSettings() {
         "@ 群友",
         "只在 QQ 群聊生效：大模型查到群友的 QQ 号后，可以在回复里真正 @ 对方；流式回复不支持",
         row("允许大模型 @ 群友", null, toggle(draft.at_enabled, set("at_enabled"), "允许大模型 @ 群友")),
-        row("@全体权限验证", "开启后只有群主、管理员或 AstrBot 管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
+        row("@全体权限验证", "开启后只有群主、管理员或 机器人管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
         row("@ 说明", "加在 QQ 群聊每次请求的系统提示词里，清空则用默认内容", prompt, { stack: true }),
       ),
       section(

@@ -312,12 +312,10 @@ class ContactService:
                 await store.forget_request(pid, row["flag"])
 
     def _wanted(self, pid: str, event: GroupEvent) -> bool:
-        """本来就不会交给人工的不列出来：设成不处理或自动拒绝的、没开审核的、名单不放行的。"""
+        """本来就不会交给人工的不列出来：设成不处理或自动拒绝的、名单不放行的。"""
         store, gid = self.app.store, event.ctx.group_id
         if event.kind == "request":
-            return store.peek(pid, gid, "join")["switch"] and not store.is_blocked(
-                pid, gid, event.user_id
-            )
+            return not store.is_blocked(pid, gid, event.user_id)
         mode = store.peek(pid, "", "audit")[event.kind]
         return mode not in (AUTO_REJECT, IGNORE) and not self._denied(
             pid, event.user_id, gid if event.kind == "invite" else ""
@@ -371,7 +369,7 @@ class ContactService:
         filtered = text[text.index(head) + len(head) :].startswith(FILTERED)
         if head != NOTICE_HEAD:
             return await self._find_contact(pid, HEADS[head], text, filtered)
-        if private and not call.event.is_admin():
+        if private and not self.app.is_admin(call.event):
             raise OpError("只有机器人管理员能在私聊里处理进群申请")
         scope = None if private else call.ctx.group_id
         return await self.app.join.find(pid, text, scope, filtered)

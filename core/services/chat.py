@@ -43,7 +43,7 @@ class ChatService:
             return
         store = self.app.store
         await store.touch_chat(pid, uid, str(event.get_sender_name() or ""))
-        if event.is_admin() or self.exempt(pid, uid):
+        if self.app.is_admin(event) or self.exempt(pid, uid):
             return
         if store.paused_until(pid, uid):
             event.stop_event()

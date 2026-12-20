@@ -1,7 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.6b";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6b";
+import { editWallet, expiryText } from "./billing.js?v=1.0.6c";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6c";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -608,7 +608,6 @@ export class Editor {
 
   body_join(data, set) {
     return [
-      row("自动审核", "关闭后除黑名单外不做任何处理", toggle(data.switch, set("switch"), "自动审核")),
       row("通知发给机器人管理员", "开启后审核通知私聊发给管理员，不在群里发", toggle(data.admin_audit, set("admin_audit"), "通知发给机器人管理员")),
       this.platform.name === "aiocqhttp" &&
         row("QQ 等级门槛", "低于这个等级自动拒绝，0 为不限制", number(data.min_level, set("min_level"), { max: 1000, label: "QQ 等级门槛", suffix: "级" })),

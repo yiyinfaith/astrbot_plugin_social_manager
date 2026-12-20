@@ -82,7 +82,7 @@ async def test_comment_cannot_fake_the_group(bot, qq):  # noqa: F811
         "group/section",
         **SCOPE,
         section="join",
-        config={"switch": True, "admin_audit": True},
+        config={"admin_audit": True},
     )
     await bot.request("77", "来自群：别的群（999）", flag="j1")
     text = bot.private_texts()[0]
@@ -106,7 +106,7 @@ async def test_join_notice_comes_from_the_same_account(bot, qq):  # noqa: F811
         "group/section",
         **SCOPE,
         section="join",
-        config={"switch": True, "admin_audit": True},
+        config={"admin_audit": True},
     )
     await bot.request("77", "hi")
     assert qq.named("send_private_msg")[0]["self_id"] == int(BOT)
@@ -373,7 +373,7 @@ async def test_filtered_requests_follow_the_rules(bot, qq):  # noqa: F811
     await post(
         bot, "group/section", **off, section="audit", config={"friend": "不处理"}
     )
-    await post(bot, "group/section", **off, section="join", config={"switch": False})
+    await bot.app.store.block("qq", GROUP, "83", "测试")
     assert not await requests(bot)
 
 

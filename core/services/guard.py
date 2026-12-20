@@ -60,7 +60,7 @@ class GuardService:
             return
         data = self.app.store.peek(ctx.platform_id, ctx.group_id, "guard")
         uid = str(event.get_sender_id() or "")
-        if not uid or event.is_admin():
+        if not uid or self.app.is_admin(event):
             return
         spam = (
             data["spamming_ban_time"] > 0

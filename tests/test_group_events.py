@@ -135,9 +135,7 @@ async def test_config_commands_are_removed(bot, text):
 
 
 async def test_request_words(bot):
-    await configure(
-        bot, "join", switch=True, accept_words=["芝麻开门"], reject_words=["广告"]
-    )
+    await configure(bot, "join", accept_words=["芝麻开门"], reject_words=["广告"])
     await bot.request("55", "答案：芝麻开门", "a")
     assert bot.qq.named("set_group_add_request")[0]["approve"] is True
     await bot.request("56", "广告位招租", "b")
@@ -146,7 +144,6 @@ async def test_request_words(bot):
 
 
 async def test_request_waits_for_human(bot):
-    await configure(bot, "join", switch=True)
     await bot.request("55", "你好", "a")
     await bot.request("56", "你好", "b")
     assert not bot.qq.named("set_group_add_request")
@@ -163,7 +160,7 @@ async def test_request_waits_for_human(bot):
 
 
 async def test_request_level_attempts_and_blacklist(bot):
-    await configure(bot, "join", switch=True, min_level=30, max_time=2)
+    await configure(bot, "join", min_level=30, max_time=2)
     await bot.request("55", "", "a")
     assert "等级" in bot.qq.named("set_group_add_request")[0]["reason"]
     await configure(bot, "join", min_level=0)
@@ -173,8 +170,7 @@ async def test_request_level_attempts_and_blacklist(bot):
     await bot.request("55", "", "c")
     assert bot.app.store.is_blocked(*STORE, "55")
 
-    # 审核关着，黑名单也要生效
-    await configure(bot, "join", switch=False)
+    # 拉黑以后再申请
     bot.app.join._seen.clear()
     await bot.request("55", "", "d")
     assert bot.qq.named("set_group_add_request")[0]["approve"] is False
@@ -182,7 +178,7 @@ async def test_request_level_attempts_and_blacklist(bot):
 
 async def test_hidden_level_is_not_rejected(bot):
     bot.qq.qq_level = 0
-    await configure(bot, "join", switch=True, min_level=16)
+    await configure(bot, "join", min_level=16)
     await bot.request("55", "", "a")
     assert not bot.qq.named("set_group_add_request")
 

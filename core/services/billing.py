@@ -497,7 +497,7 @@ class BillingService:
         if account is None or self.config(account)["mode"] == FREE:
             return False
         direct = is_direct(event)
-        if direct and event.is_admin():
+        if direct and self.app.is_admin(event):
             return False
         await self._prepare(account, self._main_provider(umo))
         reason = self.reason(account, umo)
@@ -551,13 +551,13 @@ class BillingService:
             return
         await self._renew(account)
         await self._prepare(account, self._main_provider(umo))
-        if not (is_direct(event) and event.is_admin()):
+        if not (is_direct(event) and self.app.is_admin(event)):
             if reason := self.reason(account, umo):
                 event.stop_event()
                 await self.tell(event, account, reason)
                 return
         wallet = self.app.ledger.wallet(account)
-        if wallet.valid() or wallet.balance > 0 or event.is_admin():
+        if wallet.valid() or wallet.balance > 0 or self.app.is_admin(event):
             event.set_extra(_PAID, True)
 
     async def admit(self, event: Any, provider: str) -> Account | None:
@@ -577,7 +577,7 @@ class BillingService:
             return account
         await self._renew(account)
         direct = is_direct(event)
-        if direct and event.is_admin():
+        if direct and self.app.is_admin(event):
             return account
         await self._prepare(account, self._main_provider(umo), provider)
         reason = self.reason(account, umo)

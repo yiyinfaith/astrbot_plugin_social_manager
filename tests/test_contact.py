@@ -29,7 +29,6 @@ def no_delay(monkeypatch):
 
 @pytest.fixture
 async def qq(bot):
-    await save(bot, "join", switch=True)
     bot.qq.names[FRIEND] = "阿福"
     bot.qq.replies["get_friend_list"] = [
         {"user_id": 5, "nickname": "好友甲"},

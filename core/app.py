@@ -212,12 +212,21 @@ class App:
 
     # ---------- 身份 ----------
 
+    def is_admin(self, event: Any) -> bool:
+        """发言人是不是机器人管理员；私聊里的定时任务看对方。"""
+        if admins := self.store.settings()["admins"]:
+            return self.schedule.chat_user(event) in admins
+        return event.is_admin()
+
     def is_superuser(self, event: Any, uid: str | None = None) -> bool:
         if uid is None or uid == str(event.get_sender_id()):
-            return event.is_admin()
+            return self.is_admin(event)
         return uid in self.superusers(event.unified_msg_origin)
 
     def superusers(self, umo: str | None = None) -> list[str]:
+        """机器人管理员：以全局设置里填的为准，没填时用 AstrBot 的。"""
+        if admins := self.store.settings()["admins"]:
+            return admins
         conf = self.context.get_config(umo=umo) if umo else self.context.get_config()
         return [str(x) for x in conf.get("admins_id", []) if str(x).strip()]
 
@@ -240,7 +249,7 @@ class App:
         """发言人的身份；定时任务看创建它的人现在在群里的身份。"""
         if not is_wakeup(event):
             return await self.level(ops, ctx, event, sender)
-        if event.is_admin():
+        if self.is_admin(event) or sender in self.store.settings()["admins"]:
             return Level.SUPERUSER
         if not sender:
             return Level.MEMBER
@@ -402,7 +411,7 @@ class App:
         """
         private = self.schedule.is_private(event)
         command = COMMANDS[key]
-        if not private or not command.private or command.open or event.is_admin():
+        if not private or not command.private or command.open or self.is_admin(event):
             return True
         pid, uid = event.get_platform_id(), self.schedule.chat_user(event)
         if key in REVIEW_COMMANDS:
@@ -465,7 +474,7 @@ class App:
         if call.request and call.request["group_id"] == CONTACT_SCOPE:
             # 好友申请和群邀请是机器人账号的事，不看这个群的指令权限
             if not (
-                event.is_admin() or self.contact.is_auditor(ops.platform_id, sender)
+                self.is_admin(event) or self.contact.is_auditor(ops.platform_id, sender)
             ):
                 return "只有审批员能处理好友申请和群邀请"
         elif private:

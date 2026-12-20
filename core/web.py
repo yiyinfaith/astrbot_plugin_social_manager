@@ -846,8 +846,12 @@ class WebApi:
         prompt = str(body.get("at_prompt") or "").replace("\r\n", "\n").strip()
         if len(prompt) > 5000:
             raise ConfigError("@ 说明不能超过 5000 个字符")
+        admins = body.get("admins", self._settings()["admins"])
+        if not isinstance(admins, list):
+            raise ConfigError("管理员应为列表")
         await self.app.store.save_settings(
             {
+                "admins": clean_words(admins),
                 "llm_auth": bool(body.get("llm_auth")),
                 "at_enabled": bool(body.get("at_enabled")),
                 "at_all_auth": bool(body.get("at_all_auth")),

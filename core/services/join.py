@@ -77,7 +77,7 @@ class JoinService:
             "self_id": ctx.self_id,
             "flag": event.flag,
         }
-        # 黑名单不受审核开关影响，否则「群拉黑」「退群拉黑」形同虚设
+        # 黑名单直接拒绝，不查资料也不发通知
         if store.is_blocked(ctx.platform_id, ctx.group_id, event.user_id):
             await ops.handle_request(ctx, request, False, "黑名单用户")
             logger.info(
@@ -85,8 +85,6 @@ class JoinService:
             )
             return
         data = store.section(ctx.platform_id, ctx.group_id, "join")
-        if not data["switch"]:
-            return
         nickname, level = await ops.user_level(ctx, event.user_id)
         # 通知按行解析，昵称里不能有换行
         request["nickname"] = brief(event.nickname or nickname) or "未知昵称"

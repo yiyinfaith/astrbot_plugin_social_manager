@@ -1,4 +1,18 @@
 {
+  "admin": {
+    "description": "管理员",
+    "type": "object",
+    "hint": "机器人管理员能用全部指令，会收到申请通知，也不受使用名单和收费限制。",
+    "items": {
+      "users": {
+        "description": "管理员账号",
+        "type": "list",
+        "items": { "type": "string" },
+        "default": [],
+        "hint": "本插件以这里填的为准；不填则使用 AstrBot 的管理员 ID。给机器人发送 /sid 可以查看自己的账号。"
+      }
+    }
+  },
   "llm_tools": {
     "description": "大模型工具",
     "type": "object",
@@ -26,7 +40,7 @@
         "description": "@全体权限验证",
         "type": "bool",
         "default": true,
-        "hint": "开启后只有群主、管理员或 AstrBot 管理员的消息才能让大模型 @全体"
+        "hint": "开启后只有群主、管理员或 机器人管理员的消息才能让大模型 @全体"
       },
       "llm_prompt": {
         "description": "@ 说明",

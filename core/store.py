@@ -43,6 +43,8 @@ AT_PROMPT = (
 )
 # 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
+    # 机器人管理员；没填时用 AstrBot 自己的
+    "admins": [],
     "llm_auth": False,
     "at_enabled": True,
     "at_all_auth": True,
@@ -52,6 +54,7 @@ SETTING_DEFAULTS: dict[str, Any] = {
 }
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
+    "admins": ("admin", "users"),
     "llm_auth": ("llm_tools", "llm_auth"),
     "at_enabled": ("at_tool", "enable"),
     "at_all_auth": ("at_tool", "permission_verification"),
@@ -74,6 +77,11 @@ def clean_settings(values: dict[str, Any]) -> dict[str, Any]:
     result = dict(SETTING_DEFAULTS)
     for key, default in SETTING_DEFAULTS.items():
         value = values.get(key, default)
+        if isinstance(default, list):
+            items = value if isinstance(value, list) else default
+            texts = (str(x).strip() for x in items)
+            result[key] = list(dict.fromkeys(x for x in texts if x))
+            continue
         if isinstance(default, bool):
             result[key] = value if isinstance(value, bool) else default
             continue

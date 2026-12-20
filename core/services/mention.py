@@ -130,7 +130,7 @@ class MentionService:
         """发言人能不能让机器人 @全体；请求前和发送前都要用，同一条消息只查一次。"""
         allowed = event.get_extra(ALLOWED_KEY)
         if allowed is None:
-            allowed = event.is_admin()
+            allowed = self.app.is_admin(event)
             ops = self.app.ops_for(event)
             if not allowed and ops is not None:
                 schedule = self.app.schedule

@@ -157,7 +157,6 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "channel": _t("", "被踢发送频道", 64),
     },
     "join": {
-        "switch": _b(False, "进群审核"),
         "min_level": _i(0, 0, 1000, "进群等级门槛"),
         "max_time": _i(3, 0, 100, "进群最大尝试次数"),
         "accept_words": _w("进群白词"),

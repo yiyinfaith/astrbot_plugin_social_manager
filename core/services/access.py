@@ -73,7 +73,7 @@ class AccessService:
         chat 是私聊对方的账号；定时任务里没有人在发言，只能从会话得知。
         """
         uid = chat or str(event.get_sender_id() or "")
-        if event.is_admin() or self.app.contact.is_auditor(pid, uid):
+        if self.app.is_admin(event) or self.app.contact.is_auditor(pid, uid):
             return False
         if chat and chat in self.app.superusers(event.unified_msg_origin):
             return False

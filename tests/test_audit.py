@@ -73,8 +73,8 @@ async def test_new_schedule_drops_old_skip(bot, monkeypatch):
 
 
 async def test_private_approval_picks_quoted_group(bot):
-    await configure(bot, "join", switch=True, admin_audit=True)
-    await configure(bot, "join", gid="200", switch=True, admin_audit=True)
+    await configure(bot, "join", admin_audit=True)
+    await configure(bot, "join", gid="200", admin_audit=True)
     await bot.request("55", "", "a")
     notice = bot.private_texts()[0]
     assert "（100）" in notice

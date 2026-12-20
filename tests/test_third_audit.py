@@ -334,3 +334,35 @@ async def test_persona_lookup_failure_does_not_break_messages(bot):
     bot.app.bot.current = broken
     await bot.say(MEMBER, {"type": "at", "data": {"qq": BOT}}, "坏词")
     assert bot.qq.named("delete_msg")
+
+
+# ---------- 机器人管理员 ----------
+
+
+async def test_own_admins_replace_the_host_ones(shop):  # noqa: F811
+    app = shop.app
+    assert app.superusers() == [SUPER]  # 没填时用 AstrBot 的
+    await app.store.save_settings({"admins": [MEMBER]})
+    assert app.superusers() == [MEMBER]
+    assert app.contact.is_auditor("qq", MEMBER)
+    assert not app.contact.is_auditor("qq", SUPER)
+    full = {**app.store.settings(), "admins": [f" {MEMBER} ", MEMBER, ""]}
+    assert (await post(shop, "settings", **full))["settings"]["admins"] == [MEMBER]
+    # 页面没带这一项时不会清空
+    body = {k: v for k, v in app.store.settings().items() if k != "admins"}
+    assert (await post(shop, "settings", **body))["settings"]["admins"] == [MEMBER]
+
+    await shop.say(MEMBER, "/全禁")
+    assert shop.qq.named("set_group_whole_ban")
+    assert "权限" in await shop.say(SUPER, "/全禁")
+    assert not shop.qq.named("set_group_whole_ban")
+
+    # 进群申请不用开关，私聊通知发给这里填的人
+    await configure(shop, section="join", admin_audit=True)
+    await shop.request("55", "你好", "a")
+    assert [c["user_id"] for c in shop.qq.named("send_private_msg")] == [int(MEMBER)]
+
+    # 名单只放行这里填的人；私聊里的定时任务看对方
+    await lists(shop, "use_users", white=True, white_list=["777"])
+    assert await allowed(shop, wakeup(shop, f"qq:FriendMessage:{MEMBER}"))
+    assert not await allowed(shop, wakeup(shop, f"qq:FriendMessage:{SUPER}"))

@@ -173,6 +173,7 @@ async def test_default_blacklist_covers_groups(bot):
 
 async def test_settings(bot):
     body = {
+        "admins": ["5", "6"],
         "llm_auth": True,
         "at_enabled": False,
         "at_all_auth": False,

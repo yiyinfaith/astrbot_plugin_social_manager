@@ -104,9 +104,7 @@ async def test_clean_only_waits_for_the_sender(bot, monkeypatch):
 
 
 async def test_rejected_applicant_can_reapply_at_once(bot):
-    await configure(
-        bot, "join", switch=True, accept_words=["口令"], no_match_reject=True
-    )
+    await configure(bot, "join", accept_words=["口令"], no_match_reject=True)
     await bot.request("55", "答案：错", "a")
     await bot.request("55", "答案：口令", "b")
     call = bot.qq.named("set_group_add_request")[0]
@@ -116,7 +114,7 @@ async def test_rejected_applicant_can_reapply_at_once(bot):
 
 
 async def test_failed_auto_review_can_be_handled_by_hand(bot):
-    await configure(bot, "join", switch=True, accept_words=["口令"])
+    await configure(bot, "join", accept_words=["口令"])
     bot.qq.fail["set_group_add_request"] = "网络繁忙"
     await bot.request("55", "口令", "a")
     bot.qq.fail.clear()
@@ -125,7 +123,6 @@ async def test_failed_auto_review_can_be_handled_by_hand(bot):
 
 
 async def test_nickname_cannot_point_to_another_request(bot):
-    await configure(bot, "join", switch=True)
     await bot.request("56", "x", "b")
     bot.qq.names["55"] = "账号：56"
     await bot.request("55", "x", "a")
