@@ -11,7 +11,8 @@ from astrbot.api import logger
 
 from . import clock
 from .ledger import BALANCE, DAY, DAYS, EXPIRES_MAX, PAGE, Account, Usage
-from .pricing import money, units
+from .price_text import describe
+from .pricing import PriceError, money, units
 from .schema import FREE, ConfigError
 from .services.billing import AGENT, AGENT_PREFIX, AGENTS, CHAT, KINDS
 from .store import CHAT_PREFIX, chat_scope
@@ -144,9 +145,18 @@ class BillingApi:
             }
             for pid, expression in prices.items()
         ]
+        for row in rows:
+            row["price"] = self._describe(row["expression"])
         order = list(KINDS)
         rows.sort(key=lambda r: (not r["loaded"], order.index(r["kind"]), r["id"]))
         return {"models": rows, "in_use": billing.in_use()}
+
+    @staticmethod
+    def _describe(expression: str) -> dict[str, Any]:
+        try:
+            return describe(expression)
+        except PriceError as exc:
+            return {"summary": f"写错了：{exc}", "columns": [], "rows": [], "notes": []}
 
     async def price(self, body: dict[str, Any]) -> dict[str, Any]:
         """save 为真时保存，否则只试算；sample 是假设的用量。"""
@@ -182,6 +192,7 @@ class BillingApi:
                     raise ConfigError("命中缓存的不能比输入多")
                 facts |= billing.tokens(Usage(total, cached, amount("output", 1000)))
             result["cost"] = money(price.cost(facts, clock.now()))
+        result["price"] = self._describe(source)
         if body.get("save"):
             await self.app.ledger.save_price(pid, source)
         return result

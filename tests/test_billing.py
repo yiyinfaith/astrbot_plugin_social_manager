@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
+import re
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -19,10 +20,11 @@ from astrbot.core.provider.entities import (
     TokenUsage,
 )
 from astrbot.core.utils.plugin_scope import plugin_scope
-from conftest import GROUP, MEMBER, OTHER, PACKAGE, SUPER, at, main
+from conftest import GROUP, MEMBER, OTHER, PACKAGE, ROOT, SUPER, at, main
 from test_web_and_tools import post
 
 pricing = importlib.import_module(f"{PACKAGE}.core.pricing")
+price_text = importlib.import_module(f"{PACKAGE}.core.price_text")
 billing = importlib.import_module(f"{PACKAGE}.core.services.billing")
 ledger_module = importlib.import_module(f"{PACKAGE}.core.ledger")
 
@@ -232,6 +234,139 @@ def test_money_and_remaining_time():
     assert billing.remain(9 * 86400 + 3 * 3600) == "9 天 3 小时"
     assert billing.remain(2 * 3600 + 5 * 60) == "2 小时 5 分钟"
     assert billing.remain(30) == "1 分钟"
+
+
+# ---------- 价格翻译成文字 ----------
+
+
+@pytest.mark.parametrize(
+    ("source", "summary", "rows"),
+    [
+        ("", "免费", []),
+        ("fixed(0)", "免费", [["所有情况", "免费"]]),
+        (
+            'tier("base", p * 2 + c * 8)',
+            "输入 2，输出 8（每百万 token）",
+            [["所有情况", "2/百万 token", "8/百万 token"]],
+        ),
+        (
+            'len <= 1000 ? p * 2 + cr * 0.2 : tier("b", p * 4)',
+            "2 档：输入（没命中缓存）2～4，输入（命中缓存）0～0.2（每百万 token）",
+            [
+                ["输入 ≤ 1000 token", "2/百万 token", "0.2/百万 token"],
+                ["输入 > 1000 token", "4/百万 token", "免费"],
+            ],
+        ),
+        (
+            "fixed(0.01) + input_tokens * 0.000002",
+            "输入 2（每百万 token），每次 0.01",
+            [["所有情况", "2/百万 token", "0.01/次"]],
+        ),
+        (
+            "max(p * 2, fixed(0.001))",
+            "输入 2（每百万 token），每次最低 0.001",
+            [["所有情况", "2/百万 token", "0.001/次"]],
+        ),
+        (
+            "ceil(characters / 1000) * 0.1",
+            "向上取整（字数 ÷ 1000）× 0.1",
+            [["所有情况", "向上取整（字数 ÷ 1000）× 0.1"]],
+        ),
+        ("members * 0.01", "群人数 × 0.01", [["所有情况", "群人数 × 0.01"]]),
+        ("img * 5 + c * 8", "输出 8（每百万 token）", [["所有情况", "8/百万 token"]]),
+        ("items * 0.1 + 0", "每条 0.1", [["所有情况", "0.1/条"]]),
+    ],
+)
+def test_price_in_words(source, summary, rows):
+    result = price_text.describe(source)
+    assert (result["summary"], result["rows"]) == (summary, rows)
+    assert bool(result["notes"]) is ("img" in source)
+
+
+@pytest.mark.parametrize(
+    ("condition", "yes", "no"),
+    [
+        ('hour("Asia/Shanghai") < 8', "0～8 点（北京时间）", "8～24 点（北京时间）"),
+        (
+            'hour("UTC") >= 22 || hour("UTC") < 6',
+            "22 点～次日 6 点（UTC）",
+            "6～22 点（UTC）",
+        ),
+        ("weekday() == 0 || weekday() == 6", "周六、周日", "周一～周五"),
+        ("day() % 2 == 0", "几号 除以 2 的余数 等于 0", "几号 除以 2 的余数 不等于 0"),
+        (
+            'chat_type == "group" && members > 200',
+            "群聊，群人数 > 200 人",
+            "私聊 或 群人数 ≤ 200 人",
+        ),
+        ('!has(model, "flash")', "模型不含「flash」", "模型含「flash」"),
+        ('plugin == ""', "主对话", "插件调用"),
+        ("100 <= day_calls", "今天已用 ≥ 100 次", "今天已用 < 100 次"),
+        ("day_calls > month_calls", "今天已用 > 本月已用", "今天已用 ≤ 本月已用"),
+    ],
+)
+def test_conditions_in_words(condition, yes, no):
+    rows = price_text.describe(f"{condition} ? 1 : 2")["rows"]
+    assert rows == [[yes, "1/次"], [no, "2/次"]]
+
+
+def test_tiers_are_merged_and_bounded():
+    source = "len <= 10 ? p : len <= 20 ? p * 2 : len <= 15 ? p * 9 : p * 3"
+    rows = price_text.describe(source)["rows"]
+    # 走不到的档位不列
+    assert [r[0] for r in rows] == [
+        "输入 ≤ 10 token",
+        "输入 > 10 且 ≤ 20 token",
+        "输入 > 20 token",
+    ]
+    source = " + ".join(f"(day_calls < {i} ? 1 : 2)" for i in range(8))
+    result = price_text.describe(source)
+    assert not result["rows"] and "试算" in result["notes"][0]
+
+
+def test_words_agree_with_the_bill():
+    """翻译出来的单价要和真正扣的钱一致。"""
+    source = "len <= 500000 ? p * 1.5 + cr * 0.3 + c * 7 : p * 3 + cr + c * 9"
+    for row, total in zip(
+        price_text.describe(source)["rows"], (400_000, 1_000_000), strict=True
+    ):
+        fresh, cached, output = (float(x.partition("/")[0]) for x in row[1:])
+        used = facts(input_tokens=total, cached_tokens=100_000, output_tokens=200_000)
+        expected = fresh * (total - 100_000) + cached * 100_000 + output * 200_000
+        assert pricing.Price(source).cost(used, NOW) == round(expected)
+
+
+def test_guide_examples_work():
+    """语法说明里的例子都能用。"""
+    text = (ROOT / "views/dashboard/price-guide.js").read_text(encoding="utf-8")
+    found = re.findall(r'"((?:[^"\\]|\\.)*)"|\'([^\']*)\'|`([^`]*)`', text)
+    words = [next(filter(None, x), "") for x in found]
+    samples = [
+        w.replace("${TZ}", 'hour("Asia/Shanghai")')
+        for w in words
+        if not re.search(r"[\u4e00-\u9fff　]", w.replace("备用", ""))
+        and re.search(r"[*?]|^fixed\(", w)
+    ]
+    assert len(samples) > 60
+    for source in samples:
+        assert price_text.describe(source)["summary"]
+        pricing.Price(source).cost(
+            facts(
+                characters=1,
+                items=1,
+                balance=1,
+                members=1,
+                session="1",
+                platform="x",
+                provider="x",
+                day_tokens=1,
+                day_cost=1,
+                month_calls=1,
+                month_tokens=1,
+                month_cost=1,
+            ),
+            NOW,
+        )
 
 
 # ---------- 按用量 ----------
@@ -826,6 +961,7 @@ async def test_models_and_prices(shop):
     sample = {"input": 1_000_000, "cached": 0, "output": 0}
     other = {"id": "other", "expression": "p * 3"}
     tried = await shop.post("billing/price", **other, sample=sample)
+    assert tried["price"]["summary"] == "输入 3（每百万 token）"
     assert tried["cost"] == "3" and not shop.app.ledger.price("other")
     await shop.post("billing/price", **other, save=True)
     assert shop.app.ledger.price("other") == "p * 3"

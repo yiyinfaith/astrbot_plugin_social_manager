@@ -1,6 +1,7 @@
 // 收费管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.5-2";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.5-3";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.5-3";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
@@ -25,15 +26,6 @@ const OTHER_EXAMPLES = [
 const COUNTED_EXAMPLES = [
   ["按字数", "characters / 1000 * 0.1"],
   ["按条数", "items * 0.001"],
-];
-
-const GUIDE = [
-  ["对话模型的用量，价格按每百万 token 写", [["p", "输入；写了 cr 时不含命中缓存的部分"], ["c", "输出"], ["cr", "命中缓存的输入"], ["len", "输入的总 token 数，用来分档"], ["input_tokens、output_tokens、cached_tokens、total_tokens", "实际个数，不按百万换算"]]],
-  ["其他模型的用量", [["characters", "字数；语音转文字和 Agent 执行器没有"], ["items", "条数：决策的问题数、向量和重排序的文本数，其余为 1"]]],
-  ["时间，括号里可以写时区，不写用 AstrBot 的时区", [["hour()、minute()", "几点、几分"], ["weekday()", "星期几，0 是星期日"], ["day()、month()", "几号、几月"]]],
-  ["会话", [["chat_type", '"group" 群聊，"private" 私聊'], ["session", "群号或账号"], ["members", "群人数，只有部分平台有"], ["platform", '平台，如 "aiocqhttp"'], ["balance", "当前余额"], ["day_calls、day_tokens、day_cost", "这个会话今天已用的次数、token 和花费"], ["month_calls、month_tokens、month_cost", "这个会话本月的"]]],
-  ["谁在调用", [["plugin", '调用的插件，如 "astrbot_plugin_omni"；主对话为空 ""'], ["model、provider", "模型名、提供商 ID"]]],
-  ["函数和符号", [['tier("名字", 价格)', "给这一档起名，不影响计算"], ["fixed(金额)", "固定收这么多，不按百万换算"], ['has(model, "文字")', "是否包含这段文字"], ["min max ceil floor abs", "取小、取大、向上取整、向下取整、绝对值"], ["条件 ? 甲 : 乙", "条件成立用甲，否则用乙"], ["&& || !", "并且、或者、不是"]]],
 ];
 
 const pad = (value) => String(value).padStart(2, "0");
@@ -223,7 +215,7 @@ export function renderBilling(ctx) {
             "button",
             { type: "button", class: "price-head", "aria-expanded": String(on), onclick: toggleOpen },
             h("span", { class: "group-copy" }, h("span", { class: "group-name" }, model.kind === AGENT ? model.model : model.id), h("span", { class: "group-sub" }, [model.label, model.kind === AGENT ? "只能按次收费" : model.model !== model.id && model.model].filter(Boolean).join(" · "))),
-            h("span", { class: `price-text${model.expression ? "" : " none"}` }, model.expression || "没有定价，免费"),
+            h("span", { class: `price-text${model.expression ? "" : " none"}`, title: model.expression }, model.expression ? model.price.summary : "没有定价，免费"),
             icon("chevron", 16),
           ),
           on ? editor(model, redraw) : "",
@@ -239,6 +231,22 @@ export function renderBilling(ctx) {
       const area = h("textarea", { class: "input code", rows: 3, maxlength: 6000, spellcheck: "false", placeholder: "留空则这个模型免费", "aria-label": `${model.id} 的价格表达式` });
       area.value = drafts.get(model.id) ?? model.expression;
       const output = h("span", { class: "price-result", role: "status" });
+      const parsed = h("div", { class: "price-parsed" });
+      /** 把表达式翻译成单价表，只有一档时不用列条件。 */
+      const explain = (price) => {
+        const tiers = price && price.rows.length > 1;
+        const skip = tiers ? 0 : 1;
+        parsed.replaceChildren(
+          ...[
+            price?.rows.length && table(["适用条件", ...price.columns].slice(skip), price.rows.map((x) => x.slice(skip))),
+            price?.notes.map((x) => h("p", { class: "muted" }, x)),
+          ]
+            .flat()
+            .filter(Boolean),
+        );
+        parsed.hidden = !parsed.childElementCount;
+      };
+      explain(model.expression && area.value === model.expression ? model.price : null);
       let timer = 0;
       let round = 0;
       const changed = () => area.value.trim() !== model.expression;
@@ -253,6 +261,7 @@ export function renderBilling(ctx) {
         output.classList.remove("bad");
         if (!expression) {
           output.textContent = "免费";
+          explain(null);
           return;
         }
         if (Object.values(sample).includes(null)) {
@@ -261,12 +270,15 @@ export function renderBilling(ctx) {
           return;
         }
         try {
-          const { cost } = await api("billing/price", { id: model.id, expression, sample });
-          if (mine === round) output.textContent = `收 ${cost}`;
+          const { cost, price } = await api("billing/price", { id: model.id, expression, sample });
+          if (mine !== round) return;
+          output.textContent = `收 ${cost}`;
+          explain(price);
         } catch (error) {
           if (mine !== round) return;
           output.textContent = error.message;
           output.classList.add("bad");
+          explain(null);
         }
       };
       const later = () => {
@@ -294,9 +306,9 @@ export function renderBilling(ctx) {
         onclick: () =>
           busy(save, async () => {
             try {
-              const { expression } = await api("billing/price", { id: model.id, expression: area.value, sample: {}, save: true });
+              const { expression, price } = await api("billing/price", { id: model.id, expression: area.value, sample: {}, save: true });
               toast(expression ? "已保存" : "已改为免费");
-              model.expression = expression;
+              Object.assign(model, { expression, price });
               drafts.delete(model.id);
               if (!model.loaded && !expression) {
                 result.models.splice(result.models.indexOf(model), 1);
@@ -341,6 +353,7 @@ export function renderBilling(ctx) {
             ),
           ),
         ),
+        parsed,
         h(
           "div",
           { class: "trial" },
@@ -360,7 +373,16 @@ export function renderBilling(ctx) {
         h(
           "section",
           { class: "card" },
-          head("模型价格", "AstrBot「模型提供商」里的模型，用了哪个就按哪个的价格收，包括其他插件用的，再乘以会话的倍率；插件自己另外配置的模型管不到", button("写法说明", { iconName: "info", onclick: guide })),
+          head(
+            "模型价格",
+            [
+              "AstrBot「模型提供商」里的模型，用了哪个就按哪个的价格收，包括其他插件用的，再乘以会话的倍率；插件自己另外配置的模型管不到",
+              h("br"),
+              "模型价格用表达式设置，填好后会自动翻译成文字，语法参考",
+              h("button", { type: "button", class: "link", onclick: guide }, "价格表达式语法"),
+            ],
+            button("价格表达式语法", { iconName: "info", onclick: guide }),
+          ),
           result.models.length > 8 && h("div", { class: "card-tools" }, h("label", { class: "search" }, icon("search", 16), search)),
           list,
         ),
@@ -368,14 +390,29 @@ export function renderBilling(ctx) {
     );
   }
 
+  /** 语法说明：分成几页，每一条都有含义和例子。 */
   function guide() {
+    const pages = h("div", { class: "guide-page" });
+    const tabs = h("div", { class: "segmented", role: "group", "aria-label": "语法说明的内容" });
+    const example = ([title, source, text]) =>
+      h(
+        "section",
+        { class: "guide-example" },
+        h("div", { class: "guide-title" }, h("h4", {}, title), button("复制", { iconName: "copy", small: true, onclick: () => copyText(source, "已复制") })),
+        h("pre", {}, source),
+        h("p", {}, text),
+      );
+    const item = ([name, text, sample]) => h("div", { class: "guide-item" }, h("code", {}, name), h("div", {}, h("p", {}, text), sample && h("p", { class: "guide-sample" }, "例：", h("code", {}, sample))));
+    const show = (page) => {
+      tabs.replaceChildren(...GUIDE.map((x) => h("button", { type: "button", class: x === page ? "active" : "", "aria-pressed": String(x === page), onclick: () => show(x) }, x.label)));
+      pages.replaceChildren(...(page.examples ? page.examples.map(example) : page.groups.map(([title, desc, rows]) => h("section", {}, h("h4", {}, title), desc && h("p", { class: "muted" }, desc), rows.map(item)))));
+      pages.scrollTop = 0;
+    };
+    show(GUIDE[0]);
     dialog({
-      title: "价格表达式的写法",
-      width: 640,
-      body: [
-        h("p", {}, "算出来的数乘以会话的倍率，就是这次从余额里扣多少；写法和 NewAPI 的计费表达式一样。"),
-        GUIDE.map(([title, rows]) => h("div", { class: "guide" }, h("h4", {}, title), h("dl", {}, rows.map(([name, text]) => [h("dt", {}, name), h("dd", {}, text)])))),
-      ],
+      title: "价格表达式语法",
+      width: 780,
+      body: h("div", { class: "guide" }, h("ul", {}, INTRO.map((x) => h("li", {}, x))), h("div", { class: "guide-tabs" }, tabs), pages),
       actions: [{ label: "关闭", value: null }],
     });
   }

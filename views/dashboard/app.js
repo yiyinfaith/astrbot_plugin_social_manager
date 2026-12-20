@@ -1,9 +1,9 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.5-2";
-import { Editor } from "./editor.js?v=1.0.5-2";
-import { LOGOS } from "./logos.js?v=1.0.5-2";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.5-2";
+import { renderBilling } from "./billing.js?v=1.0.5-3";
+import { Editor } from "./editor.js?v=1.0.5-3";
+import { LOGOS } from "./logos.js?v=1.0.5-3";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.5-3";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);

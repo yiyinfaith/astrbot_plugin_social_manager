@@ -1512,8 +1512,8 @@ textarea.input {
 
 .input.code,
 .code-text,
-.price-text,
-.guide dt {
+.guide code,
+.guide pre {
   font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
   font-size: 13px;
 }
@@ -1555,7 +1555,8 @@ textarea.input {
 }
 
 .price-text {
-  flex: 0 1 46%;
+  flex: 0 1 60%;
+  font-size: 13px;
   overflow: hidden;
   text-align: right;
   text-overflow: ellipsis;
@@ -1647,26 +1648,128 @@ textarea.input {
   margin-top: 0;
 }
 
-.guide h4 {
-  font-size: 13px;
-  font-weight: 600;
-  margin-bottom: 4px;
+.link {
+  padding: 0 2px;
+  color: var(--primary);
+  font-size: inherit;
 }
 
-.guide dl {
+.link:hover {
+  text-decoration: underline;
+}
+
+.price-parsed {
+  margin-top: 12px;
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+
+.price-parsed .records td {
+  white-space: normal;
+}
+
+.price-parsed .records td + td {
+  white-space: nowrap;
+}
+
+.price-parsed > .muted {
+  padding: 6px 10px;
+}
+
+/* 标题、分页和按钮不动，只滚动中间的内容 */
+.dialog:has(.guide) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.dialog-body:has(.guide) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-bottom: 14px;
+}
+
+.guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.guide ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--muted);
+}
+
+.guide-tabs {
+  flex: none;
+  overflow-x: auto;
+}
+
+.guide-page {
   display: grid;
-  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
-  gap: 4px 14px;
-  margin: 0;
-  font-size: 13px;
+  align-content: start;
+  gap: 18px;
+  flex: 0 1 560px;
+  min-height: 160px;
+  overflow-y: auto;
+  padding-right: 8px;
 }
 
-.guide dt {
-  overflow-wrap: anywhere;
+.guide h4 {
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.guide dd {
-  margin: 0;
+.guide-item {
+  display: grid;
+  grid-template-columns: minmax(130px, 24%) minmax(0, 1fr);
+  gap: 2px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.guide-item:last-child {
+  border-bottom: 0;
+}
+
+.guide-item > code {
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.guide-sample {
+  color: var(--muted);
+}
+
+.guide-example {
+  padding: 10px 14px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+
+.guide-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.guide-example pre {
+  margin: 4px 0 6px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--field);
+  white-space: pre-wrap;
+}
+
+.guide-example > p {
   color: var(--muted);
 }
 
@@ -1868,6 +1971,10 @@ textarea.input {
 
   .detail-head {
     flex-wrap: wrap;
+  }
+
+  .guide-item {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .caps th:first-child {
