@@ -57,8 +57,7 @@ class RelationService:
 
     @staticmethod
     def _key(call: Call, kind: str) -> tuple[str, ...]:
-        sender = str(call.event.get_sender_id())
-        return (call.ctx.platform_id, call.ctx.self_id, sender, kind)
+        return (call.ctx.platform_id, call.ctx.self_id, call.sender, kind)
 
     async def listing(self, call: Call, kind: str) -> str:
         friend, devices = kind == "friend", []
@@ -207,7 +206,7 @@ class RelationService:
 
     async def tool_add(self, call: Call, uid: str, text: str, remark: str) -> str:
         # 模型只看得到发送者的编号，从自己的设备说「加我」会加到同号的陌生人
-        if uid == str(call.event.get_sender_id()) and call.ops.from_device(call.event):
+        if uid == call.sender and call.ops.from_device(call.event):
             return "对方是机器人账号自己的设备，不用加好友"
         return await self.add_friend(call, uid, text, remark)
 
@@ -295,7 +294,7 @@ class RelationService:
 
     @staticmethod
     def _receiver(call: Call) -> str:
-        return "" if call.ctx.group_id else str(call.event.get_sender_id())
+        return "" if call.ctx.group_id else call.sender
 
     async def cmd_chat_log(self, call: Call) -> str | None:
         tokens = call.args.split()

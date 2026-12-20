@@ -331,8 +331,7 @@ class ModerationService:
 
     @staticmethod
     def _notice_key(call: Call) -> tuple[str, str, str]:
-        sender = str(call.event.get_sender_id())
-        return (call.ctx.platform_id, call.ctx.group_id, sender)
+        return (call.ctx.platform_id, call.ctx.group_id, call.sender)
 
     async def notice_delete(self, call: Call, tokens: list[str]) -> str:
         current = await call.ops.notices(call.ctx)

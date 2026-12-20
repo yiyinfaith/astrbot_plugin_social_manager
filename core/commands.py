@@ -521,11 +521,11 @@ COMMANDS: dict[str, Command] = {
             bot="member",
             private=True,
         ),
-        # 收费
+        # 价格
         _C(
             "recharge",
             "bot充值",
-            "收费",
+            "价格",
             "<卡密> [群号]",
             "在群里给这个群充值；私聊给自己充值，写了群号就给那个群充值",
             bot="member",
@@ -535,7 +535,7 @@ COMMANDS: dict[str, Command] = {
         _C(
             "balance",
             "bot余额",
-            "收费",
+            "价格",
             "",
             "查看当前会话的余额和剩余天数",
             bot="member",
@@ -545,7 +545,7 @@ COMMANDS: dict[str, Command] = {
         _C(
             "bill",
             "bot账单",
-            "收费",
+            "价格",
             "",
             "查看当前会话最近的消费和充值",
             bot="member",

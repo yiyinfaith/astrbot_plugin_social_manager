@@ -10,6 +10,7 @@ from astrbot.core.star.filter.command import CommandFilter
 from astrbot.core.star.filter.command_group import CommandGroupFilter
 
 from ..store import USE_GROUP, USE_USER, WHITE_SCOPES
+from .schedule import is_wakeup
 
 if TYPE_CHECKING:
     from ..app import App
@@ -20,7 +21,7 @@ _DIRECT = "social_direct"
 
 def is_direct(event: Any) -> bool:
     """群友是不是主动找机器人：@ 它、私聊它或发指令，而不是它自己想插话。"""
-    if getattr(event, "event_kind", "message") != "message":
+    if is_wakeup(event):
         # 定时任务等后台唤醒，没有人在说话
         return False
     known = event.get_extra(_DIRECT)

@@ -18,6 +18,7 @@ from .core.commands import COMMANDS, available
 from .core.platforms.base import OpError, is_ref
 from .core.schema import PLUGIN_NAME
 from .core.services.billing import is_blocked
+from .core.services.schedule import CRON_TOOL
 from .core.web import WebApi
 
 # 拉黑、欠费和违禁的消息要赶在所有插件之前拦下
@@ -178,11 +179,11 @@ class SocialManagerPlugin(Star):
         if tools is None:
             return
         ops = self.app.ops_for(event)
-        private = event.is_private_chat() or not event.get_group_id()
+        private = self.app.schedule.is_private(event)
         caps: frozenset[str] | None = None
         if ops and not private:
             # 平台没有开放任何管理接口的群（如 QQ 官方机器人的群聊）不提供工具
-            caps = ops.caps_for(ops.context(event)) or None
+            caps = ops.caps_for(self.app.schedule.place(ops, event)) or None
         elif ops:
             caps = ops.caps or None
         for name, keys in TOOL_COMMANDS.items():
@@ -198,6 +199,14 @@ class SocialManagerPlugin(Star):
     async def inject_mention_rules(self, event: AstrMessageEvent, req: Any) -> None:
         """告诉大模型怎么在 QQ 群聊里 @ 群友"""
         await self.app.mention.inject(event, req)
+
+    @filter.on_llm_tool_respond()
+    async def remember_task_creator(
+        self, _event: AstrMessageEvent, tool: Any, _args: Any, _result: Any
+    ) -> None:
+        """大模型新建定时任务后，记下是谁创建的"""
+        if getattr(tool, "name", "") == CRON_TOOL:
+            await self.app.schedule.sync()
 
     # 要排在把 <md> 块渲染成图片的插件前面
     @filter.on_decorating_result(priority=2)

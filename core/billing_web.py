@@ -1,4 +1,4 @@
-"""「收费管理」页面的接口：模型价格、卡密、账户和记录。"""
+"""「价格管理」页面的接口：模型价格、卡密、账户和记录。"""
 
 from __future__ import annotations
 
@@ -77,7 +77,7 @@ class BillingApi:
                 rows = await asyncio.wait_for(ops.groups(), NAMES_TIMEOUT)
                 names = {str(x["id"]): str(x.get("name") or "") for x in rows or []}
             except Exception as exc:
-                logger.info("[社交] 收费页读取 %s 的群名失败：%s", pid, exc)
+                logger.info("[社交] 价格页读取 %s 的群名失败：%s", pid, exc)
             self._names[pid] = (time.monotonic(), names)
 
         await asyncio.gather(*(load(pid) for pid in pids))

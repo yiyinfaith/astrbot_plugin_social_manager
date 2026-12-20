@@ -40,6 +40,7 @@ from .services.mention import MentionService
 from .services.moderation import ModerationService
 from .services.profile import ProfileService
 from .services.relation import RelationService
+from .services.schedule import ScheduleService, is_wakeup
 from .services.setting import SettingService
 from .store import CONTACT_SCOPE, Store, chat_scope
 
@@ -76,6 +77,8 @@ class Call:
     level: Level = Level.UNKNOWN
     # 要处理的申请，只有审批类指令才有
     request: dict[str, Any] | None = None
+    # 操作算谁的；查不到定时任务的创建者时为空
+    sender: str = ""
 
 
 class App:
@@ -120,6 +123,7 @@ class App:
         self.setting = SettingService(self)
         self.access = AccessService(self)
         self.billing = BillingService(self)
+        self.schedule = ScheduleService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -175,6 +179,7 @@ class App:
                 self.sync_zone()
                 self.refresh_ops()
                 self.billing.attach()
+                await self.schedule.sync()
                 await self.curfew.tick()
                 self.contact.poll()
                 self.guard.prune()
@@ -228,6 +233,18 @@ class App:
             # 能在群里发言就至少是成员
             return Level.MEMBER
         return level
+
+    async def sender_level(
+        self, ops: BaseOps, ctx: Ctx, event: Any, sender: str
+    ) -> Level:
+        """发言人的身份；定时任务看创建它的人现在在群里的身份。"""
+        if not is_wakeup(event):
+            return await self.level(ops, ctx, event, sender)
+        if event.is_admin():
+            return Level.SUPERUSER
+        if not sender:
+            return Level.MEMBER
+        return member_level(await ops.member(ctx, sender), self.threshold(ctx))
 
     async def cached_level(self, ops: BaseOps, ctx: Ctx, event: Any, uid: str) -> Level:
         """监听器用的身份查询，缓存一分钟避免频繁请求接口。"""
@@ -383,11 +400,11 @@ class App:
 
         「同意」「推荐」这类指令是日常用语，普通用户私聊时说到它们应该照常聊天。
         """
-        private = event.is_private_chat() or not event.get_group_id()
+        private = self.schedule.is_private(event)
         command = COMMANDS[key]
         if not private or not command.private or command.open or event.is_admin():
             return True
-        pid, uid = event.get_platform_id(), str(event.get_sender_id())
+        pid, uid = event.get_platform_id(), self.schedule.chat_user(event)
         if key in REVIEW_COMMANDS:
             return self.contact.is_auditor(pid, uid)
         return key in self.store.peek(pid, chat_scope(uid), "chat_perms")["allow"]
@@ -438,6 +455,7 @@ class App:
             self._arguments(command.key, event, ops),
             await self._targets(command, ops, event, quote),
             quote,
+            sender=sender,
         )
         if review:
             call.request = await self.contact.find(call)
@@ -470,12 +488,13 @@ class App:
         """LLM 工具的前置检查，返回 (调用对象, 错误)。"""
         command = COMMANDS[key]
         ops = self.ops_for(event)
-        private = event.is_private_chat() or not event.get_group_id()
+        private = self.schedule.is_private(event)
         if ops is None or (private and not command.private):
             return None, "该工具只能在群聊中使用"
         if not self.accepts(key, event):
             return None, "当前用户没有在私聊里使用该工具的权限"
-        ctx = ops.context(event)
+        ctx = self.schedule.place(ops, event)
+        sender = await self.schedule.actor(event)
         if not available(command, ops.caps if private else ops.caps_for(ctx)):
             return None, f"当前平台不支持「{command.name}」"
         targets = []
@@ -485,16 +504,17 @@ class App:
             targets = [Target(uid, await self.name_of(ops, ctx, uid))]
         if private:
             level = Level.SUPERUSER
-            return Call(command, event, ops, ctx, "", targets, None, level), ""
+            return Call(
+                command, event, ops, ctx, "", targets, None, level, sender=sender
+            ), ""
         if self.store.settings()["llm_auth"]:
             auth = True
-        sender = str(event.get_sender_id())
-        level = await self.level(ops, ctx, event, sender)
+        level = await self.sender_level(ops, ctx, event, sender)
         if not auth:
             # 机器人自主操作不看发言者身份，按群主处理：机器人管不动的人、
             # 机器人管理员（超管）依然不能动，否则群友可以诱导它对超管下手
             level = Level.OWNER
-        call = Call(command, event, ops, ctx, "", targets, None, level)
+        call = Call(command, event, ops, ctx, "", targets, None, level, sender=sender)
         reason = await self.check(command, ops, ctx, event, targets, level)
         return (None, reason) if reason else (call, "")
 
@@ -505,7 +525,7 @@ class App:
         ops = self.ops_for(event)
         if ops is None:
             return None
-        if getattr(event, "event_kind", "message") != "message":
+        if is_wakeup(event):
             # 定时任务等后台唤醒借用了会话的编号，不是有人在发言；能不能用在对话开始前查
             self.billing.attach()
             return None

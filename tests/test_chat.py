@@ -228,7 +228,7 @@ async def test_own_device_is_not_mistaken_for_the_stranger(bot, qq):
     assert not {uid for _, uid in pool} & DEVICES
     # 从自己的手机对模型说「加我」
     event = await bot.event(bot._payload(PHONE, ["加我"], "", 1))
-    call = SimpleNamespace(event=event, ops=ops, ctx=ctx)
+    call = SimpleNamespace(event=event, ops=ops, ctx=ctx, sender=PHONE)
     assert "自己的设备" in await bot.app.relation.tool_add(call, PHONE, "", "")
     assert not qq.named("send_packet")
 

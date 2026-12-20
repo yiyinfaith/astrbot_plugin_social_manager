@@ -42,7 +42,7 @@ class ProfileService:
         """不能查的原因；查自己始终可以。"""
         if uid == call.ops.bot_id(call.ctx):
             return "不能查机器人自己的资料"
-        if uid == str(call.event.get_sender_id()):
+        if uid == call.sender:
             return ""
         required = self.app.required(call.ctx, call.command.perm)
         if call.level > required:
@@ -93,7 +93,7 @@ class ProfileService:
             return f"「{bad[:30]}」不是 QQ 号。用法：盒 {call.command.usage}"
         users = [t.user_id for t in call.targets]
         users += [x.removeprefix("@") for x in tokens]
-        sender = str(call.event.get_sender_id())
+        sender = call.sender
         if not users and call.ops.from_device(call.event):
             return DEVICE
         receiver = "" if call.ctx.group_id else sender
@@ -110,7 +110,7 @@ class ProfileService:
         return "\n".join(dict.fromkeys(problems)) or None
 
     async def tool(self, call: Call, uid: str, send_image: bool) -> str:
-        sender = str(call.event.get_sender_id())
+        sender = call.sender
         uid = uid or sender
         if not is_id(uid):
             return "user_id 应为 QQ 号"

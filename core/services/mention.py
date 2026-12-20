@@ -132,9 +132,11 @@ class MentionService:
         if allowed is None:
             allowed = event.is_admin()
             ops = self.app.ops_for(event)
-            if not allowed and ops is not None and event.get_group_id():
-                uid = str(event.get_sender_id())
-                level = await self.app.level(ops, ops.context(event), event, uid)
+            if not allowed and ops is not None:
+                schedule = self.app.schedule
+                sender = await schedule.actor(event)
+                ctx = schedule.place(ops, event)
+                level = await self.app.sender_level(ops, ctx, event, sender)
                 allowed = level <= Level.ADMIN
             event.set_extra(ALLOWED_KEY, allowed)
         return allowed
@@ -177,7 +179,7 @@ class MentionService:
             if not allow_all:
                 logger.info(
                     "[社交] 群 %s 的 %s 没有权限 @全体，已改成普通文字",
-                    event.get_group_id(),
+                    event.get_group_id() or event.unified_msg_origin,
                     event.get_sender_id(),
                 )
         result.chain = convert_tags(chain, allow_all)

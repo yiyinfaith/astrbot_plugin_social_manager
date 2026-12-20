@@ -1486,7 +1486,7 @@ textarea.input {
   background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
-/* ---------- 收费管理 ---------- */
+/* ---------- 价格管理 ---------- */
 
 .scope-bar {
   overflow-x: auto;

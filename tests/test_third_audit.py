@@ -9,7 +9,7 @@ import pytest
 from astrbot.api.message_components import Plain
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
-from conftest import BOT, GROUP, MEMBER, SUPER
+from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, OWNER, SUPER
 from test_billing import (
     CHAT_ACCOUNT,
     GROUP_ACCOUNT,
@@ -39,14 +39,14 @@ TYPING = {
 TIERED = "members > 5 ? fixed(0) : fixed(1)"
 
 
-def wakeup(bot, umo, prompt="提醒大家开会"):
+def wakeup(bot, umo, prompt="提醒大家开会", **extra):
     """定时任务叫醒机器人：发送者写的是会话编号，没有群号。"""
     return AgentWakeupEvent(
         context=NS(send_message=None),
         session=MessageSession.from_str(umo),
         platform_meta=bot.adapter.meta(),
         prompt=prompt,
-        source="cron",
+        **{"source": "cron", **extra},
     )
 
 
@@ -92,6 +92,112 @@ async def test_at_in_scheduled_tasks(shop):  # noqa: F811
     assert "@全体成员" in await send(shop, event, Plain("[at:all]开会"))
     event = wakeup(shop, f"qq:FriendMessage:{MEMBER}")
     assert (await ask(shop, event)).system_prompt == "人设"
+
+
+class Jobs:
+    """AstrBot 的定时任务列表，编号 -> 创建者。"""
+
+    def __init__(self, **creators):
+        self.creators = creators
+
+    async def list_jobs(self, _kind=None):
+        return [
+            NS(job_id=k, payload={"sender_id": v}) for k, v in self.creators.items()
+        ]
+
+
+async def whole_ban(bot, event, auth=True):
+    bot.qq.calls.clear()
+    text = await bot.plugin.manage_group_member(event, "ban_all", need_auth=auth)
+    return text, bool(bot.qq.named("set_group_whole_ban"))
+
+
+async def test_tools_in_scheduled_tasks_follow_the_creator(bot):
+    await bot.say(MEMBER, "你好")
+    bot.context.cron_manager = Jobs(a=ADMIN, m=MEMBER, gone="12345")
+    group = f"qq:GroupMessage:{GROUP}"
+    for job, done in (("a", True), ("m", False), ("gone", False), ("none", False)):
+        event = wakeup(bot, group, source_id=job)
+        assert (await whole_ban(bot, event))[1] is done, job
+    # 一次性任务执行时已经删除，创建者早就记下了
+    bot.context.cron_manager.creators.clear()
+    assert (await whole_ban(bot, wakeup(bot, group, source_id="a")))[1]
+    # 管理员创建的由宿主标明身份；机器人自己决定的和平时一样
+    assert (await whole_ban(bot, wakeup(bot, group, role="admin")))[1]
+    assert (await whole_ban(bot, wakeup(bot, group), auth=False))[1]
+    # 踢人始终检查创建者的权限，也管不了比机器人大的人
+    event = wakeup(bot, group, source_id="m")
+    await bot.plugin.manage_group_member(event, "kick", OTHER)
+    event = wakeup(bot, group, source_id="a")
+    await bot.plugin.manage_group_member(event, "kick", OWNER)
+    assert not bot.qq.named("set_group_kick")
+    await bot.plugin.manage_group_member(event, "kick", OTHER)
+    assert bot.qq.named("set_group_kick")[0]["group_id"] == int(GROUP)
+
+
+async def test_background_tasks_keep_the_speaker(bot):
+    source = await event_of(bot, ADMIN, "全体禁言")
+    group = f"qq:GroupMessage:{GROUP}"
+    event = wakeup(bot, group, source="background_task", source_event=source)
+    assert (await whole_ban(bot, event))[1]
+    source = await event_of(bot, MEMBER, "全体禁言")
+    event = wakeup(bot, group, source="background_task", source_event=source)
+    assert not (await whole_ban(bot, event))[1]
+
+
+async def test_which_tools_a_task_can_see(bot):
+    class Tools:
+        def __init__(self):
+            self.left = set(bot.plugin_tools)
+
+        def remove_tool(self, name):
+            self.left.discard(name)
+
+    bot.plugin_tools = __import__(
+        bot.plugin.__module__, fromlist=["x"]
+    ).TOOL_COMMANDS.keys()
+
+    async def visible(umo):
+        tools = Tools()
+        await bot.plugin.filter_unavailable_tools(wakeup(bot, umo), NS(func_tool=tools))
+        return tools.left
+
+    await bot.say(MEMBER, "你好")
+    assert "manage_group" in await visible(f"qq:GroupMessage:{GROUP}")
+    assert await visible(f"qq:FriendMessage:{MEMBER}") == {"get_qq_profile"}
+    event = wakeup(bot, f"qq:GroupMessage:{GROUP}")
+    assert "QQ 号" in await bot.plugin.get_qq_profile(event)
+
+
+async def test_isolated_session_finds_the_group(bot):
+    """开了会话隔离，编号是「发言人_群号」。"""
+    bot.settings["platform_settings"]["unique_session"] = True
+    await bot.say(MEMBER, "你好")
+    bot.context.cron_manager = Jobs(a=ADMIN)
+    event = wakeup(bot, f"qq:GroupMessage:{ADMIN}_{GROUP}", source_id="a")
+    text, done = await whole_ban(bot, event)
+    assert done and bot.qq.named("set_group_whole_ban")[0]["group_id"] == int(GROUP)
+    bot.app.ops["qq"].has_channels = True
+    ctx = bot.app.schedule.place(bot.app.ops["qq"], event)
+    assert (ctx.group_id, ctx.channel_id, ctx.self_id) == (GROUP, GROUP, BOT)
+
+
+async def test_creator_may_at_everyone(bot):
+    await bot.say(MEMBER, "你好")
+    bot.context.cron_manager = Jobs(a=ADMIN, m=MEMBER)
+    group = f"qq:GroupMessage:{GROUP}"
+    text = await send(bot, wakeup(bot, group, source_id="a"), Plain("[at:all]开会"))
+    assert "<all>" in text
+    text = await send(bot, wakeup(bot, group, source_id="m"), Plain("[at:all]开会"))
+    assert "@全体成员" in text
+
+
+async def test_new_tasks_are_recorded(bot):
+    bot.context.cron_manager = Jobs(x=ADMIN)
+    await bot.plugin.remember_task_creator(None, NS(name="other"), None, None)
+    assert not bot.app.schedule._creators
+    await bot.plugin.remember_task_creator(None, NS(name="future_task"), None, None)
+    assert bot.app.schedule._creators["x"][1] == ADMIN
 
 
 # ---------- 收费 ----------

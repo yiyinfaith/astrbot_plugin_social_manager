@@ -1,7 +1,7 @@
-// 收费管理：模型价格、卡密、账户和记录
+// 价格管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.5-4";
-import { GUIDE, INTRO } from "./price-guide.js?v=1.0.5-4";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.6";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.6";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
@@ -133,7 +133,7 @@ export function renderBilling(ctx) {
     bar.replaceChildren(
       h(
         "div",
-        { class: "segmented", role: "group", "aria-label": "收费管理的内容" },
+        { class: "segmented", role: "group", "aria-label": "价格管理的内容" },
         Object.entries(TABS).map(([key, label]) =>
           h(
             "button",
@@ -369,7 +369,7 @@ export function renderBilling(ctx) {
     draw();
     view.replaceChildren(
       ...[
-        !result.in_use && h("p", { class: "notice" }, "现在所有会话都是免费的。在「默认配置」或单个群、私聊的「收费」里选「按用量」后，这里的价格才会用到。"),
+        !result.in_use && h("p", { class: "notice" }, "现在所有会话都是免费的。在「默认配置」或单个群、私聊的「价格」里选「按用量」后，这里的价格才会用到。"),
         h(
           "section",
           { class: "card" },
@@ -622,7 +622,7 @@ export function renderBilling(ctx) {
     };
     view.replaceChildren(
       ctx.platformBar(start),
-      h("section", { class: "card" }, head("账户", "一个群一个账户，私聊每人一个；没列出来的可以在「群聊管理」「私聊管理」的「收费」里改余额"), h("div", { class: "card-tools" }, h("label", { class: "search" }, icon("search", 16), search)), list),
+      h("section", { class: "card" }, head("账户", "一个群一个账户，私聊每人一个；没列出来的可以在「群聊管理」「私聊管理」的「价格」里改余额"), h("div", { class: "card-tools" }, h("label", { class: "search" }, icon("search", 16), search)), list),
     );
     start();
   }
