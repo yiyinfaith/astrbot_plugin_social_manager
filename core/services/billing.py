@@ -7,12 +7,14 @@ AstrBot 没有「调用模型之前」的公共钩子，所以把每个提供商
 from __future__ import annotations
 
 import asyncio
+import functools
 import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
+from astrbot.api.message_components import Plain
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.utils.plugin_scope import current_plugin_id
 
@@ -42,8 +44,18 @@ KINDS = {
     "text_to_speech": "文字转语音",
     "embedding": "向量",
     "rerank": "重排序",
+    "agent": "Agent 执行器",
 }
 CHAT = "chat_completion"
+# 这些执行器在对方平台上选模型，不经过 AstrBot 的提供商，也不给 token 用量，只能按次收费
+AGENT = "agent"
+AGENT_PREFIX = "agent:"
+AGENTS = {
+    "dify": "Dify",
+    "coze": "Coze",
+    "dashscope": "阿里云百炼",
+    "deerflow": "DeerFlow",
+}
 # 会话停用时仍然能用的指令
 OPEN_COMMANDS = ("recharge", "balance", "bill")
 # 后台任务会一直带着创建它时的那条消息；太旧的不能算到那个会话头上
@@ -54,18 +66,33 @@ SAMPLE = Usage(1000, 0, 1000)
 
 _PAID = "social_paid"
 _TOLD = "social_told"
+# 主对话已经检查过；由哪个执行器回答；静默拦下的说明文字
+_CHECKED = "social_checked"
+_AGENT = "social_agent"
+_SILENT = "social_silent"
 # 告诉其他插件这条消息现在不能用模型，不用再去判断要不要接话
 BLOCKED_EXTRA = "model_calls_blocked"
 # 一次调用里面又调了同一个实例的其他方法，只算外面这一次
 _inside: ContextVar[bool] = ContextVar("social_billing_inside", default=False)
 
-_REASONS = {"empty_text": "余额不足", "expired_text": "已到期", "denied": "不可使用"}
+_REASONS = {"empty_text": "余额不足", "expired_text": "已到期"}
 
 
 class ModelBlocked(Exception):
     """会话现在不能用模型。其他插件可以看这个标记，不要当成模型故障去重试或换模型。"""
 
     session_blocked = True
+
+
+def is_blocked(error: BaseException | None) -> bool:
+    """其他插件常把异常包一层再抛，要顺着原因往里找。"""
+    for _ in range(10):
+        if error is None:
+            return False
+        if getattr(error, "session_blocked", None) is True:
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 def section_of(account: Account) -> str:
@@ -144,6 +171,27 @@ class BillingService:
     def context(self) -> Any:
         return self.app.context
 
+    def agent_of(self, umo: str) -> str:
+        """会话的主对话交给了哪个外部执行器；用 AstrBot 自己的模型时为空。"""
+        try:
+            agent = self.context.get_config(umo=umo).get("agent") or {}
+            name = str(agent.get("runtime") or "")
+        except Exception:
+            return ""
+        return AGENT_PREFIX + name if name in AGENTS else ""
+
+    def agents(self) -> dict[str, str]:
+        """各个配置文件里正在用的外部执行器，提供商 ID -> 名称。"""
+        manager = getattr(self.context, "astrbot_config_mgr", None)
+        confs = list((getattr(manager, "confs", None) or {}).values())
+        names = {str((x.get("agent") or {}).get("runtime") or "") for x in confs}
+        return {AGENT_PREFIX + k: v for k, v in AGENTS.items() if k in names}
+
+    def kind_of(self, pid: str) -> str:
+        if pid.startswith(AGENT_PREFIX):
+            return AGENT
+        return self.kind(self.providers().get(pid))
+
     @staticmethod
     def kind(provider: Any) -> str:
         try:
@@ -184,6 +232,8 @@ class BillingService:
     def _single(
         self, pid: str, provider: Any, name: str, original: Callable[..., Any]
     ) -> Callable[..., Any]:
+        # 有的插件会看参数表决定传什么，包过之后要看起来和原来一样
+        @functools.wraps(original)
         async def call(*args: Any, **kwargs: Any) -> Any:
             if not self._active or _inside.get():
                 return await original(*args, **kwargs)
@@ -212,8 +262,9 @@ class BillingService:
     def _stream(
         self, pid: str, provider: Any, _name: str, original: Callable[..., Any]
     ) -> Callable[..., Any]:
+        @functools.wraps(original)
         async def stream(*args: Any, **kwargs: Any) -> Any:
-            source = original(*args, **kwargs)
+            source = aiter(original(*args, **kwargs))
             usage = account = event = None
             finished = False
             try:
@@ -361,14 +412,14 @@ class BillingService:
             "total_tokens": usage.total,
         }
 
-    def charged(self, account: Account, provider: str, kind: str = CHAT) -> bool:
+    def charged(self, account: Account, provider: str) -> bool:
         """这个会话现在用这个模型要不要钱；夜间免费、每天前几次免费等会得到不要。"""
         price = self.price_of(provider)
         if price is None:
             return False
         facts = self.facts(account, provider, characters=1000, items=1)
         facts["model"] = self.model_of(self.providers().get(provider))
-        if kind == CHAT:
+        if self.kind_of(provider) == CHAT:
             facts |= self.tokens(SAMPLE)
         try:
             return price.cost(facts, clock.now(), self.config(account)["rate"]) > 0
@@ -385,6 +436,8 @@ class BillingService:
             return ""
 
     def _main_provider(self, umo: str) -> str:
+        if agent := self.agent_of(umo):
+            return agent
         try:
             provider = self.context.get_using_provider(umo=umo)
             return str(provider.meta().id) if provider else ""
@@ -439,8 +492,27 @@ class BillingService:
         await self.tell(event, account, reason)
         return True
 
+    async def before_agent(self, event: Any) -> None:
+        """外部执行器不经过等待阶段的钩子，在发出请求前补上检查。"""
+        if event.get_extra(_CHECKED):
+            return
+        if agent := self.agent_of(event.unified_msg_origin):
+            event.set_extra(_AGENT, agent)
+            await self.before_chat(event)
+
+    async def after_agent(self, event: Any, response: Any) -> None:
+        """外部执行器回答完，按次记账；失败的不收费。"""
+        agent = event.get_extra(_AGENT)
+        if not agent or getattr(response, "role", "") != "assistant":
+            return
+        event.set_extra(_AGENT, None)
+        account = self.account_of(event.unified_msg_origin)
+        if account and self.config(account)["mode"] != FREE:
+            await self.charge(account, agent, None, None, {"items": 1}, event, {})
+
     async def before_chat(self, event: Any) -> None:
         """主对话开始前检查；放行后这一轮里的所有调用都不再拦，免得回复到一半断掉。"""
+        event.set_extra(_CHECKED, True)
         umo = event.unified_msg_origin
         account = self.account_of(umo)
         if account is None:
@@ -473,7 +545,7 @@ class BillingService:
         pid, scope = account
         gid = "" if scope.startswith(CHAT_PREFIX) else scope
         if self.app.access.denied(event, pid, gid):
-            raise ModelBlocked("当前会话不在机器人的使用范围内，已拦下这次模型调用")
+            raise self._blocked(event, "当前会话不能使用机器人")
         data = self.config(account)
         if data["mode"] == FREE:
             return None
@@ -488,20 +560,32 @@ class BillingService:
             # 主对话的模型可能是免费的，这次用的是另一个
             wallet = self.app.ledger.wallet(account)
             if not wallet.valid() and wallet.balance <= 0:
-                kind = self.kind(self.providers().get(provider))
-                if self.charged(account, provider, kind):
+                if self.charged(account, provider):
                     reason = "empty_text"
         elif reason == "empty_text" and direct:
             # 群友用指令叫别的插件干活，用到的模型不收费就不拦
-            kind = self.kind(self.providers().get(provider))
-            if not self.charged(account, provider, kind):
+            if not self.charged(account, provider):
                 return account
         if reason:
             await self.tell(event, account, reason)
-            raise ModelBlocked(
-                f"当前会话{_REASONS[reason]}，社交管理已拦下这次模型调用"
-            )
+            raise self._blocked(event, f"当前会话{_REASONS[reason]}，暂时不能使用模型")
         return account
+
+    @staticmethod
+    def _blocked(event: Any, text: str) -> ModelBlocked:
+        # 很多插件会把异常的内容直接发出来，所以要写成群友能看懂的话
+        if not is_direct(event):
+            event.set_extra(_SILENT, text)
+        return ModelBlocked(text)
+
+    @staticmethod
+    def mute(event: Any) -> None:
+        """没有人找机器人时被拦下的，不让插件把「调用失败：余额不足」发到群里。"""
+        text, result = event.get_extra(_SILENT), event.get_result()
+        if not text or result is None or not result.chain:
+            return
+        if text in "".join(x.text for x in result.chain if isinstance(x, Plain)):
+            result.chain = []
 
     async def tell(self, event: Any, account: Account, reason: str) -> None:
         """只在群友主动找机器人时提示，一条消息最多提示一次。"""
@@ -556,7 +640,7 @@ class BillingService:
             await self._load_members(account)
         # 形如「作者/插件名」；主程序自己调用时为空
         plugin = str(current_plugin_id.get() or "").rpartition("/")[2]
-        if plugin == "astrbot":
+        if plugin == "astrbot" or provider_id.startswith(AGENT_PREFIX):
             plugin = ""
         now = clock.now()
 
@@ -705,11 +789,11 @@ class BillingService:
     def check_price(self, expression: str, kind: str) -> Price:
         """保存前检查语法，以及用到的用量这种模型有没有。"""
         price = compile_price(expression)
-        label = KINDS.get(kind, "这种")
+        label = KINDS.get(kind, "这种模型")
         if price.needs_tokens and kind != CHAT:
-            raise ConfigError(f"{label}模型没有 token 数据，请按次或按条数计价")
+            raise ConfigError(f"{label}没有 token 数据，请按次或按条数计价")
         if kind == CHAT and price.names & {"characters", "items"}:
             raise ConfigError("对话模型请用 p、c 等 token 变量计价")
-        if kind == "speech_to_text" and "characters" in price.names:
-            raise ConfigError(f"{label}模型没有字数，请按次计价")
+        if kind in ("speech_to_text", AGENT) and "characters" in price.names:
+            raise ConfigError(f"{label}没有字数，请按次计价")
         return price

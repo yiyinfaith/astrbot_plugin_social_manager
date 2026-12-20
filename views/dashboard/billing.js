@@ -1,10 +1,11 @@
 // 收费管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.5";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.5-2";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
-// 各种模型能拿到的用量：对话有 token，语音转文字只知道次数，其他的有字数和条数
+// 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
 const CHAT = "chat_completion";
+const AGENT = "agent";
 const COUNTED = ["decision", "text_to_speech", "embedding", "rerank"];
 const KIND_LABELS = { balance: "余额", days: "天数" };
 const LOG_LABELS = { card: "充值", day: "按天扣费", admin: "管理员调整" };
@@ -28,7 +29,7 @@ const COUNTED_EXAMPLES = [
 
 const GUIDE = [
   ["对话模型的用量，价格按每百万 token 写", [["p", "输入；写了 cr 时不含命中缓存的部分"], ["c", "输出"], ["cr", "命中缓存的输入"], ["len", "输入的总 token 数，用来分档"], ["input_tokens、output_tokens、cached_tokens、total_tokens", "实际个数，不按百万换算"]]],
-  ["其他模型的用量", [["characters", "字数；语音转文字没有"], ["items", "条数：决策的问题数、向量和重排序的文本数，其余为 1"]]],
+  ["其他模型的用量", [["characters", "字数；语音转文字和 Agent 执行器没有"], ["items", "条数：决策的问题数、向量和重排序的文本数，其余为 1"]]],
   ["时间，括号里可以写时区，不写用 AstrBot 的时区", [["hour()、minute()", "几点、几分"], ["weekday()", "星期几，0 是星期日"], ["day()、month()", "几号、几月"]]],
   ["会话", [["chat_type", '"group" 群聊，"private" 私聊'], ["session", "群号或账号"], ["members", "群人数，只有部分平台有"], ["platform", '平台，如 "aiocqhttp"'], ["balance", "当前余额"], ["day_calls、day_tokens、day_cost", "这个会话今天已用的次数、token 和花费"], ["month_calls、month_tokens、month_cost", "这个会话本月的"]]],
   ["谁在调用", [["plugin", '调用的插件，如 "astrbot_plugin_omni"；主对话为空 ""'], ["model、provider", "模型名、提供商 ID"]]],
@@ -221,7 +222,7 @@ export function renderBilling(ctx) {
           h(
             "button",
             { type: "button", class: "price-head", "aria-expanded": String(on), onclick: toggleOpen },
-            h("span", { class: "group-copy" }, h("span", { class: "group-name" }, model.id), h("span", { class: "group-sub" }, [model.label, model.model !== model.id && model.model].filter(Boolean).join(" · "))),
+            h("span", { class: "group-copy" }, h("span", { class: "group-name" }, model.kind === AGENT ? model.model : model.id), h("span", { class: "group-sub" }, [model.label, model.kind === AGENT ? "只能按次收费" : model.model !== model.id && model.model].filter(Boolean).join(" · "))),
             h("span", { class: `price-text${model.expression ? "" : " none"}` }, model.expression || "没有定价，免费"),
             icon("chevron", 16),
           ),

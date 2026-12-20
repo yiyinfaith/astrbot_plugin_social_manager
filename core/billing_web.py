@@ -13,7 +13,7 @@ from . import clock
 from .ledger import BALANCE, DAY, DAYS, EXPIRES_MAX, PAGE, Account, Usage
 from .pricing import money, units
 from .schema import FREE, ConfigError
-from .services.billing import CHAT, KINDS
+from .services.billing import AGENT, AGENT_PREFIX, AGENTS, CHAT, KINDS
 from .store import CHAT_PREFIX, chat_scope
 
 if TYPE_CHECKING:
@@ -125,8 +125,19 @@ class BillingApi:
         rows += [
             {
                 "id": pid,
-                "model": "",
-                "kind": CHAT,
+                "model": name,
+                "kind": AGENT,
+                "label": KINDS[AGENT],
+                "expression": prices.pop(pid, ""),
+                "loaded": True,
+            }
+            for pid, name in billing.agents().items()
+        ]
+        rows += [
+            {
+                "id": pid,
+                "model": AGENTS.get(pid.removeprefix(AGENT_PREFIX), ""),
+                "kind": AGENT if pid.startswith(AGENT_PREFIX) else CHAT,
                 "label": "已停用",
                 "expression": expression,
                 "loaded": False,
@@ -142,12 +153,13 @@ class BillingApi:
         billing = self.app.billing
         pid = str(body.get("id") or "")
         provider = billing.providers().get(pid)
-        if provider is None and pid not in self.app.ledger.prices():
+        known = provider is not None or pid in billing.agents()
+        if not known and pid not in self.app.ledger.prices():
             raise ConfigError("模型不存在，请刷新页面")
         source = str(body.get("expression") or "").strip()
         result: dict[str, Any] = {"cost": money(0), "expression": source}
         if source:
-            kind = billing.kind(provider) if provider else CHAT
+            kind = billing.kind_of(pid) or CHAT
             price = billing.check_price(source, kind)
             sample = body.get("sample")
             sample = sample if isinstance(sample, dict) else {}
@@ -297,6 +309,10 @@ class BillingApi:
             "page_size": PAGE,
         }
 
+    @staticmethod
+    def _provider(pid: str) -> str:
+        return AGENTS.get(pid.removeprefix(AGENT_PREFIX), pid)
+
     async def usage(self, body: dict[str, Any]) -> dict[str, Any]:
         query, page = self._page(body)
         rows, total = await self.app.ledger.usage(None, query, page)
@@ -309,7 +325,6 @@ class BillingApi:
                         k: x[k]
                         for k in (
                             "day",
-                            "provider",
                             "plugin",
                             "calls",
                             "input",
@@ -317,6 +332,7 @@ class BillingApi:
                             "output",
                         )
                     },
+                    "provider": self._provider(x["provider"]),
                     "cost": money(x["cost"]),
                 }
                 for x in rows

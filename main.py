@@ -17,6 +17,7 @@ from .core.args import parse_duration, parse_switch
 from .core.commands import COMMANDS, available
 from .core.platforms.base import OpError, is_ref
 from .core.schema import PLUGIN_NAME
+from .core.services.billing import is_blocked
 from .core.web import WebApi
 
 # 拉黑、欠费和违禁的消息要赶在所有插件之前拦下
@@ -144,6 +145,31 @@ class SocialManagerPlugin(Star):
     async def check_chat_allowed(self, event: AstrMessageEvent) -> None:
         """会话没余额、到期或不在使用范围内时不开始对话"""
         await self.app.billing.before_chat(event)
+
+    @filter.on_llm_request(priority=LISTENER_PRIORITY)
+    async def check_agent_allowed(self, event: AstrMessageEvent, _req: Any) -> None:
+        """主对话由 Dify、Coze 等执行器回答时，在发出请求前检查会话能不能用"""
+        await self.app.billing.before_agent(event)
+
+    @filter.on_agent_done()
+    async def charge_agent(
+        self, event: AstrMessageEvent, _context: Any, response: Any
+    ) -> None:
+        """Dify、Coze 等执行器回答完后按次收费"""
+        await self.app.billing.after_agent(event, response)
+
+    @filter.on_plugin_error(priority=LISTENER_PRIORITY)
+    async def hide_blocked_error(
+        self, event: AstrMessageEvent, _plugin: str, _handler: str, error: Any, _tb: str
+    ) -> None:
+        """插件因为会话不能用模型而报错时，不再发一遍报错内容"""
+        if is_blocked(error):
+            event.stop_event()
+
+    @filter.on_decorating_result(priority=LISTENER_PRIORITY)
+    async def mute_blocked_result(self, event: AstrMessageEvent) -> None:
+        """插件自己发起的调用被拦下时保持安静"""
+        self.app.billing.mute(event)
 
     @filter.on_llm_request()
     async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:

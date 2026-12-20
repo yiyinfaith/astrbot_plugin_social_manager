@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import inspect
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -638,6 +639,107 @@ async def test_nested_calls_count_once(shop):
 
 def test_listener_runs_first():
     assert main.LISTENER_PRIORITY >= 2**63 - 1
+
+
+# ---------- 其他插件和执行器 ----------
+
+
+async def agent_turn(bot, event, role="assistant"):
+    """主对话交给 Dify：没有等待阶段，直接到请求钩子，返回有没有放行。"""
+    bot.sent = []
+    await bot.plugin.check_agent_allowed(event, None)
+    if event.is_stopped():
+        return False
+    await bot.plugin.charge_agent(event, None, LLMResponse(role))
+    return True
+
+
+async def test_external_agents_are_blocked_and_charged(shop):
+    shop.settings["agent"] = {"runtime": "dify", "config": {}}
+    shop.context.astrbot_config_mgr = SimpleNamespace(confs={"default": shop.settings})
+    await configure(shop, mode="按用量", rate=2)
+    hello = (at("10000"), "你好")
+    # 没定价就免费，哪怕 AstrBot 里选着的对话模型要钱
+    assert await agent_turn(shop, await event_of(shop, MEMBER, *hello))
+    await shop.post(
+        "billing/price", id="agent:dify", expression="fixed(0.5)", save=True
+    )
+    event = await event_of(shop, MEMBER, *hello)
+    assert not await agent_turn(shop, event) and "余额不足" in told(shop)[0]
+    await give(shop, amount=3)
+    event = await event_of(shop, MEMBER, *hello)
+    assert await agent_turn(shop, event) and balance(shop) == "2"
+    # 一轮只收一次，失败的不收
+    await shop.plugin.charge_agent(event, None, LLMResponse("assistant"))
+    event = await event_of(shop, MEMBER, *hello)
+    assert await agent_turn(shop, event, "err") and balance(shop) == "2"
+    rows = (await shop.post("billing/usage"))["rows"]
+    assert [(r["provider"], r["plugin"], r["calls"]) for r in rows] == [("Dify", "", 2)]
+    models = (await shop.post("billing/models"))["models"]
+    assert (models[-1]["id"], models[-1]["kind"]) == ("agent:dify", "agent")
+    for bad in ("p * 2", "characters * 1"):
+        assert failed(await shop.post("billing/price", id="agent:dify", expression=bad))
+    assert failed(await shop.post("billing/price", id="agent:coze", expression="1"))
+
+
+async def test_external_agents_follow_days_and_lists(shop):
+    shop.settings["agent"] = {"runtime": "coze"}
+    await configure(shop, mode="按天")
+    event = await event_of(shop, MEMBER, at("10000"), "你好")
+    assert not await agent_turn(shop, event) and told(shop)
+    await give(shop, days=1)
+    event = await event_of(shop, MEMBER, at("10000"), "你好")
+    assert await agent_turn(shop, event)
+    event = await event_of(shop, MEMBER, at("10000"), "你好")
+    await lists(shop, "use_groups", black_list=[GROUP])
+    assert not await agent_turn(shop, event)
+
+
+async def test_own_models_are_not_charged_twice(shop):
+    """AstrBot 自己的执行器也会触发请求和完成的钩子。"""
+    await configure(shop, mode="按用量")
+    await give(shop, amount=10)
+    event = await event_of(shop, MEMBER, at("10000"), "你好")
+    assert await chat(shop, event) and await agent_turn(shop, event)
+    assert balance(shop) == "8.352"
+
+
+async def test_errors_of_other_plugins_do_not_spam(shop):
+    await configure(shop, mode="按用量")
+
+    async def blocked(event):
+        with pytest.raises(billing.ModelBlocked) as caught:
+            await call(event, lambda: shop.models["main"].text_chat())
+        return caught.value
+
+    async def shown(event, text):
+        event.set_result(event.plain_result(text))
+        await shop.plugin.mute_blocked_result(event)
+        return event.get_result().get_plain_text()
+
+    # 群友发的指令：提示过一次，插件抛出来的报错不再发
+    event = await event_of(shop, MEMBER, "/总结一下")
+    shop.sent = []
+    error = await blocked(event)
+    assert len(told(shop)) == 1
+    outer = RuntimeError("总结失败")
+    outer.__cause__ = error
+    await shop.plugin.hide_blocked_error(event, "x", "y", ValueError("别的错"), "")
+    assert not event.is_stopped()
+    assert "余额不足" in await shown(event, f"总结失败：{error}")
+    await shop.plugin.hide_blocked_error(event, "x", "y", outer, "")
+    assert event.is_stopped()
+    # 插件自己想接话：连它回复的报错也不发，正常的回复不受影响
+    event = await event_of(shop, MEMBER, "普通聊天")
+    error = await blocked(event)
+    assert await shown(event, f"总结失败：{error}") == ""
+    assert await shown(event, "今日运势：吉") == "今日运势：吉"
+
+
+async def test_wrapped_methods_look_the_same(shop):
+    for name in ("text_chat", "text_chat_stream"):
+        ours = getattr(shop.models["main"], name)
+        assert inspect.signature(ours) == inspect.signature(getattr(Model("x"), name))
 
 
 # ---------- 使用名单 ----------
