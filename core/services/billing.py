@@ -61,6 +61,7 @@ OPEN_COMMANDS = ("recharge", "balance", "bill")
 # 后台任务会一直带着创建它时的那条消息；太旧的不能算到那个会话头上
 EVENT_SECONDS = 3600
 MEMBERS_SECONDS = 3600
+MEMBERS_RETRY = 60
 # 判断「现在用这个模型要不要钱」时假设的用量
 SAMPLE = Usage(1000, 0, 1000)
 
@@ -135,7 +136,9 @@ class BillingService:
         self.app = app
         self._wrapped: list[tuple[Any, str, Any, Any]] = []
         self._active = False
+        # 群 -> (什么时候重新查, 人数)
         self._members: dict[Account, tuple[float, int]] = {}
+        self._counting: dict[Account, asyncio.Lock] = {}
         self._warned: set[str] = set()
 
     def handlers(self) -> dict[str, Any]:
@@ -242,9 +245,13 @@ class BillingService:
             if account is None:
                 return await original(*args, **kwargs)
             counted = None
-            if name == "get_audio_stream" and args:
-                counted = _CountedQueue(args[0])
-                args = (counted, *args[1:])
+            if name == "get_audio_stream":
+                if "text_queue" in kwargs:
+                    counted = _CountedQueue(kwargs["text_queue"])
+                    kwargs = {**kwargs, "text_queue": counted}
+                elif args:
+                    counted = _CountedQueue(args[0])
+                    args = (counted, *args[1:])
             token = _inside.set(True)
             try:
                 result = await original(*args, **kwargs)
@@ -457,6 +464,16 @@ class BillingService:
             return ""
         return "empty_text"
 
+    async def _prepare(self, account: Account, *providers: str) -> None:
+        """要按价格判断能不能用时，先查好价格里用到的群人数。"""
+        wallet = self.app.ledger.wallet(account)
+        if self.config(account)["mode"] != BY_USAGE:
+            return
+        if wallet.valid() or wallet.balance > 0:
+            return
+        for provider in providers:
+            await self._load_members(account, self.price_of(provider))
+
     async def _renew(self, account: Account) -> None:
         """按天收费的会话到期后，有人用时才扣下一天的钱。"""
         data = self.config(account)
@@ -465,12 +482,13 @@ class BillingService:
             if price:
                 await self.app.ledger.buy_day(account, price)
 
-    def group_stopped(self, pid: str, gid: str) -> bool:
+    async def group_stopped(self, pid: str, gid: str) -> bool:
         """群因为没余额或到期停用了全部功能，欢迎、进群审核等也不再执行。"""
-        account = (pid, gid)
-        return self.config(account)["stop_all"] and bool(
-            self.reason(account, f"{pid}:GroupMessage:{gid}")
-        )
+        account, umo = (pid, gid), f"{pid}:GroupMessage:{gid}"
+        if not self.config(account)["stop_all"]:
+            return False
+        await self._prepare(account, self._main_provider(umo))
+        return bool(self.reason(account, umo))
 
     async def screen(self, event: Any, command: str | None) -> bool:
         """消息刚到时检查一次，返回是否已经拦下。"""
@@ -481,6 +499,7 @@ class BillingService:
         direct = is_direct(event)
         if direct and event.is_admin():
             return False
+        await self._prepare(account, self._main_provider(umo))
         reason = self.reason(account, umo)
         if not reason:
             return False
@@ -510,6 +529,13 @@ class BillingService:
         if account and self.config(account)["mode"] != FREE:
             await self.charge(account, agent, None, None, {"items": 1}, event, {})
 
+    def _denied(self, event: Any, account: Account) -> bool:
+        pid, scope = account
+        if scope.startswith(CHAT_PREFIX):
+            chat = scope.removeprefix(CHAT_PREFIX)
+            return self.app.access.denied(event, pid, "", chat)
+        return self.app.access.denied(event, pid, scope)
+
     async def before_chat(self, event: Any) -> None:
         """主对话开始前检查；放行后这一轮里的所有调用都不再拦，免得回复到一半断掉。"""
         event.set_extra(_CHECKED, True)
@@ -518,13 +544,13 @@ class BillingService:
         if account is None:
             return
         pid, scope = account
-        gid = "" if scope.startswith(CHAT_PREFIX) else scope
-        if self.app.access.denied(event, pid, gid):
+        if self._denied(event, account):
             await self.app.access.refuse(event, pid)
             return
         if self.config(account)["mode"] == FREE:
             return
         await self._renew(account)
+        await self._prepare(account, self._main_provider(umo))
         if not (is_direct(event) and event.is_admin()):
             if reason := self.reason(account, umo):
                 event.stop_event()
@@ -542,9 +568,7 @@ class BillingService:
         account = self.account_of(umo)
         if account is None:
             return None
-        pid, scope = account
-        gid = "" if scope.startswith(CHAT_PREFIX) else scope
-        if self.app.access.denied(event, pid, gid):
+        if self._denied(event, account):
             raise self._blocked(event, "当前会话不能使用机器人")
         data = self.config(account)
         if data["mode"] == FREE:
@@ -555,6 +579,7 @@ class BillingService:
         direct = is_direct(event)
         if direct and event.is_admin():
             return account
+        await self._prepare(account, self._main_provider(umo), provider)
         reason = self.reason(account, umo)
         if not reason and data["mode"] == BY_USAGE:
             # 主对话的模型可能是免费的，这次用的是另一个
@@ -636,8 +661,7 @@ class BillingService:
             logger.warning("[社交] %s 没有返回 token 用量，这次不收费", provider_id)
             return
         price = self.price_of(provider_id)
-        if price and "members" in price.names:
-            await self._load_members(account)
+        await self._load_members(account, price)
         # 形如「作者/插件名」；主程序自己调用时为空
         plugin = str(current_plugin_id.get() or "").rpartition("/")[2]
         if plugin == "astrbot" or provider_id.startswith(AGENT_PREFIX):
@@ -671,22 +695,30 @@ class BillingService:
             account, provider_id, plugin, now.strftime("%Y-%m-%d"), usage, cost
         )
 
-    async def _load_members(self, account: Account) -> None:
-        """群人数只在表达式用到时才查，一小时一次。"""
+    async def _load_members(self, account: Account, price: Price | None) -> None:
+        """群人数只在价格用到时才查，一小时一次；查不到时沿用上次的，一分钟后再查。"""
         pid, scope = account
-        at, _ = self._members.get(account, (None, 0))
         ops = self.app.ops.get(pid)
+        if price is None or "members" not in price.names:
+            return
         if scope.startswith(CHAT_PREFIX) or ops is None:
             return
-        if at is not None and time.monotonic() - at < MEMBERS_SECONDS:
-            return
-        count = 0
-        try:
-            rows = await asyncio.wait_for(ops.groups(), 10)
-            count = next((r.get("member_count") for r in rows if r["id"] == scope), 0)
-        except Exception as exc:
-            logger.info("[社交] 获取群人数失败，按 0 计算：%s", exc)
-        self._members[account] = (time.monotonic(), int(count or 0))
+        # 同时来的消息等同一次查询的结果，不能先按 0 人判断
+        async with self._counting.setdefault(account, asyncio.Lock()):
+            due, count = self._members.get(account, (0.0, 0))
+            if time.monotonic() < due:
+                return
+            found = 0
+            try:
+                ctx = ops.stored_context(scope)
+                info = await asyncio.wait_for(ops.group_info(ctx), 10)
+                found = int(info.get("member_count") or 0)
+            except Exception as exc:
+                logger.info(
+                    "[社交] 获取群 %s 的人数失败，按 %s 计算：%s", scope, count, exc
+                )
+            wait = MEMBERS_SECONDS if found else MEMBERS_RETRY
+            self._members[account] = (time.monotonic() + wait, found or count)
 
     # ---------- 指令 ----------
 

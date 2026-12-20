@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api import logger
 from astrbot.api.agents import TextPart
 from astrbot.api.message_components import At, Plain
+from astrbot.api.platform import MessageType
 
 from ..permission import Level
 from ..store import AT_PROMPT
@@ -49,7 +50,11 @@ DENIED_NOTE = (
 
 
 def supports_at(event: Any) -> bool:
-    return event.get_platform_name() == "aiocqhttp" and bool(event.get_group_id())
+    # 定时任务里没有群号，只能看会话的类型
+    return (
+        event.get_platform_name() == "aiocqhttp"
+        and event.get_message_type() == MessageType.GROUP_MESSAGE
+    )
 
 
 def has_tag(chain: list[Any]) -> bool:
@@ -127,7 +132,7 @@ class MentionService:
         if allowed is None:
             allowed = event.is_admin()
             ops = self.app.ops_for(event)
-            if not allowed and ops is not None:
+            if not allowed and ops is not None and event.get_group_id():
                 uid = str(event.get_sender_id())
                 level = await self.app.level(ops, ops.context(event), event, uid)
                 allowed = level <= Level.ADMIN

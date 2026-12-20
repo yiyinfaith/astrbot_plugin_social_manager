@@ -283,14 +283,15 @@ class OneBotOps(BaseOps):
 
     async def groups(self) -> list[dict[str, Any]] | None:
         result: dict[str, dict[str, Any]] = {}
-        online = self.connected_ids()
-        for self_id in online:
+        found = False
+        for self_id in self.connected_ids():
             ctx = Ctx(self.platform_id, "", "", self_id)
             try:
                 rows = _items(await self.call(ctx, "get_group_list"))
             except OpError as exc:
                 logger.debug("[社交] 获取 %s 的群列表失败：%s", self_id, exc)
                 continue
+            found = True
             for row in rows:
                 gid = str(row.get("group_id") or "")
                 if not gid:
@@ -308,7 +309,8 @@ class OneBotOps(BaseOps):
                     },
                 )
                 entry["self_ids"].append(self_id)
-        return list(result.values()) if online else None
+        # 一个号都没查到时不能当成没有群，否则所有群都会显示成已退出
+        return list(result.values()) if found else None
 
     async def group_info(self, ctx: Ctx) -> dict[str, Any]:
         try:
@@ -666,8 +668,9 @@ class OneBotOps(BaseOps):
         if not is_id(uid):
             return None
         source = str(row.get("source") or "")
-        if group := str(row.get("group_code") or "").strip("0"):
-            source = f"{source}（{row['group_code']}）" if source else group
+        group = str(row.get("group_code") or "")
+        if group.strip("0"):
+            source = f"{source}（{group}）" if source else group
         return GroupEvent(
             "friend",
             ctx,
@@ -760,9 +763,12 @@ class OneBotOps(BaseOps):
         targets = [ctx]
         if not ctx.self_id:
             # 没有指定是哪个号时，从加了 TA 的号里删除
+            online = self.connected_ids()
+            if not online:
+                raise Unreachable("没有在线的 QQ 号")
             targets = [
                 each
-                for self_id in self.connected_ids()
+                for self_id in online
                 for each in [Ctx(self.platform_id, "", "", self_id)]
                 if any(row["id"] == uid for row in await self.friends(each))
             ]

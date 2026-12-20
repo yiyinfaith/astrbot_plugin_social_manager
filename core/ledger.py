@@ -434,7 +434,8 @@ class Ledger:
 
     def _count(self, account: Account, day: str, tokens: int, cost: int) -> None:
         known = self._totals.setdefault(account, {})
-        for key in [k for k in known if k not in (day, day[:7])]:
+        # 跨过零点的调用可能比新一天的先开始、后记账，只能删更早的
+        for key in [k for k in known if k < day[: len(k)]]:
             del known[key]
         for key in (day, day[:7]):
             self._add(account, key, [1, tokens, cost])

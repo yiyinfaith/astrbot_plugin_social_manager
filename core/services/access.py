@@ -28,6 +28,14 @@ def is_direct(event: Any) -> bool:
         return known
     parts = event.get_messages()
     me = str(event.get_self_id())
+    command = any(
+        isinstance(flt, CommandFilter | CommandGroupFilter)
+        for handler in event.get_extra("activated_handlers") or []
+        for flt in handler.event_filters
+    )
+    if not parts and not (event.message_str or "").strip() and not command:
+        # 「对方正在输入」之类的通知没有内容，但私聊里什么都算叫醒
+        return False
     if (
         any(isinstance(x, AtAll) for x in parts)
         and not any(isinstance(x, At) and str(x.qq) == me for x in parts)
@@ -35,11 +43,7 @@ def is_direct(event: Any) -> bool:
     ):
         # @全体 也会叫醒机器人，但不是在找它
         return False
-    return bool(event.is_at_or_wake_command) or any(
-        isinstance(flt, CommandFilter | CommandGroupFilter)
-        for handler in event.get_extra("activated_handlers") or []
-        for flt in handler.event_filters
-    )
+    return bool(event.is_at_or_wake_command) or command
 
 
 class AccessService:
@@ -62,10 +66,15 @@ class AccessService:
             return not gid and not store.listed(pid, WHITE_SCOPES[USE_USER], uid)
         return store.listed(pid, USE_USER, uid)
 
-    def denied(self, event: Any, pid: str, gid: str) -> bool:
-        """机器人管理员和审批员不受限制，否则可能把自己关在外面。"""
-        uid = str(event.get_sender_id() or "")
+    def denied(self, event: Any, pid: str, gid: str, chat: str = "") -> bool:
+        """机器人管理员和审批员不受限制，否则可能把自己关在外面。
+
+        chat 是私聊对方的账号；定时任务里没有人在发言，只能从会话得知。
+        """
+        uid = chat or str(event.get_sender_id() or "")
         if event.is_admin() or self.app.contact.is_auditor(pid, uid):
+            return False
+        if chat and chat in self.app.superusers(event.unified_msg_origin):
             return False
         return bool(gid and self.group_denied(pid, gid)) or self.user_denied(
             pid, gid, uid

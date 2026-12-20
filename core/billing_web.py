@@ -322,6 +322,8 @@ class BillingApi:
 
     @staticmethod
     def _provider(pid: str) -> str:
+        if not pid.startswith(AGENT_PREFIX):
+            return pid
         return AGENTS.get(pid.removeprefix(AGENT_PREFIX), pid)
 
     async def usage(self, body: dict[str, Any]) -> dict[str, Any]:

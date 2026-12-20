@@ -120,6 +120,8 @@ export function dialog({ title, body, actions, width = 440 }) {
       resolve(value);
     };
     const onKey = (event) => {
+      // 下拉框展开时按键归它，按 Esc 只收起下拉框
+      if (openMenu) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         finish(null);

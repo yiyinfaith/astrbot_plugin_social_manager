@@ -92,11 +92,11 @@ class CurfewService:
             data["until"],
         )
 
-    def _halted(self, pid: str, gid: str) -> bool:
+    async def _halted(self, pid: str, gid: str) -> bool:
         """群不能使用机器人时不再开始宵禁；已经开始的照常结束。"""
-        return self.app.access.group_denied(pid, gid) or self.app.billing.group_stopped(
+        return self.app.access.group_denied(
             pid, gid
-        )
+        ) or await self.app.billing.group_stopped(pid, gid)
 
     async def tick(self) -> None:
         now, stamp = self.now(), time.time()
@@ -113,7 +113,7 @@ class CurfewService:
                     data["hold"], data["until"] = None, 0
                     await self._save(pid, gid, data)
                 wanted = self._wanted(data, now)
-                if wanted and not data["active"] and self._halted(pid, gid):
+                if wanted and not data["active"] and await self._halted(pid, gid):
                     continue
                 if wanted != data["active"]:
                     await self._switch(pid, gid, data, wanted)

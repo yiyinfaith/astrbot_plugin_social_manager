@@ -1,7 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.5-3";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.5-3";
+import { editWallet, expiryText } from "./billing.js?v=1.0.5-4";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.5-4";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",

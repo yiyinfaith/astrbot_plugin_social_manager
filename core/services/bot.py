@@ -163,7 +163,11 @@ class BotService:
             return
         if umo not in self._personas:
             # 这条消息可能就是切换人格的指令，先记下执行之前的
-            self._personas[umo] = await self.current(event)
+            try:
+                self._personas[umo] = await self.current(event)
+            except Exception as exc:
+                logger.warning("[社交] 查不到会话的人格，这次不同步：%s", exc)
+                return
         self._watching.add(umo)
         ops.spawn(self._follow(ops, ctx, event), fresh=True)
 

@@ -505,6 +505,10 @@ class App:
         ops = self.ops_for(event)
         if ops is None:
             return None
+        if getattr(event, "event_kind", "message") != "message":
+            # 定时任务等后台唤醒借用了会话的编号，不是有人在发言；能不能用在对话开始前查
+            self.billing.attach()
+            return None
         if ops.inline_events and (found := ops.inline_event(event)):
             # 欢迎有延迟，放到后台，不占着其他插件的处理时间
             ops.emit(found)
@@ -576,7 +580,7 @@ class App:
             pid, gid = event.ctx.platform_id, event.ctx.group_id
             if event.kind in ("request", "join", "leave", "kick") and (
                 self.access.group_denied(pid, gid)
-                or self.billing.group_stopped(pid, gid)
+                or await self.billing.group_stopped(pid, gid)
             ):
                 return
             if event.kind.startswith("bot_"):
