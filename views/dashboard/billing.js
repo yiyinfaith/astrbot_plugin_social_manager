@@ -1,7 +1,7 @@
 // 价格管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.6c";
-import { GUIDE, INTRO } from "./price-guide.js?v=1.0.6c";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.6d";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.6d";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
@@ -46,7 +46,7 @@ export async function editWallet(api, account, wallet) {
   const amount = h("input", { class: "input", type: "text", inputmode: "decimal", maxlength: 20, "aria-label": "余额" });
   amount.value = wallet.balance;
   const until = h("input", { class: "input", type: "text", maxlength: 16, placeholder: "2026-12-31 23:59，留空则没有", "aria-label": "有效期到" });
-  const note = h("input", { class: "input", type: "text", maxlength: 50, placeholder: "可不写，会显示在充值记录里", "aria-label": "备注" });
+  const note = h("input", { class: "input", type: "text", maxlength: 50, placeholder: "选填，会显示在充值记录里", "aria-label": "备注" });
   const before = wallet.expires_at ? stamp(wallet.expires_at) : "";
   until.value = before;
   const parse = () => {
@@ -265,7 +265,7 @@ export function renderBilling(ctx) {
           return;
         }
         if (Object.values(sample).includes(null)) {
-          output.textContent = "试算的用量没有填对";
+          output.textContent = "试算的用量格式错误";
           output.classList.add("bad");
           return;
         }
@@ -369,14 +369,14 @@ export function renderBilling(ctx) {
     draw();
     view.replaceChildren(
       ...[
-        !result.in_use && h("p", { class: "notice" }, "现在所有会话都是免费的。在「默认配置」或单个群、私聊的「收费」里选「按用量」后，这里的价格才会用到。"),
+        !result.in_use && h("p", { class: "notice" }, "现在所有会话都是免费的。在「默认配置」或单个群、私聊的「收费」里选「按用量」后，这里的价格才会生效。"),
         h(
           "section",
           { class: "card" },
           head(
             "模型价格",
             [
-              "AstrBot「模型提供商」里的模型，用了哪个就按哪个的价格收，包括其他插件用的，再乘以会话的倍率；插件自己另外配置的模型管不到",
+              "AstrBot「模型提供商」里的模型，按所用模型的价格乘以会话的倍率收费，包括其他插件的调用；插件自行配置的模型不在收费范围内",
               h("br"),
               "模型价格用表达式设置，填好后会自动翻译成文字，语法参考",
               h("button", { type: "button", class: "link", onclick: guide }, "价格表达式语法"),
@@ -430,7 +430,7 @@ export function renderBilling(ctx) {
     };
 
     async function removeCards() {
-      if (!(await confirm("删除选中的卡密？", `会删除 ${picked.size} 张，已经发出去的也不能再用；用过的不会删。`, "删除", true))) return;
+      if (!(await confirm("删除选中的卡密？", `会删除 ${picked.size} 张，已发出的卡密也会失效；已使用的不会删除。`, "删除", true))) return;
       try {
         const { deleted } = await api("billing/cards/delete", { codes: [...picked] });
         toast(`已删除 ${deleted} 张`);
@@ -534,7 +534,7 @@ export function renderBilling(ctx) {
       },
       { label: "种类" },
     );
-    const note = h("input", { class: "input", type: "text", maxlength: 50, placeholder: "可不写，只在这里看得到", "aria-label": "备注", oninput: () => (form.note = note.value) });
+    const note = h("input", { class: "input", type: "text", maxlength: 50, placeholder: "选填，只在这个页面显示", "aria-label": "备注", oninput: () => (form.note = note.value) });
     drawValue();
     const body = [
       row("种类", "余额卡加余额；天数卡延长有效期，有效期内不按用量扣", h("div", { style: "width:110px" }, kind)),
@@ -547,7 +547,7 @@ export function renderBilling(ctx) {
       const ok = await dialog({ title: "生成卡密", body, actions: [{ label: "取消", value: false }, { label: "生成", value: true, kind: "primary" }] });
       if (!ok) return;
       if (form.value === null || form.count === null) {
-        toast("面额或张数没有填对", "error");
+        toast("面额或张数格式错误", "error");
         continue;
       }
       try {
@@ -598,7 +598,7 @@ export function renderBilling(ctx) {
                 }),
               ]),
             )
-          : empty(rows.length ? "没有符合条件的会话" : "这个平台还没有收费的会话；开了收费或充过值的群和私聊会出现在这里"),
+          : empty(rows.length ? "没有符合条件的会话" : "这个平台还没有收费的会话；开启收费或充值过的群和私聊会显示在这里"),
       );
     };
     const refresh = async () => {

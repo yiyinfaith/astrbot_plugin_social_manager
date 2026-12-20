@@ -766,7 +766,7 @@ class BillingService:
         amount = money(value) if kind == BALANCE else day_count(value)
         lines = [f"{where}充值成功，到账 {amount}", *self.status(account)]
         if self.config(account)["mode"] == FREE:
-            lines.append("这个会话现在不收费，充值的先留着")
+            lines.append("这个会话当前不收费，充值会保留到开启收费后使用")
         return "\n".join(lines)
 
     async def cmd_balance(self, call: Call) -> str:

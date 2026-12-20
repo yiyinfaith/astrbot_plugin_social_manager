@@ -314,7 +314,7 @@ class DiscordOps(BaseOps):
                 if saved:
                     return
                 # 服务器自己关的，不能当成是机器人关的，否则宵禁结束时会把它打开
-                raise OpError("服务器本来就没有给 @everyone 发言权限")
+                raise OpError("服务器原本就没有给 @everyone 发言权限")
             saved = {"threads": perms.send_messages_in_threads}
             perms.update(send_messages=False, send_messages_in_threads=False)
         else:

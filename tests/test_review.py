@@ -241,7 +241,7 @@ async def test_notice_may_mention_unknown_people(bot, monkeypatch):
 
     monkeypatch.setattr(bot.app.ops["qq"], "mentions", unknown)
     assert "已发布" in await bot.say(ADMIN, "/发布群公告 联系 someone")
-    assert "还不认识" in await bot.say(ADMIN, "/禁言 60")
+    assert "找不到用户" in await bot.say(ADMIN, "/禁言 60")
 
 
 # ---------- 其他平台 ----------

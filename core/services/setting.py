@@ -61,7 +61,7 @@ class SettingService:
             "｜申请审批、好友与群、bot管理的指令也能私聊用"
         )
         if caps is not None and len(caps) < 3:
-            footer = "当前平台没有开放群管理接口，大部分指令用不了"
+            footer = "当前平台没有开放群管理接口，大部分指令不可用"
         try:
             data = await asyncio.to_thread(help_image, sections, subtitle, footer)
             return [Image.fromBytes(data)]

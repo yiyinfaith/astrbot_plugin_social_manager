@@ -174,7 +174,7 @@ class SocialManagerPlugin(Star):
 
     @filter.on_llm_request()
     async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:
-        """移除当前会话用不了的社交工具"""
+        """移除当前会话不可用的社交工具"""
         tools = getattr(req, "func_tool", None)
         if tools is None:
             return
@@ -722,7 +722,7 @@ class SocialManagerPlugin(Star):
             if not message_id:
                 return "失败：请填写 message_id"
             if not is_ref(message_id):
-                return "失败：消息 ID 格式不对"
+                return "失败：消息 ID 格式错误"
             on = action == "set_essence"
             tasks.append(
                 ("essence_on", lambda call: moderation.essence(call, message_id, on))
@@ -756,7 +756,7 @@ class SocialManagerPlugin(Star):
         """
         relation, target = self.app.relation, str(target_id or "").strip()
         if target and not is_ref(target):
-            return "失败：target_id 格式不对"
+            return "失败：target_id 格式错误"
         auth: Any = True
         limit = 0
         try:

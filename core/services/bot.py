@@ -62,7 +62,7 @@ class BotService:
         found = next((x for x in ops.statuses if x.lower() == wanted), "")
         if not found:
             names = "、".join(ops.statuses)
-            raise OpError(f"没有「{brief(status, 20)}」这个状态。能用的有：{names}")
+            raise OpError(f"没有「{brief(status, 20)}」状态，可用的有：{names}")
         await ops.set_bot_status(ctx, found)
         return f"状态已改为「{found}」"
 

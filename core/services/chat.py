@@ -105,9 +105,9 @@ class ChatService:
             return
         event.stop_event()
         if spam:
-            reason = "消息发得太快了"
+            reason = "消息发送过快"
         else:
-            reason, seconds = "消息里有违禁词", data["word_ban_time"]
+            reason, seconds = "消息包含违禁词", data["word_ban_time"]
             logger.info("[社交] 私聊 %s 触发违禁词「%s」", uid, word)
         if seconds > 0:
             await self.app.store.touch_chat(pid, uid, paused=int(time.time()) + seconds)

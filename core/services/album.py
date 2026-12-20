@@ -100,7 +100,7 @@ class AlbumService:
         data = self.app.store.peek(call.ctx.platform_id, call.ctx.group_id, "album")
         albums = await call.ops.albums(call.ctx)
         if not albums:
-            return "这个群还没有相册，请先在 QQ 里建一个"
+            return "这个群还没有相册，请先在 QQ 里创建"
         album, count = self._choose(albums, call.args, data["name"])
         if count and call.quote is None:
             return "拼截图需要引用一条消息"
@@ -109,7 +109,7 @@ class AlbumService:
         else:
             bubbles = await self._bubbles(call, count or 1)
             if not bubbles:
-                return "引用的消息里没有图片或文字，或者消息太早、已经取不到了"
+                return "引用的消息没有图片或文字，或时间过早、已无法获取"
             async with self._lock:
                 try:
                     content = await asyncio.to_thread(

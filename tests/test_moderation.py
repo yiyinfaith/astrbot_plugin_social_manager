@@ -65,8 +65,8 @@ async def test_ban_by_reply(bot):
 
 async def test_permission_and_role_checks(bot):
     assert "权限" in await bot.say(MEMBER, "/禁言 60 ", at(OTHER))
-    assert "管不了" in await bot.say(SUPER, "/禁言 60 ", at(OWNER))
-    assert "管不了" in await bot.say(SUPER, "/禁言 60 ", at(ADMIN))
+    assert "无法对其执行" in await bot.say(SUPER, "/禁言 60 ", at(OWNER))
+    assert "无法对其执行" in await bot.say(SUPER, "/禁言 60 ", at(ADMIN))
     assert "用法" in await bot.say(ADMIN, "/禁言 60 ", at(BOT))
     bot.qq.roles[BOT] = "member"
     assert "我不是管理员" in await bot.say(ADMIN, "/禁言 60 ", at(MEMBER))

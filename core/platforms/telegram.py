@@ -36,7 +36,7 @@ _HINTS = {
     "message can't be deleted": "这条消息不能撤回（超过 48 小时或没有权限）",
     "supergroup": "只有超级群支持这个操作",
     "right_forbidden": "机器人没有对应的管理员权限",
-    "hide_requester_missing": "这条申请已经处理过了",
+    "hide_requester_missing": "这条申请已处理",
 }
 
 
@@ -292,7 +292,7 @@ class TelegramOps(BaseOps):
                 )
             elif current is not None and not info.get(key):
                 # 群主自己关的，不能当成是机器人关的，否则宵禁结束时会替群主打开
-                raise OpError("群里本来就不允许成员发言")
+                raise OpError("群里原本就不允许成员发言")
             permissions = ChatPermissions.no_permissions()
         else:
             saved = info.get(key)

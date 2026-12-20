@@ -110,7 +110,7 @@ async def test_friend_request_is_reviewed_in_private(bot, qq):
     assert qq.named("set_friend_add_request")[0]["approve"] is True
     assert qq.named("set_friend_remark")[0]["remark"] == "老朋友"
     assert "很高兴认识你" in private(bot, FRIEND)
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    assert "已处理或已失效" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
 
 async def test_quoted_notice_selects_the_request(bot, qq):
@@ -189,7 +189,7 @@ async def test_audit_group(bot, qq):
     assert not qq.named("set_friend_add_request")
     assert "已同意" in await bot.say(OTHER, reply(mid), "/同意")
     # 审批员在群里只是普通成员，再次处理时也要说明原因，而不是提示没有权限
-    assert "已经处理过了" in await bot.say(OTHER, reply(mid), "/同意")
+    assert "已处理或已失效" in await bot.say(OTHER, reply(mid), "/同意")
     # 进群申请仍按指令权限
     await bot.request("777", flag="j1")
     mid = bot.remember(BOT, bot.group_texts()[0])
@@ -235,7 +235,7 @@ async def test_stale_request_is_reported(bot, qq):
     mid = bot.remember(BOT, private(bot)[0])
     qq.fail["set_friend_add_request"] = "申请不存在"
     assert "失败：" in await bot.say(SUPER, reply(mid), "/同意", group="")
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    assert "已处理或已失效" in await bot.say(SUPER, reply(mid), "/同意", group="")
     await friend(bot, "5", "fr9")
     mid = bot.remember(BOT, private(bot)[0])
     assert await bot.say(SUPER, reply(mid), "/同意", group="") == "已经是好友了"
@@ -471,7 +471,7 @@ async def test_add_friend(bot, qq):
     assert "已经是好友" in await bot.say(SUPER, "/加好友 5")
     qq.replies["send_packet"] = {"data": ""}
     text = await bot.say(SUPER, "/加好友 777 你好 小七")
-    assert "不能确定" in text
+    assert "可能没有收到" in text
     packet = qq.named("send_packet")[0]
     assert packet["cmd"] == qqpacket.FRIEND_COMMAND
     body = bytes.fromhex(packet["data"])
@@ -585,7 +585,7 @@ async def test_account_page(bot, qq):
     result = await post(bot, "account/request", **scope, flag="fr9", action="ignore")
     assert "已忽略" in result["message"] and not result["requests"]
     assert len(qq.calls) == before
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    assert "已处理或已失效" in await bot.say(SUPER, reply(mid), "/同意", group="")
 
     saved = await post(
         bot, "account/blacklist", **scope, kind="groups", black_list=["900"]
@@ -651,7 +651,7 @@ async def test_ignore_command(bot, qq):
     text = await bot.say(SUPER, reply(mid), "/忽略", group="")
     assert "已忽略" in text and FRIEND in text
     assert not qq.named("set_friend_add_request")
-    assert "已经处理过了" in await bot.say(SUPER, reply(mid), "/同意", group="")
+    assert "已处理或已失效" in await bot.say(SUPER, reply(mid), "/同意", group="")
     rows = await post(bot, "bot", platform_id="qq", bot_id=BOT)
     assert [r["flag"] for r in rows["requests"]] == ["j1"]
 

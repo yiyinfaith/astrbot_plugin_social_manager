@@ -111,16 +111,16 @@ def money(value: int) -> str:
 
 def _number(value: Any) -> Decimal:
     if type(value) not in (int, float, Decimal):
-        raise PriceError("计算时需要数字，检查一下变量的类型")
+        raise PriceError("计算需要数字，请检查变量类型")
     result = Decimal(str(value))
     if not result.is_finite() or abs(result) > Decimal("1e18"):
-        raise PriceError("价格表达式的数值太大")
+        raise PriceError("价格表达式的数值过大")
     return result
 
 
 def _boolean(value: Any) -> bool:
     if type(value) is not bool:
-        raise PriceError("条件应该是比较或判断，例如 len <= 32000")
+        raise PriceError("条件应为比较或判断，例如 len <= 32000")
     return value
 
 
@@ -131,7 +131,7 @@ class Price:
         self.source = source.strip()
         text = self.source.removeprefix("v1:").strip()
         if not text or len(text) > 6000:
-            raise PriceError("价格表达式是空的或者太长")
+            raise PriceError("价格表达式为空或过长")
         self._tokens: list[str] = []
         position = 0
         for match in _LEXER.finditer(text):
@@ -143,12 +143,12 @@ class Price:
         if position != len(text):
             raise PriceError(f"看不懂「{text[position : position + 12]}」")
         if len(self._tokens) > 512:
-            raise PriceError("价格表达式太复杂")
+            raise PriceError("价格表达式过于复杂")
         self._index = 0
         self.names: set[str] = set()
         self._tree = self._parse(0, 0)
         if self._index != len(self._tokens):
-            raise PriceError(f"「{self._tokens[self._index]}」的位置不对")
+            raise PriceError(f"「{self._tokens[self._index]}」的位置错误")
         # 用到 token 变量时，普通数字是每百万 token 的价格
         self.per_million = bool(self.names & (TOKENS | UNREPORTED))
         self.needs_tokens = bool(self.names & (TOKENS | UNREPORTED | USAGE))
@@ -161,15 +161,15 @@ class Price:
     def _take(self, expected: str = "") -> str:
         token = self._peek()
         if not token:
-            raise PriceError("价格表达式没有写完")
+            raise PriceError("价格表达式不完整")
         if expected and token != expected:
-            raise PriceError(f"「{token}」前面少了「{expected}」")
+            raise PriceError(f"「{token}」前面缺少「{expected}」")
         self._index += 1
         return token
 
     def _parse(self, minimum: int, depth: int) -> tuple:
         if depth > 60:
-            raise PriceError("价格表达式嵌套太深")
+            raise PriceError("价格表达式嵌套过深")
         left = self._operand(depth)
         while (op := self._peek()) in _PRECEDENCE and _PRECEDENCE[op] >= minimum:
             self._take()
@@ -193,13 +193,13 @@ class Price:
             try:
                 return ("value", ast.literal_eval(token))
             except (ValueError, SyntaxError):
-                raise PriceError("引号里的内容写错了") from None
+                raise PriceError("引号里的内容有误") from None
         if token in ("true", "false"):
             return ("value", token == "true")
         if token[0].isdigit() or token[0] == ".":
             return ("value", _number(Decimal(token)))
         if not re.fullmatch(r"[A-Za-z_]\w*", token, re.A):
-            raise PriceError(f"「{token}」的位置不对")
+            raise PriceError(f"「{token}」的位置错误")
         if self._peek() != "(":
             if token not in NAMES:
                 raise PriceError(f"没有「{token}」这个变量")
@@ -219,7 +219,7 @@ class Price:
         self._take(")")
         low, high = FUNCTIONS[name]
         if not low <= len(args) <= high:
-            raise PriceError(f"「{name}()」的参数个数不对")
+            raise PriceError(f"「{name}()」的参数个数错误")
         if name in CLOCK and args:
             if args[0][0] != "value" or not isinstance(args[0][1], str):
                 raise PriceError(f'时区要写在引号里，例如 {name}("Asia/Shanghai")')
@@ -246,7 +246,7 @@ class Price:
         except PriceError:
             raise
         except (ArithmeticError, TypeError, ValueError, RecursionError) as exc:
-            raise PriceError("价格算不出来，检查一下除数和类型") from exc
+            raise PriceError("无法计算价格，请检查除数和变量类型") from exc
 
     def _visit(self, node: tuple, values: dict[str, Any], now: datetime) -> Any:
         kind = node[0]
@@ -284,7 +284,7 @@ class Price:
             return (type(left) is type(right) and left == right) is (op == "==")
         if op in _COMPARE:
             if not numeric and not (isinstance(left, str) and isinstance(right, str)):
-                raise PriceError("比较的两边类型不一样")
+                raise PriceError("比较符号两边的类型不一致")
             return _COMPARE[op](left, right)
         return _number(_MATH[op](_number(left), _number(right)))
 

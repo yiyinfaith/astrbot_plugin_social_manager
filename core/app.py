@@ -297,7 +297,7 @@ class App:
             member = await ops.member(ctx, ops.bot_id(ctx))
             bot_level = member_level(member, 0)
             if bot_level is not Level.UNKNOWN and bot_level > need:
-                return f"我不是{need.label}，没法执行「{command.name}」"
+                return f"我不是{need.label}，无法执行「{command.name}」"
         if command.check == "none":
             return None
         superusers = self.superusers(event.unified_msg_origin)
@@ -315,7 +315,7 @@ class App:
                 and bot_level >= role
                 and target.user_id != str(event.get_sender_id())
             ):
-                return f"{target.name or target.user_id}是{role.label}，我管不了"
+                return f"{target.name or target.user_id}是{role.label}，我无法对其执行这个操作"
             if command.check == "both" and level > role and role <= Level.ADMIN:
                 return f"{target.name or target.user_id}是{role.label}，你不能对其执行这个操作"
         return None
@@ -396,7 +396,7 @@ class App:
             return targets
         for uid, name in await ops.mentions(event):
             if not uid:
-                raise OpError(f"还不认识 {name}，请引用 TA 的消息再发一次")
+                raise OpError(f"找不到用户 {name}，请引用对方的消息重新发送")
             if all(t.user_id != uid for t in targets):
                 targets.append(Target(uid, name))
         if not targets and command.quote and quote and quote.user_id:
@@ -508,7 +508,7 @@ class App:
             return None, f"当前平台不支持「{command.name}」"
         targets = []
         if uid and not is_ref(uid):
-            return None, "用户 ID 格式不对"
+            return None, "用户 ID 格式错误"
         if uid:
             targets = [Target(uid, await self.name_of(ops, ctx, uid))]
         if private:

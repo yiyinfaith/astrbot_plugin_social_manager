@@ -196,7 +196,7 @@ class JoinService:
             await ops.handle_request(ctx, request, approve, reason)
         except Unreachable as exc:
             done = "已拉黑，但" if block else ""
-            return f"{done}处理 {who} 的申请失败：{exc}，申请还留着，可以稍后再试"
+            return f"{done}处理 {who} 的申请失败：{exc}，申请已保留，可以稍后重试"
         except OpError as exc:
             # 申请可能已在别处处理；标记掉，免得一直挡在最前面
             await store.close_request(pid, request["flag"], "failed")

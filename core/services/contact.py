@@ -39,7 +39,7 @@ POLL_SECONDS = 300
 FIRST_POLL = 60
 # 一次发现的超过这个数就只发一条汇总
 MAX_ANNOUNCE = 5
-DONE = "这条申请已经处理过了，或者已经失效"
+DONE = "这条申请已处理或已失效"
 
 
 class ContactService:
@@ -450,7 +450,7 @@ class ContactService:
             await ops.handle_contact(ctx, request, approve, text)
         except Unreachable as exc:
             done = "已拉黑，但" if block else ""
-            return f"{done}处理 {who}失败：{exc}，申请还留着，可以稍后再试"
+            return f"{done}处理 {who}失败：{exc}，申请已保留，可以稍后重试"
         except OpError as exc:
             self._trusted.pop((pid, gid), None)
             await store.close_request(pid, request["flag"], "failed")
@@ -575,10 +575,10 @@ class ContactService:
         self, ops: BaseOps, event: GroupEvent, data: dict[str, Any], group: str
     ) -> str:
         if event.extra["enable"]:
-            await self._say(ops, event.ctx, data, "收到，我现在是管理员了")
-            return f"我成为了 {group} 的管理员"
-        await self._say(ops, event.ctx, data, "我的管理员身份被取消了")
-        return f"我在 {group} 的管理员身份被取消了"
+            await self._say(ops, event.ctx, data, "我已成为管理员")
+            return f"我已成为 {group} 的管理员"
+        await self._say(ops, event.ctx, data, "我的管理员身份已被取消")
+        return f"我在 {group} 的管理员身份已被取消"
 
     async def _muted(
         self,
@@ -631,7 +631,7 @@ class ContactService:
         known = vetted is not None and time.monotonic() - vetted < TRUST_SECONDS
         if not (reason := await self._refusal(ops, event, data, known)):
             return text, True
-        await self._say(ops, ctx, data, f"{reason}，我先退群了")
+        await self._say(ops, ctx, data, f"{reason}，我将退出本群")
         return f"{text}\n{reason}，{await self._leave(ops, ctx)}", False
 
     async def _refusal(
@@ -653,7 +653,7 @@ class ContactService:
         if data["max_groups"]:
             rows = await ops.own_groups(ctx)
             if rows and len(rows) > data["max_groups"]:
-                return f"我加的群已经超过 {data['max_groups']} 个"
+                return f"我加入的群已超过 {data['max_groups']} 个"
         if mutual := set(data["mutual"]) - {ctx.self_id}:
             try:
                 members = await ops.members(ctx)

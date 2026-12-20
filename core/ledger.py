@@ -209,9 +209,9 @@ class Ledger:
 
     async def _store(self, account: Account, wallet: Wallet) -> None:
         if wallet.balance > MONEY_MAX:
-            raise ConfigError("余额超过上限了")
+            raise ConfigError("余额超出上限")
         if wallet.expires_at > EXPIRES_MAX:
-            raise ConfigError("有效期太长了")
+            raise ConfigError("有效期过长")
         await self.db.execute(
             "INSERT OR REPLACE INTO billing_accounts VALUES (?,?,?,?)",
             (*account, wallet.balance, wallet.expires_at),
@@ -315,7 +315,7 @@ class Ledger:
                 (code.strip().upper(),),
             )
             if not rows:
-                raise ConfigError("卡密不对，或者已经用过了")
+                raise ConfigError("卡密无效或已被使用")
             kind, value = rows[0]
             old, now = self.wallet(account), int(time.time())
             if kind == BALANCE:

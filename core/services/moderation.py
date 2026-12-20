@@ -118,7 +118,7 @@ class ModerationService:
     async def cmd_ban(self, call: Call) -> str:
         seconds = args.find_duration(call.args)
         if seconds is None and call.args:
-            return f"没看懂时长「{call.args}」。写法：60、10分钟、1小时，不写则随机"
+            return f"无法识别时长「{call.args}」，可以写 60、10分钟、1小时，不写则随机"
         return await self.ban(call, seconds)
 
     async def cmd_unban(self, call: Call) -> str:
@@ -137,7 +137,7 @@ class ModerationService:
     async def cmd_ban_list(self, call: Call) -> str:
         rows = sorted(await call.ops.muted(call.ctx), key=lambda row: row[2])
         if not rows:
-            return "现在没有人被禁言"
+            return "当前没有人被禁言"
         now = time.time()
         lines = [f"正在禁言的有 {len(rows)} 人"]
         for index, (uid, name, until) in enumerate(rows[:50], 1):
@@ -242,7 +242,7 @@ class ModerationService:
         wanted = {t.user_id for t in call.targets}
         if not wanted and call.quote:
             if not call.quote.user_id:
-                return "认不出引用的消息是谁发的，请改为 @ 对方"
+                return "无法确认引用消息的发送者，请改为 @ 对方"
             wanted = {call.quote.user_id}
         wanted = wanted or {call.ops.bot_id(call.ctx)}
         rows = await call.ops.history(call.ctx, 300)
@@ -349,7 +349,7 @@ class ModerationService:
             notice_id, text = numbered[number - 1]
             label = f"第 {number} 条公告「{brief(text.partition(chr(10))[2], 30)}」"
             if not notice_id or notice_id not in alive:
-                lines.append(f"{label}已经不在了")
+                lines.append(f"{label}已不存在")
                 continue
             try:
                 await call.ops.notice_delete(call.ctx, notice_id)

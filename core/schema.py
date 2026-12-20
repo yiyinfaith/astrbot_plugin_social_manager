@@ -19,7 +19,7 @@ LEVELS = ("超管", "群主", "管理员", "高等级成员", "成员")
 
 BAN_TIME_MAX = 30 * 86400
 
-# 收到好友申请、群邀请时怎么办
+# 收到好友申请、群邀请时的处理方式
 MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE = "人工审核", "自动同意", "自动拒绝", "不处理"
 CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
 
@@ -228,7 +228,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "min_size": _i(0, 0, 100000, "最少群人数"),
         "max_size": _i(0, 0, 100000, "最多群人数"),
         "max_groups": _i(0, 0, 100000, "最多加入的群数"),
-        "ban_time": _i(0, 0, BAN_TIME_MAX, "被禁言多久就退群"),
+        "ban_time": _i(0, 0, BAN_TIME_MAX, "禁言退群时长"),
         "mutual": _w("互斥成员"),
         "block_group": _b(True, "被踢后拉黑群"),
         "block_user": _b(True, "被踢后拉黑操作者"),
@@ -448,7 +448,7 @@ def clean_value(field: Field, value: Any) -> Any:
         return text
     if kind == "choice":
         if value not in field.options:
-            raise ConfigError(f"{field.label}的选项不对")
+            raise ConfigError(f"{field.label}的选项无效")
         return value
     if kind == "clock":
         match = re.fullmatch(r"(\d{1,2}):(\d{2})", str(value).strip(), re.A)

@@ -247,7 +247,7 @@ class RelationService:
         key, now = (ctx.platform_id, ctx.self_id, uid), time.monotonic()
         self._added = {k: t for k, t in self._added.items() if now - t < ADD_COOLDOWN}
         if key in self._added:
-            return "十分钟内已经向 TA 申请过了，反复申请容易被 QQ 限制"
+            return "十分钟内已向对方发送过申请，频繁申请可能被 QQ 限制"
         if not text:
             text = "你好，想加你为好友"
             if ctx.group_id and (name := (await ops.group_info(ctx)).get("name")):
@@ -258,8 +258,8 @@ class RelationService:
         if accepted:
             return f"已向 {uid} 发送好友申请"
         return (
-            f"好友申请已提交给 {uid}，但 QQ 没有返回结果，不能确定对方一定收到。"
-            "对方没看到的话，可以看看好友通知里「已过滤」的申请"
+            f"好友申请已提交给 {uid}，但 QQ 没有返回结果，对方可能没有收到。"
+            "可以让对方查看好友通知里「已过滤」的申请"
         )
 
     # ---------- 推荐与抽查 ----------
@@ -332,6 +332,6 @@ class RelationService:
         count = min(max(count or data["count"], 1), 200)
         rows = await ops.chat_log(ctx, kind, target, count)
         if not rows:
-            return f"没有拿到 {target} 的聊天记录"
+            return f"没有获取到 {target} 的聊天记录"
         await ops.forward(ctx, self._receiver(call), rows, data["batch"])
         return None

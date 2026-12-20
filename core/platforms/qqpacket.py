@@ -13,7 +13,7 @@ FRIEND_COMMAND = "OidbSvcTrpcTcp.0x7c2_5"
 
 
 class PacketError(ValueError):
-    """响应解析不了。"""
+    """无法解析响应。"""
 
 
 # ---------- protobuf ----------
@@ -67,7 +67,7 @@ def pb_decode(data: bytes) -> dict[int, int | bytes]:
         size = {1: 8, 5: 4}.get(wire)
         if size is None:
             if wire != 2:
-                raise PacketError("响应格式不对")
+                raise PacketError("响应格式错误")
             size = varint()
         if pos + size > len(data):
             raise PacketError("响应不完整")
@@ -109,5 +109,5 @@ def friend_result(data: bytes) -> tuple[int, str]:
     fields = pb_decode(data)
     code, message = fields.get(3, 0), fields.get(5, b"")
     if not isinstance(code, int):
-        raise PacketError("响应格式不对")
+        raise PacketError("响应格式错误")
     return code, message.decode(errors="replace") if isinstance(message, bytes) else ""

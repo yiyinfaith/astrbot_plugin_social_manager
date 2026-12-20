@@ -156,7 +156,12 @@ class BillingApi:
         try:
             return describe(expression)
         except PriceError as exc:
-            return {"summary": f"写错了：{exc}", "columns": [], "rows": [], "notes": []}
+            return {
+                "summary": f"格式错误：{exc}",
+                "columns": [],
+                "rows": [],
+                "notes": [],
+            }
 
     async def price(self, body: dict[str, Any]) -> dict[str, Any]:
         """save 为真时保存，否则只试算；sample 是假设的用量。"""
@@ -189,7 +194,7 @@ class BillingApi:
             if kind == CHAT:
                 total, cached = amount("input", 10000), amount("cached", 0)
                 if cached > total:
-                    raise ConfigError("命中缓存的不能比输入多")
+                    raise ConfigError("命中缓存的 token 不能多于输入")
                 facts |= billing.tokens(Usage(total, cached, amount("output", 1000)))
             result["cost"] = money(price.cost(facts, clock.now()))
         result["price"] = self._describe(source)

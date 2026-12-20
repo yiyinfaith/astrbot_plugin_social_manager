@@ -535,7 +535,7 @@ def describe(source: str) -> dict[str, Any]:
         if len(rows) > ROWS_MAX:
             raise _TooMany
     except _TooMany:
-        notes.insert(0, "档位太多，这里列不全，可以用试算看具体金额")
+        notes.insert(0, "档位较多，未全部列出，可以用试算查看具体金额")
         return {"summary": "按表达式计价", "columns": [], "rows": [], "notes": notes}
     return _table(price, rows, notes)
 

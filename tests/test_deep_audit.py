@@ -44,8 +44,8 @@ async def test_request_survives_disconnection(bot, qq, monkeypatch):  # noqa: F8
     real = qq.call_action
     offline = AsyncMock(side_effect=ConnectionError)
     monkeypatch.setattr(bot.adapter.bot, "call_action", offline)
-    assert "稍后再试" in await act(bot, "fr1", "approve")
-    assert "稍后再试" in await act(bot, "j1", "approve")
+    assert "稍后重试" in await act(bot, "fr1", "approve")
+    assert "稍后重试" in await act(bot, "j1", "approve")
     assert len(await requests(bot)) == 2
     monkeypatch.setattr(bot.adapter.bot, "call_action", real)
     assert "已同意" in await act(bot, "fr1", "approve")
@@ -413,7 +413,7 @@ async def test_quote_tells_filtered_from_normal(bot, qq):  # noqa: F811
     assert "已拒绝" in await bot.say(SUPER, reply(filtered), "/驳回", group="")
     assert qq.named("set_doubt_friends_add_request")[0]["flag"] == "u_abc"
     assert not qq.named("set_friend_add_request")
-    assert "处理过了" in await bot.say(SUPER, reply(filtered), "/批准", group="")
+    assert "已处理或已失效" in await bot.say(SUPER, reply(filtered), "/批准", group="")
     assert "已同意" in await bot.say(SUPER, reply(normal), "/批准", group="")
     assert qq.named("set_friend_add_request")[0]["flag"] == "fr1"
 
@@ -456,7 +456,7 @@ async def test_one_request_is_handled_once(bot, qq):  # noqa: F811
     ops, handle = bot.app.ops["qq"], bot.app.contact.handle
     texts = await asyncio.gather(handle(ops, row, True), handle(ops, row, False))
     assert "已同意" in texts[0] and "正在处理" in texts[1]
-    assert "处理过了" in await handle(ops, row, False)
+    assert "已处理或已失效" in await handle(ops, row, False)
     assert len(qq.named("set_friend_add_request")) == 1
 
 
@@ -503,7 +503,7 @@ async def test_handled_on_page_is_not_announced(bot, qq):  # noqa: F811
 
 
 async def test_ban_list(bot):
-    assert await bot.say(MEMBER, "/禁言列表") == "现在没有人被禁言"
+    assert await bot.say(MEMBER, "/禁言列表") == "当前没有人被禁言"
     now = int(time.time())
     bot.qq.replies["get_group_shut_list"] = [
         {"user_id": 5, "nickname": "晚", "shut_up_time": now + 7300},
@@ -530,7 +530,7 @@ async def test_notice_delete(bot):
     assert [c["notice_id"] for c in bot.qq.named("_del_group_notice")] == ["a"]
     bot.qq.replies["_get_group_notice"] = notices("new", "b")
     bot.qq.calls.clear()
-    assert "已经不在了" in await bot.say(ADMIN, "/删除群公告 1")
+    assert "已不存在" in await bot.say(ADMIN, "/删除群公告 1")
     assert "没有第 9 条" in await bot.say(ADMIN, "/删除群公告 9")
     assert "用法" in await bot.say(ADMIN, "/删除群公告 全部")
     assert "用法" in await bot.say(ADMIN, "/删除群公告")

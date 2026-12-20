@@ -178,7 +178,7 @@ class OneBotOps(BaseOps):
                 if not missing:
                     raise
                 if index == len(options):
-                    raise Unsupported("这个操作，协议端没有提供接口") from exc
+                    raise Unsupported("协议端没有提供这个操作的接口") from exc
         raise Unsupported()
 
     @staticmethod
@@ -773,13 +773,13 @@ class OneBotOps(BaseOps):
                 if any(row["id"] == uid for row in await self.friends(each))
             ]
             if not targets:
-                raise OpError("TA 已经不是好友了")
+                raise OpError("对方已不是好友")
         for each in targets:
             await self.call(each, "delete_friend", user_id=user_id)
 
     async def add_friend(self, ctx: Ctx, uid: str, text: str, remark: str) -> bool:
         if not is_id(ctx.self_id):
-            raise OpError("不知道当前是哪个 QQ 号")
+            raise OpError("无法确定当前使用的 QQ 号")
         packet = qqpacket.friend_request(
             int(ctx.self_id), self._uid(uid), text, remark
         ).hex()
@@ -803,7 +803,7 @@ class OneBotOps(BaseOps):
                 ("send_pb", {"cmd": command, "hex": data}),
             )
         except Unsupported:
-            raise OpError("协议端不支持发送原始封包，没法主动加好友") from None
+            raise OpError("协议端不支持发送原始封包，无法主动加好友") from None
         if isinstance(result, dict):
             result = result.get("hex") or result.get("data") or ""
         return result if isinstance(result, str) else ""

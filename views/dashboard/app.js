@@ -1,9 +1,9 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.6c";
-import { Editor } from "./editor.js?v=1.0.6c";
-import { LOGOS } from "./logos.js?v=1.0.6c";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6c";
+import { renderBilling } from "./billing.js?v=1.0.6d";
+import { Editor } from "./editor.js?v=1.0.6d";
+import { LOGOS } from "./logos.js?v=1.0.6d";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6d";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -14,7 +14,7 @@ const VIEWS = {
   bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   billing: { label: "价格管理", icon: "wallet", desc: "模型价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
-  caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
+  caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，不可用的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
 };
 
@@ -392,7 +392,7 @@ const groupBench = () => ({
   detail: "group",
   search: "搜索群名或群号",
   none: "还没有群",
-  unlisted: "这个平台不提供群列表，机器人收到过消息的群才会出现在这里",
+  unlisted: "这个平台不提供群列表，这里只显示机器人收到过消息的群",
   resetText: "这个群单独设置的内容会被清除，黑名单和宵禁保留。",
   metrics: (items) => [
     ["群聊", items.filter((g) => g.joined).length, "个"],
@@ -448,7 +448,7 @@ const chatBench = () => ({
   detail: "chat",
   search: "搜索昵称或账号",
   none: "还没有好友，也没有人私聊过机器人",
-  unlisted: "没有拿到好友列表，私聊过机器人的人才会出现在这里",
+  unlisted: "没有获取到好友列表，这里只显示私聊过机器人的人",
   resetText: "这个私聊单独设置的内容会被清除。",
   metrics: (items) => [
     state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
@@ -465,7 +465,7 @@ const chatBench = () => ({
   sub: (c) => [c.device && "自己的设备", c.friend === false && "非好友"],
   marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
   about: (c) => [c.device ? "机器人账号自己的设备" : c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
-  note: (result) => (result.exempt ? "TA 是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对 TA 不生效。" : ""),
+  note: (result) => (result.exempt ? "此人是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对此人不生效。" : ""),
   actions: (c, { act, remove }) => [
     c.paused &&
       button("恢复回应", {
@@ -756,14 +756,14 @@ function renderSettings() {
         "@ 群友",
         "只在 QQ 群聊生效：大模型查到群友的 QQ 号后，可以在回复里真正 @ 对方；流式回复不支持",
         row("允许大模型 @ 群友", null, toggle(draft.at_enabled, set("at_enabled"), "允许大模型 @ 群友")),
-        row("@全体权限验证", "开启后只有群主、管理员或 机器人管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
+        row("@全体权限验证", "开启后只有群主、管理员或机器人管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
         row("@ 说明", "加在 QQ 群聊每次请求的系统提示词里，清空则用默认内容", prompt, { stack: true }),
       ),
       section(
         "刷屏判定",
-        "同一个人连续多条消息都发得很快就算刷屏，禁言时长在各群的「违禁与刷屏」里设置",
+        "同一个人连续快速发送多条消息时判定为刷屏，禁言时长在各群的「违禁与刷屏」里设置",
         row("连续消息条数", null, number(draft.spam_count, set("spam_count"), { min: 2, max: 50, label: "连续消息条数", suffix: "条" })),
-        row("消息间隔", "相邻两条的间隔小于这个值才算", number(draft.spam_interval, set("spam_interval"), { min: 0.1, max: 60, step: 0.1, label: "消息间隔", suffix: "秒" })),
+        row("消息间隔", "相邻两条消息的间隔小于这个值时计入刷屏", number(draft.spam_interval, set("spam_interval"), { min: 0.1, max: 60, step: 0.1, label: "消息间隔", suffix: "秒" })),
       ),
     );
     update();

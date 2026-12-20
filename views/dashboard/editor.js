@@ -1,7 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.6c";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6c";
+import { editWallet, expiryText } from "./billing.js?v=1.0.6d";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6d";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -90,33 +90,33 @@ const NEEDS = {
 };
 
 const CARD_INFO = {
-  chat: ["私聊回应", "要不要回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
+  chat: ["私聊回应", "是否回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
   chat_guard: ["违禁与刷屏", "命中后不回应这条消息，还可以暂停回应一段时间"],
   chat_perms: ["指令权限", "普通用户在私聊里能用哪些指令"],
-  wallet: ["余额和有效期", "群里任何人都能给这个群充值；私聊各算各的"],
-  billing: ["收费方式", "按群收费，群里所有人共用一个余额；机器人管理员没有余额也能聊，用量照常扣"],
-  chat_billing: ["收费方式", "按人收费，和群里的余额分开；机器人管理员没有余额也能聊，用量照常扣"],
+  wallet: ["余额和有效期", "群里任何人都能给这个群充值；私聊按人单独计算"],
+  billing: ["收费方式", "按群收费，群里所有人共用一个余额；机器人管理员余额不足时仍可使用，用量照常扣除"],
+  chat_billing: ["收费方式", "按人收费，和群里的余额分开；机器人管理员余额不足时仍可使用，用量照常扣除"],
   use_users: ["用户名单", "哪些人能用机器人；机器人管理员和审批员不受限制"],
   use_groups: ["群名单", "哪些群能用机器人；不能用时聊天、指令、欢迎和进群审核都会停"],
   refuse: ["不能用时的提示", "有人私聊、@ 机器人或发指令时才提示"],
-  audit: ["申请审批", "收到好友申请或群邀请时怎么办；申请名单不放行的始终拒绝"],
+  audit: ["申请审批", "收到好友申请或群邀请时的处理方式；申请名单不放行的始终拒绝"],
   alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
   inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
-  block_users: ["用户名单", "谁能加机器人好友、拉机器人进群；和各群的进群黑名单是分开的"],
+  block_users: ["用户名单", "谁能加机器人好友、邀请机器人进群；与各群的进群黑名单相互独立"],
   block_groups: ["群名单", "机器人能被邀请进哪些群；不放行的会拒绝邀请，直接被拉进去时自动退出"],
   welcome: ["入群欢迎", "新成员进群时发送"],
   leave: ["主动退群", "成员自己退出时发送"],
   kick: ["被踢出群", "成员被管理员移出时发送"],
   join: ["进群审核", "收到进群申请时自动判断，判断不了的发通知等人处理"],
-  blacklist: ["进群黑名单", "名单里的人申请进群会被拒绝，不受审核开关影响；没有申请环节的平台会在进群后移出"],
+  blacklist: ["进群黑名单", "名单里的人申请进群会被直接拒绝；没有申请环节的平台会在进群后移出"],
   guard: ["违禁与刷屏", "对成员的发言生效，管理员不受限制"],
   curfew: ["宵禁", "每天在这段时间全体禁言，到点自动解除，可以跨天；群里发「开启宵禁」「关闭宵禁」可以立即开始或解除"],
   vote: ["禁言", "「禁言」指令不写时长时的随机范围"],
-  perms: ["指令权限", "每条指令至少需要什么身份才能用"],
+  perms: ["指令权限", "使用每条指令所需的最低身份"],
   profile: ["资料卡片", "「盒」指令、进退群展示和大模型查资料都用这里的设置"],
   album: ["群相册", "「上传群相册」指令的设置"],
   bot: ["机器人资料", "只提交改过的项；QQ 对昵称和头像的修改次数有限制"],
-  persona: ["人格资料", "给每个人格配一份昵称和头像，这个平台的所有机器人共用"],
+  persona: ["人格资料", "为每个人格设置昵称和头像，这个平台的所有机器人共用"],
   requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
 };
 
@@ -140,7 +140,7 @@ const LIST_MODES = {
   },
   use_users: {
     black: ["用户黑名单", "名单内的人在群里和私聊都不能用；他们在群里的发言仍会检查违禁词。", "不能用的人"],
-    white: ["用户白名单", "只有名单内的人能私聊使用，名单为空时谁都不行；群里的人不受影响，由群名单决定。", "能私聊使用的人"],
+    white: ["用户白名单", "只有名单内的人能私聊使用，名单为空时所有人都不能；群里的人不受影响，由群名单决定。", "能私聊使用的人"],
     placeholder: "输入账号后按回车，可一次粘贴多个",
   },
   use_groups: {
@@ -153,7 +153,7 @@ const LIST_MODES = {
 const BILLING_HINTS = {
   免费: "不收费，也不限制使用",
   按用量: "按「价格管理」里每个模型的价格乘以倍率，从余额里扣；有效期内不扣",
-  按天: "有效期内随便用，不按用量扣；到期后有人用时，从余额买下一天",
+  按天: "有效期内不限用量；到期后有人使用时，从余额扣除一天的费用",
 };
 
 const clone = (value) => structuredClone(value);
@@ -308,7 +308,7 @@ export class Editor {
         current.cards.map((name) => this.card(name)),
       ),
       missing.length
-        ? h("p", { class: "muted footnote" }, `当前平台没有提供接口，用不了：${missing.map((c) => CARD_INFO[c][0]).join("、")}`)
+        ? h("p", { class: "muted footnote" }, `当前平台没有提供接口，不可用：${missing.map((c) => CARD_INFO[c][0]).join("、")}`)
         : "",
     );
     bar.querySelector(".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -585,7 +585,7 @@ export class Editor {
   body_welcome(data, set) {
     return [
       this.message(data, set, { title: "发送欢迎消息", hint: "关闭后不发欢迎，下面的进群禁言仍然有效" }),
-      row("@ 新成员", "在欢迎消息开头 @ TA", toggle(data.at, set("at"), "@ 新成员")),
+      row("@ 新成员", "在欢迎消息开头 @ 新成员", toggle(data.at, set("at"), "@ 新成员")),
       row("延迟发送", "等新成员加载完聊天界面再发，避免看不到", number(data.delay, set("delay"), { max: 60, step: 0.5, label: "延迟发送", suffix: "秒" })),
       this.caps.has("mute") && row("进群禁言", "新成员进群后先禁言一段时间，0 为关闭", duration(data.mute_time, set("mute_time"), { label: "进群禁言时长" })),
     ];
@@ -594,14 +594,14 @@ export class Editor {
   body_leave(data, set) {
     const block = ["kick", "join_request"].some((c) => this.caps.has(c));
     return [
-      this.message(data, set, { title: "发送通知", hint: this.caps.has("kick_event") ? null : "这个平台分不清主动退群和被踢，两种情况都用这里的内容" }),
+      this.message(data, set, { title: "发送通知", hint: this.caps.has("kick_event") ? null : "这个平台无法区分主动退群和被踢，两种情况都用这里的内容" }),
       block && row("退群后拉黑", "主动退群的人加入进群黑名单", toggle(data.block, set("block"), "退群后拉黑")),
     ];
   }
 
   body_kick(data, set) {
     if (!this.caps.has("kick_event")) {
-      return h("p", { class: "notice" }, "这个平台不会告诉机器人成员是不是被踢的，被踢时会按「主动退群」发送。");
+      return h("p", { class: "notice" }, "这个平台不提供成员是否被踢的信息，被踢时会按「主动退群」发送。");
     }
     return this.message(data, set, { title: "发送通知", kick: true });
   }
@@ -611,11 +611,11 @@ export class Editor {
       row("通知发给机器人管理员", "开启后审核通知私聊发给管理员，不在群里发", toggle(data.admin_audit, set("admin_audit"), "通知发给机器人管理员")),
       this.platform.name === "aiocqhttp" &&
         row("QQ 等级门槛", "低于这个等级自动拒绝，0 为不限制", number(data.min_level, set("min_level"), { max: 1000, label: "QQ 等级门槛", suffix: "级" })),
-      row("最大尝试次数", "同一个人没命中白词的申请达到次数后拉黑，0 为不限制", number(data.max_time, set("max_time"), { max: 100, label: "最大尝试次数", suffix: "次" })),
+      row("最大尝试次数", "同一个人未命中白词的申请达到次数后拉黑，0 为不限制", number(data.max_time, set("max_time"), { max: 100, label: "最大尝试次数", suffix: "次" })),
       row("白词", "申请里包含任意一个就自动通过", tags(data.accept_words, set("accept_words"), { label: "白词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
-      row("没命中白词就拒绝", "关闭时，没命中的申请会等人处理", toggle(data.no_match_reject, set("no_match_reject"), "没命中白词就拒绝")),
+      row("未命中白词自动拒绝", "关闭时，未命中的申请由人工处理", toggle(data.no_match_reject, set("no_match_reject"), "未命中白词自动拒绝")),
       row("黑词", "申请里包含任意一个就自动拒绝", tags(data.reject_words, set("reject_words"), { label: "黑词", placeholder: "输入后按回车，可一次粘贴多个" }), { stack: true }),
-      row("命中黑词就拉黑", null, toggle(data.reject_word_block, set("reject_word_block"), "命中黑词就拉黑")),
+      row("命中黑词自动拉黑", null, toggle(data.reject_word_block, set("reject_word_block"), "命中黑词自动拉黑")),
     ];
   }
 
@@ -703,7 +703,7 @@ export class Editor {
 
   body_refuse(data, set) {
     return [
-      row("回复提示", "关闭时直接不理会", toggle(data.notice, set("notice"), "回复提示")),
+      row("回复提示", "关闭时不回复", toggle(data.notice, set("notice"), "回复提示")),
       row("提示内容", null, this.textarea("提示内容", data.text, set("text")), { stack: true }),
     ];
   }
@@ -751,9 +751,9 @@ export class Editor {
     return [
       row("收费方式", BILLING_HINTS[data.mode], h("div", { class: "segmented", role: "group", "aria-label": "收费方式" }, modes)),
       data.mode === "按用量" && row("倍率", "模型价格乘以倍率就是实际收费；1 为原价，0.5 为半价，0 为免费", number(data.rate, set("rate"), { max: 1000, step: 0.1, label: "倍率", suffix: "倍" })),
-      data.mode === "按天" && row("每天的价格", "到期后从余额扣这么多，延长 24 小时；填 0 则不能用余额买，只能充天数卡", number(data.day_price, set("day_price"), { max: 1000000, step: 0.01, label: "每天的价格", suffix: "/天" })),
+      data.mode === "按天" && row("每天的价格", "到期后从余额扣除的金额，每次延长 24 小时；填 0 则不能用余额续期，只能充值天数卡", number(data.day_price, set("day_price"), { max: 1000000, step: 0.01, label: "每天的价格", suffix: "/天" })),
       paid && row("停用机器人的全部功能", "没余额或到期后，指令、欢迎、进群审核和其他插件也停用；关闭时只停大模型，充值和查余额始终能用", toggle(data.stop_all, set("stop_all"), "停用机器人的全部功能")),
-      paid && row("没余额或到期时提示", "有人私聊、@ 机器人或发指令时，每次都提示；关闭时直接不理会", toggle(data.notice, set("notice"), "没余额或到期时提示")),
+      paid && row("没余额或到期时提示", "有人私聊、@ 机器人或发指令时，每次都提示；关闭时不回复", toggle(data.notice, set("notice"), "没余额或到期时提示")),
       paid && row("余额不足的提示", "{command} 会换成充值指令", this.textarea("余额不足的提示", data.empty_text, set("empty_text")), { stack: true }),
       data.mode === "按天" && row("到期的提示", "{command} 会换成充值指令", this.textarea("到期的提示", data.expired_text, set("expired_text")), { stack: true }),
     ];
@@ -787,7 +787,7 @@ export class Editor {
     const qq = this.platform.name === "aiocqhttp";
     return [
       row("通知审批员", "发到审批群，没有填审批群就私聊审批员", toggle(data.enabled, set("enabled"), "通知审批员")),
-      row("在群里回应", "成为管理员、按规则退群等情况先在群里说一声", toggle(data.reply, set("reply"), "在群里回应")),
+      row("在群里回应", "成为管理员或按规则退群时，在群里发送说明", toggle(data.reply, set("reply"), "在群里回应")),
       row("被踢后拉黑群", "以后邀请机器人进这个群会被拒绝", toggle(data.block_group, set("block_group"), "被踢后拉黑群")),
       row("被踢后拉黑操作者", "审批员不会被拉黑", toggle(data.block_user, set("block_user"), "被踢后拉黑操作者")),
       leave &&
@@ -800,7 +800,7 @@ export class Editor {
       leave && row("最少群人数", "进群时人数少于这个值就退出", number(data.min_size, set("min_size"), { max: 100000, label: "最少群人数", suffix: "人" })),
       leave && row("最多群人数", "进群时人数超过这个值就退出", number(data.max_size, set("max_size"), { max: 100000, label: "最多群人数", suffix: "人" })),
       leave && row("最多加入的群数", "已经加满时，新进的群会退出", number(data.max_groups, set("max_groups"), { max: 100000, label: "最多加入的群数", suffix: "个" })),
-      leave && qq && row("被禁言多久就退群", "禁言时长超过这个值就退出", duration(data.ban_time, set("ban_time"), { label: "被禁言多久就退群" })),
+      leave && qq && row("禁言退群时长", "禁言时长超过这个值就退出", duration(data.ban_time, set("ban_time"), { label: "禁言退群时长" })),
       leave && this.caps.has("members") && row("互斥成员", "新进的群里有这些账号就退出，可以填你的其他机器人", tags(data.mutual, set("mutual"), { label: "互斥成员", placeholder: "输入账号后按回车，可一次粘贴多个" }), { stack: true }),
     ];
   }
@@ -879,11 +879,11 @@ export class Editor {
     const text = h("textarea", { class: "input", rows: 2, maxlength: 500, placeholder: "留空则直接忽略", "aria-label": "不回应时的提示", oninput: () => set("text")(text.value) });
     text.value = data.text;
     return [
-      row("回应私聊", "关闭后不理会私聊消息；机器人管理员和审批员不受限制", toggle(data.enabled, flip("enabled"), "回应私聊")),
+      row("回应私聊", "关闭后不回应私聊；机器人管理员和审批员不受限制", toggle(data.enabled, flip("enabled"), "回应私聊")),
       data.enabled &&
         !this.isSingle &&
         this.caps.has("friends") &&
-        row("只回应好友", "不理会临时会话等陌生人的私聊；「私聊回应」单独设置过的人不受这一项影响", toggle(data.friend_only, set("friend_only"), "只回应好友")),
+        row("只回应好友", "不回应临时会话等陌生人的私聊；「私聊回应」单独设置过的人不受这一项影响", toggle(data.friend_only, set("friend_only"), "只回应好友")),
       data.enabled && row("勿扰时段", "每天在这段时间不回应", toggle(data.quiet, flip("quiet"), "勿扰时段")),
       data.enabled && data.quiet && this.period(data, set),
       row("不回应时的提示", "对同一个人十分钟内只提示一次", text, { stack: true }),
@@ -913,7 +913,7 @@ export class Editor {
       set("allow")(allow);
     };
     return [
-      h("p", { class: "notice" }, "除了「盒」，这些指令操作的是机器人账号，能看到或改动所有群和好友，只给信得过的人打开。"),
+      h("p", { class: "notice" }, "除了「盒」，这些指令操作的是机器人账号，能看到或改动所有群和好友，请只为可信任的人开启。"),
       usable.map((c) => row(c.label, c.desc, toggle(data.allow.includes(c.key), flip(c.key), c.label))),
       h("p", { class: "config-hint perm-note" }, "机器人管理员始终能用全部指令；「同意」「拒绝」「忽略」「拉黑」由审批员使用，在「默认配置 → 机器人账号」里设置。"),
     ];
@@ -944,7 +944,7 @@ export class Editor {
     }
     return [
       this.platform.name === "aiocqhttp" &&
-        row("高等级成员", "群等级达到多少算「高等级成员」", number(data.level_threshold, set("level_threshold"), { max: 1000, label: "高等级成员的群等级", suffix: "级" })),
+        row("高等级成员", "群等级达到这个值即为「高等级成员」", number(data.level_threshold, set("level_threshold"), { max: 1000, label: "高等级成员的群等级", suffix: "级" })),
       [...groups].map(([category, perms]) =>
         h(
           "div",
@@ -983,7 +983,7 @@ export class Editor {
       set("items")(this.meta.profile_fields.filter((x) => (x === label ? on : data.items.includes(x))));
     };
     return [
-      row("展示新成员", "有人进群时自动发 TA 的资料卡片", toggle(data.enter, set("enter"), "展示新成员")),
+      row("展示新成员", "有人进群时自动发送新成员的资料卡片", toggle(data.enter, set("enter"), "展示新成员")),
       row("展示主动退群的成员", "被踢的不展示", toggle(data.leave, set("leave"), "展示主动退群的成员")),
       row("自动撤回", "卡片发出多久后撤回，0 为不撤回", number(data.recall_time, set("recall_time"), { max: 110, label: "自动撤回", suffix: "秒" })),
       row("手机号打码", "对方公开的完整手机号只显示前三位和后四位", toggle(data.desensitize, set("desensitize"), "手机号打码")),
@@ -1040,7 +1040,7 @@ export class Editor {
       update();
     };
     return [
-      row("切换人格时同步", "在 AstrBot 里给某个群或私聊换了人格后，机器人的昵称和头像跟着换；昵称和头像属于整个账号，所有群和好友都会看到", toggle(data.sync, set("sync"), "切换人格时同步")),
+      row("切换人格时同步", "在 AstrBot 里给某个群或私聊换了人格后，机器人的昵称和头像随之更换；昵称和头像属于整个账号，所有群和好友都会看到", toggle(data.sync, set("sync"), "切换人格时同步")),
       personas.length
         ? personas.map(({ id, prompt }) => {
             const look = data.looks[id] ?? {};

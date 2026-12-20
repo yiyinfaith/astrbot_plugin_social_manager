@@ -609,7 +609,7 @@ class WebApi:
         rows = await self.app.store.pending_requests(pid)
         request_row = next((r for r in rows if r["flag"] == flag), None)
         if request_row is None:
-            message = "这条申请已经处理过了"
+            message = "这条申请已处理"
         elif action == "ignore":
             message = await self.app.contact.ignore(pid, request_row)
         else:

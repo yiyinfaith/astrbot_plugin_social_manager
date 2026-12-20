@@ -140,9 +140,9 @@ class CurfewService:
         self._warned.discard(key)
         await self._save(pid, gid, {**data, "active": enable})
         if enable and data["end"]:
-            text = f"宵禁开始，全体禁言至 {data['end']}，大家早点休息"
+            text = f"宵禁开始，全体禁言至 {data['end']}"
         else:
-            text = "宵禁开始，全体禁言" if enable else "宵禁结束，可以发言了"
+            text = "宵禁开始，全体禁言" if enable else "宵禁结束，已解除全体禁言"
         try:
             if ops.has_channels:
                 ctx.channel_id = await ops.default_channel(gid)
@@ -210,7 +210,7 @@ class CurfewService:
             data = self.app.store.curfew(pid, gid)
             scheduled = bool(data) and self._in_schedule(data, self.now())
             if data is None or not (data["active"] or scheduled):
-                return "本群现在没有在宵禁"
+                return "本群当前没有宵禁"
             await call.ops.whole_mute(call.ctx, False)
             if scheduled:
                 # 在每日时段内解除，要跳过本次，否则下一轮检查又会禁言

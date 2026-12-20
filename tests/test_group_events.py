@@ -288,7 +288,7 @@ async def test_curfew_on_without_schedule(bot, clock):
     assert "已解除" in await bot.say(ADMIN, "/关闭宵禁")
     assert whole_bans(bot) == [False]
     assert bot.app.store.curfew(*STORE) is None
-    assert "没有在宵禁" in await bot.say(ADMIN, "/关闭宵禁")
+    assert "当前没有宵禁" in await bot.say(ADMIN, "/关闭宵禁")
     assert not whole_bans(bot)
 
 

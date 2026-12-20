@@ -258,7 +258,7 @@ class ChatImage:
             image = self._message(item, show_title)
             height += image.height
             if height > MAX_HEIGHT:
-                raise ValueError("拼出来的图片太长")
+                raise ValueError("生成的图片过长")
             images.append(image)
         canvas = Image.new("RGB", (max(x.width for x in images), height), BACKGROUND)
         y = 0
