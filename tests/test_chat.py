@@ -281,7 +281,12 @@ async def test_sections_stay_in_their_scope(bot, qq):
     assert (await post(bot, "default/reset", **SCOPE))["status"] == "error"
 
     page = await post(bot, "chat", **SCOPE)
-    assert set(page["sections"]) == {"chat", "chat_guard", "chat_perms"}
+    assert set(page["sections"]) == {
+        "chat",
+        "chat_guard",
+        "chat_perms",
+        "chat_billing",
+    }
     assert page["sections"]["chat"]["own"] and page["chat_id"] == ""
     await store.copy_defaults("qq", "other")
     assert "chat" in store.own_sections("other", "")

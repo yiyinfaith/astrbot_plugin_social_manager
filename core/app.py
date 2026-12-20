@@ -18,11 +18,14 @@ from astrbot.core.star.star_handler import star_handlers_registry
 from . import args, clock
 from .commands import COMMANDS, Command, available
 from .fonts import Fonts
+from .ledger import Ledger
 from .permission import BOT_LEVELS, Level, from_label, member_level
 from .platforms import BaseOps, Ctx, GroupEvent, OpError, Unsupported, make_ops
 from .platforms.base import Quote, is_ref
 from .schema import ConfigError
+from .services.access import AccessService
 from .services.album import AlbumService
+from .services.billing import BillingService
 from .services.bot import BotService
 from .services.chat import ChatService
 from .services.contact import DONE, ContactService
@@ -92,6 +95,7 @@ class App:
         self.module = module
         self.store = Store(data_dir / "social_manager.db")
         self.store.config = config
+        self.ledger = Ledger(self.store.path)
         self.ops: dict[str, BaseOps] = {}
         self.recent: dict[tuple[str, str], deque[tuple[str, str]]] = {}
         self._task: asyncio.Task | None = None
@@ -114,6 +118,8 @@ class App:
         self.bot = BotService(self)
         self.mention = MentionService(self)
         self.setting = SettingService(self)
+        self.access = AccessService(self)
+        self.billing = BillingService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -126,6 +132,7 @@ class App:
             self.profile,
             self.album,
             self.bot,
+            self.billing,
         ):
             self._handlers.update(service.handlers())
 
@@ -137,7 +144,9 @@ class App:
     async def start(self) -> None:
         self.sync_zone()
         await self.store.open()
+        await self.ledger.open()
         self.refresh_ops()
+        self.billing.start()
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -145,10 +154,12 @@ class App:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
+        self.billing.stop()
         await self.fonts.stop()
         for ops in self.ops.values():
             self._safely(ops.detach)
         self.ops.clear()
+        await self.ledger.close()
         await self.store.close()
 
     @staticmethod
@@ -163,6 +174,7 @@ class App:
             try:
                 self.sync_zone()
                 self.refresh_ops()
+                self.billing.attach()
                 await self.curfew.tick()
                 self.contact.poll()
                 self.guard.prune()
@@ -372,7 +384,8 @@ class App:
         「同意」「推荐」这类指令是日常用语，普通用户私聊时说到它们应该照常聊天。
         """
         private = event.is_private_chat() or not event.get_group_id()
-        if not private or not COMMANDS[key].private or event.is_admin():
+        command = COMMANDS[key]
+        if not private or not command.private or command.open or event.is_admin():
             return True
         pid, uid = event.get_platform_id(), str(event.get_sender_id())
         if key in REVIEW_COMMANDS:
@@ -395,6 +408,8 @@ class App:
         private = event.is_private_chat() or not event.get_group_id()
         if command.key == "help" and (private or ops is None):
             return await self.setting.help(ops, event, ops.caps if ops else None)
+        if ops is None and command.open:
+            return "这里不收费，也不能充值；请在群里或私聊里使用"
         if ops is None or (private and not command.private):
             return f"「{command.name}」只能在群里使用"
         if not self.accepts(command.key, event):
@@ -495,6 +510,23 @@ class App:
             ops.emit(found)
             return None
         ctx = ops.context(event)
+        pid, uid = ctx.platform_id, str(event.get_sender_id() or "")
+        me = bool(uid) and uid == ctx.self_id
+        self.access.mark(event)
+        self.billing.attach()
+        if not me:
+            await self.billing.remember(event, pid, ctx.group_id)
+        denied = not me and self.access.denied(event, pid, ctx.group_id)
+        if denied and (not ctx.group_id or self.access.group_denied(pid, ctx.group_id)):
+            if not ctx.group_id and uid:
+                await self.store.touch_chat(
+                    pid, uid, str(event.get_sender_name() or "")
+                )
+            await self.access.refuse(event, pid)
+            return None
+        key = self.active_command(event) or self.missed_command(event)
+        if not me and not denied and await self.billing.screen(event, key):
+            return None
         await self.bot.watch(ops, ctx, event)
         if event.is_private_chat():
             await self.chat.inspect(ops, ctx, event)
@@ -510,15 +542,21 @@ class App:
             channel_id=ctx.channel_id,
             self_id=ctx.self_id,
         )
-        uid, mid = str(event.get_sender_id() or ""), ops.message_id(event)
+        mid = ops.message_id(event)
         if uid and mid:
             key = (ctx.platform_id, ctx.target)
             self.recent.setdefault(key, deque(maxlen=200)).append((mid, uid))
-        if uid == ctx.self_id or not event.get_messages():
+        if me or not event.get_messages():
             return None
         key = self.missed_command(event)
         await self.guard.inspect(ops, ctx, event)
-        return None if event.is_stopped() else key
+        if event.is_stopped():
+            return None
+        if denied:
+            # 只拉黑了这个人：发言照样查违禁词，但不能用机器人
+            await self.access.refuse(event, pid)
+            return None
+        return key
 
     async def on_group_event(self, event: GroupEvent) -> None:
         """平台无关的群事件入口，任何异常都不能影响平台自身的消息循环。"""
@@ -534,6 +572,12 @@ class App:
                 )
             await self.contact.settle(event)
             if event.kind == "friend_added":
+                return
+            pid, gid = event.ctx.platform_id, event.ctx.group_id
+            if event.kind in ("request", "join", "leave", "kick") and (
+                self.access.group_denied(pid, gid)
+                or self.billing.group_stopped(pid, gid)
+            ):
                 return
             if event.kind.startswith("bot_"):
                 await self.contact.on_bot(ops, event)

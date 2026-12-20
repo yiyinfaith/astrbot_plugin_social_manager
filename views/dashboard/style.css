@@ -1486,6 +1486,190 @@ textarea.input {
   background: color-mix(in srgb, var(--primary) 6%, transparent);
 }
 
+/* ---------- 收费管理 ---------- */
+
+.scope-bar {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cards > .notice {
+  margin: 0;
+}
+
+.card-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 20px 8px;
+}
+
+.card-tools .search {
+  flex: 1 1 220px;
+  max-width: 360px;
+}
+
+.input.code,
+.code-text,
+.price-text,
+.guide dt {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+  font-size: 13px;
+}
+
+.code-text {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.code-text:hover {
+  color: var(--primary);
+}
+
+.price-item + .price-item {
+  border-top: 1px solid var(--line);
+}
+
+.price-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 10px 8px;
+  border-radius: var(--r-control);
+  text-align: left;
+}
+
+.price-head:hover {
+  background: var(--hover);
+}
+
+.price-head > .icon {
+  color: var(--muted);
+  transition: rotate 0.15s;
+}
+
+.price-item.open .price-head > .icon {
+  rotate: 180deg;
+}
+
+.price-text {
+  flex: 0 1 46%;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.price-text.none {
+  font-family: inherit;
+  color: var(--muted);
+}
+
+.price-body {
+  padding: 2px 8px 14px;
+}
+
+.trial {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 12px;
+}
+
+.trial .input {
+  min-height: 34px;
+  padding: 4px 12px;
+}
+
+.price-result {
+  font-weight: 600;
+  color: var(--success);
+}
+
+.price-result.bad,
+.records .bad {
+  color: var(--error);
+}
+
+.records {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.records th,
+.records td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.records th {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.records tr:last-child td {
+  border-bottom: 0;
+}
+
+.records input[type="checkbox"] {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+
+.records .badge {
+  margin: 0;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 0 0;
+}
+
+.field {
+  display: grid;
+  gap: 6px;
+}
+
+.field .chips {
+  margin-top: 0;
+}
+
+.guide h4 {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.guide dl {
+  display: grid;
+  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
+  gap: 4px 14px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.guide dt {
+  overflow-wrap: anywhere;
+}
+
+.guide dd {
+  margin: 0;
+  color: var(--muted);
+}
+
 /* ---------- 对话框与提示条 ---------- */
 
 .overlay {

@@ -1,6 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.4";
+import { editWallet, expiryText } from "./billing.js?v=1.0.5";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.5";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -21,20 +22,23 @@ const GROUP_TABS = [
   { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
   { key: "profile", label: "资料卡与相册", cards: ["profile", "album"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
+  { key: "billing", label: "收费", cards: ["wallet", "billing"] },
 ];
 
 const CHAT_TABS = [
   { key: "chat", label: "私聊回应", cards: ["chat"] },
   { key: "chat_guard", label: "违禁与刷屏", cards: ["chat_guard"] },
   { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
+  { key: "billing", label: "收费", cards: ["wallet", "chat_billing"] },
 ];
 
 // 这些设置属于机器人账号，每个平台一份，不分群和私聊
 const ACCOUNT_TABS = [
+  { key: "usable", label: "使用名单", cards: ["use_users", "use_groups", "refuse"] },
   { key: "audit", label: "申请审批", cards: ["audit"] },
   { key: "alert", label: "机器人动态", cards: ["alert"] },
   { key: "inspect", label: "抽查", cards: ["inspect"] },
-  { key: "blocked", label: "黑白名单", cards: ["block_users", "block_groups"] },
+  { key: "blocked", label: "申请名单", cards: ["block_users", "block_groups"] },
 ];
 
 // 「bot管理」里某一个机器人账号
@@ -47,9 +51,9 @@ const BOT_TABS = [
 const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 
 const KINDS = {
-  group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响", none: "这个平台没有开放群管理接口，没有可以设置的内容" },
-  chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响", none: "" },
-  account: { tabs: ACCOUNT_TABS, follow: "", none: "这个平台没有开放好友申请、群邀请和机器人动态的接口" },
+  group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响" },
+  chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响" },
+  account: { tabs: ACCOUNT_TABS, follow: "" },
   bot: { tabs: BOT_TABS, follow: "", none: "这个平台没有开放修改机器人资料的接口" },
 };
 
@@ -58,6 +62,12 @@ const NEEDS = {
   chat: [],
   chat_guard: [],
   chat_perms: [],
+  wallet: [],
+  billing: [],
+  chat_billing: [],
+  use_users: [],
+  use_groups: [],
+  refuse: [],
   audit: ["contact_request"],
   alert: ["bot_events"],
   inspect: ["chat_log"],
@@ -83,7 +93,13 @@ const CARD_INFO = {
   chat: ["私聊回应", "要不要回应对方的私聊；不回应时，其他插件和大模型也收不到消息"],
   chat_guard: ["违禁与刷屏", "命中后不回应这条消息，还可以暂停回应一段时间"],
   chat_perms: ["指令权限", "普通用户在私聊里能用哪些指令"],
-  audit: ["申请审批", "收到好友申请或群邀请时怎么办；黑白名单不放行的始终拒绝"],
+  wallet: ["余额和有效期", "群里任何人都能给这个群充值；私聊各算各的"],
+  billing: ["收费方式", "按群收费，群里所有人共用一个余额；机器人管理员没有余额也能聊，用量照常扣"],
+  chat_billing: ["收费方式", "按人收费，和群里的余额分开；机器人管理员没有余额也能聊，用量照常扣"],
+  use_users: ["用户名单", "哪些人能用机器人；机器人管理员和审批员不受限制"],
+  use_groups: ["群名单", "哪些群能用机器人；不能用时聊天、指令、欢迎和进群审核都会停"],
+  refuse: ["不能用时的提示", "有人私聊、@ 机器人或发指令时才提示"],
+  audit: ["申请审批", "收到好友申请或群邀请时怎么办；申请名单不放行的始终拒绝"],
   alert: ["机器人动态", "机器人进群、被踢、被禁言、管理员身份变化时通知审批员，也可以按规则自动退群"],
   inspect: ["抽查聊天记录", "「抽查」指令和进新群后的自动抽查"],
   block_users: ["用户名单", "谁能加机器人好友、拉机器人进群；和各群的进群黑名单是分开的"],
@@ -105,7 +121,10 @@ const CARD_INFO = {
 };
 
 // 卡片 -> 后端的名单名称
-const BLOCKED = { block_users: "users", block_groups: "groups" };
+const BLOCKED = { block_users: "users", block_groups: "groups", use_users: "use_users", use_groups: "use_groups" };
+
+// 没有要保存的内容，或者有自己的按钮
+const PLAIN = ["requests", "wallet"];
 
 // 黑白名单切换的说明：[标题, 说明, 名单标题]
 const LIST_MODES = {
@@ -119,6 +138,22 @@ const LIST_MODES = {
     white: ["群白名单", "只进名单内的群，审批员邀请的除外；名单为空时全部拒绝。已经在的群不会退出。", "可以进的群"],
     placeholder: "输入群号后按回车，可一次粘贴多个",
   },
+  use_users: {
+    black: ["用户黑名单", "名单内的人在群里和私聊都不能用；他们在群里的发言仍会检查违禁词。", "不能用的人"],
+    white: ["用户白名单", "只有名单内的人能私聊使用，名单为空时谁都不行；群里的人不受影响，由群名单决定。", "能私聊使用的人"],
+    placeholder: "输入账号后按回车，可一次粘贴多个",
+  },
+  use_groups: {
+    black: ["群黑名单", "名单内的群不能用；名单为空时不限制。", "不能用的群"],
+    white: ["群白名单", "只有名单内的群能用；名单为空时所有群都不能用。", "能用的群"],
+    placeholder: "输入群号后按回车，可一次粘贴多个",
+  },
+};
+
+const BILLING_HINTS = {
+  免费: "不收费，也不限制使用",
+  按用量: "按「收费管理」里每个模型的价格乘以倍率，从余额里扣；有效期内不扣",
+  按天: "有效期内随便用，不按用量扣；到期后有人用时，从余额买下一天",
 };
 
 const clone = (value) => structuredClone(value);
@@ -170,7 +205,7 @@ export class Editor {
     // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
     this.remarks = new Map();
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew"], chat: [], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -180,8 +215,7 @@ export class Editor {
   base(name) {
     if (name === "blacklist") return { own: true, config: this.detail.blacklist.map((x) => x.id) };
     if (BLOCKED[name]) return { own: true, config: this.lists(this.detail.blocked[BLOCKED[name]]) };
-    // 申请是直接处理的，没有要保存的内容
-    if (name === "requests") return { own: true, config: null };
+    if (PLAIN.includes(name)) return { own: true, config: null };
     if (name === "bot") {
       const { name: nickname, signature, status } = this.detail.bot;
       return { own: true, config: { name: nickname, signature, status, avatar: "" } };
@@ -225,19 +259,16 @@ export class Editor {
 
   supported(name) {
     if (name === "curfew" && !this.isGroup) return false;
+    if (name === "wallet" && !this.isSingle) return false;
+    // 一项管理功能都没有的平台，没有指令可以设权限
+    if (name === "perms" && !this.caps.size) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
   }
 
   render() {
     const usable = this.tabs.map((tab) => ({ ...tab, cards: tab.cards.filter((c) => this.supported(c)) })).filter((t) => t.cards.length);
-    // 私聊设置不依赖平台的管理接口，所有平台都有
-    if ((!this.caps.size && this.kind !== "chat") || !usable.length) {
-      this.root.replaceChildren(
-        empty(
-          this.isGroup ? "这个群没有开放管理接口，没有可以设置的内容" : KINDS[this.kind].none,
-          h("p", { class: "muted" }, "各平台支持的功能见左侧「平台能力」"),
-        ),
-      );
+    if (!usable.length) {
+      this.root.replaceChildren(empty(KINDS[this.kind].none, h("p", { class: "muted" }, "各平台支持的功能见左侧「平台能力」")));
       return;
     }
     const current = usable.find((t) => t.key === this.tab) ?? usable[0];
@@ -268,7 +299,7 @@ export class Editor {
       }),
     );
     // 没连着的账号不是平台不支持，不用列
-    const missing = this.detail.online === false ? [] : this.tabs.flatMap((t) => t.cards).filter((c) => !this.supported(c) && (c !== "curfew" || this.isGroup));
+    const missing = this.detail.online === false ? [] : this.tabs.flatMap((t) => t.cards).filter((c) => !this.supported(c) && NEEDS[c].length && (c !== "curfew" || this.isGroup));
     this.root.replaceChildren(
       bar,
       h(
@@ -341,7 +372,7 @@ export class Editor {
             ),
         ),
         body,
-        name === "requests" ? "" : footer,
+        PLAIN.includes(name) ? "" : footer,
       );
       footer.append(...this.footer(name, draft, draw).filter(Boolean));
       update();
@@ -661,6 +692,80 @@ export class Editor {
 
   body_block_groups(data, set, update, redraw) {
     return this.blocked("block_groups", data, update, redraw);
+  }
+
+  body_use_users(data, set, update, redraw) {
+    return this.blocked("use_users", data, update, redraw);
+  }
+
+  body_use_groups(data, set, update, redraw) {
+    return this.blocked("use_groups", data, update, redraw);
+  }
+
+  body_refuse(data, set) {
+    return [
+      row("回复提示", "关闭时直接不理会", toggle(data.notice, set("notice"), "回复提示")),
+      row("提示内容", null, this.textarea("提示内容", data.text, set("text")), { stack: true }),
+    ];
+  }
+
+  textarea(label, value, onchange) {
+    const area = h("textarea", { class: "input", rows: 2, maxlength: 500, "aria-label": label, oninput: () => onchange(area.value) });
+    area.value = value;
+    return area;
+  }
+
+  body_wallet() {
+    const { detail } = this;
+    const { balance, expires_at: expires } = detail.wallet;
+    const edit = button("修改", {
+      kind: "tonal",
+      onclick: async () => {
+        const id = detail.group_id || detail.chat_id;
+        const wallet = await editWallet(this.api, { platform_id: detail.platform_id, id, chat: !detail.group_id }, detail.wallet);
+        if (!wallet) return;
+        detail.wallet = wallet;
+        if (this.detail === detail) this.render();
+      },
+    });
+    return row(`余额 ${balance}`, expiryText(expires), edit);
+  }
+
+  charging(data, set, redraw) {
+    const modes = this.meta.billing_modes.map((mode) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: data.mode === mode ? "active" : "",
+          "aria-pressed": String(data.mode === mode),
+          onclick: () => {
+            if (data.mode === mode) return;
+            data.mode = mode;
+            redraw();
+          },
+        },
+        mode,
+      ),
+    );
+    const paid = data.mode !== "免费";
+    return [
+      row("收费方式", BILLING_HINTS[data.mode], h("div", { class: "segmented", role: "group", "aria-label": "收费方式" }, modes)),
+      data.mode === "按用量" && row("倍率", "模型价格乘以倍率就是实际收费；1 为原价，0.5 为半价，0 为免费", number(data.rate, set("rate"), { max: 1000, step: 0.1, label: "倍率", suffix: "倍" })),
+      data.mode === "按天" && row("每天的价格", "到期后从余额扣这么多，延长 24 小时；填 0 则不能用余额买，只能充天数卡", number(data.day_price, set("day_price"), { max: 1000000, step: 0.01, label: "每天的价格", suffix: "/天" })),
+      paid && row("停用机器人的全部功能", "没余额或到期后，指令、欢迎、进群审核和其他插件也停用；关闭时只停大模型，充值和查余额始终能用", toggle(data.stop_all, set("stop_all"), "停用机器人的全部功能")),
+      paid && row("没余额或到期时提示", "有人私聊、@ 机器人或发指令时，每次都提示；关闭时直接不理会", toggle(data.notice, set("notice"), "没余额或到期时提示")),
+      paid && row("余额不足的提示", "{command} 会换成充值指令", this.textarea("余额不足的提示", data.empty_text, set("empty_text")), { stack: true }),
+      data.mode === "按天" && row("到期的提示", "{command} 会换成充值指令", this.textarea("到期的提示", data.expired_text, set("expired_text")), { stack: true }),
+    ];
+  }
+
+  body_billing(data, set, update, redraw) {
+    return this.charging(data, set, redraw);
+  }
+
+  body_chat_billing(data, set, update, redraw) {
+    return this.charging(data, set, redraw);
   }
 
   body_audit(data, set) {

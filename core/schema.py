@@ -23,6 +23,10 @@ BAN_TIME_MAX = 30 * 86400
 MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE = "人工审核", "自动同意", "自动拒绝", "不处理"
 CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
 
+# 会话的收费方式
+FREE, BY_USAGE, BY_DAY = "免费", "按用量", "按天"
+BILLING_MODES = (FREE, BY_USAGE, BY_DAY)
+
 # 可以按私聊放行的指令；申请审批看的是审批员，不在这里
 CHAT_COMMANDS = tuple(
     key for key, c in COMMANDS.items() if c.private and c.category == "好友与群"
@@ -110,6 +114,23 @@ def _w(label: str) -> Field:
     return Field("words", [], label)
 
 
+# 群和私聊各有一份默认，字段相同
+_BILLING = {
+    "mode": Field("choice", FREE, "收费方式", options=BILLING_MODES),
+    "rate": _f(1, 0, 1000, "倍率"),
+    "day_price": _f(0, 0, 1_000_000, "每天的价格"),
+    "stop_all": _b(False, "停用全部功能"),
+    "notice": _b(True, "提示余额不足或到期"),
+    "empty_text": _t(
+        "余额不足，充值后才能继续使用。充值请发送：{command} 卡密",
+        "余额不足的提示",
+        500,
+    ),
+    "expired_text": _t(
+        "已到期，充值后才能继续使用。充值请发送：{command} 卡密", "到期的提示", 500
+    ),
+}
+
 SECTIONS: dict[str, dict[str, Field]] = {
     "welcome": {
         "enabled": _b(False, "进群欢迎"),
@@ -171,7 +192,8 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
     },
-    # 以下三个分区用于私聊
+    "billing": _BILLING,
+    # 以下分区用于私聊
     "chat": {
         "enabled": _b(True, "回应私聊"),
         "friend_only": _b(False, "只回应好友"),
@@ -192,6 +214,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
             "picks", list(CHAT_DEFAULT), "允许使用的指令", options=CHAT_COMMANDS
         ),
     },
+    "chat_billing": _BILLING,
     # 以下分区属于机器人账号，只在平台一级保存
     "audit": {
         "friend": Field("choice", MANUAL, "好友申请", options=CONTACT_MODES),
@@ -222,6 +245,15 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "users": _b(False, "用户白名单"),
         "groups": _b(False, "群白名单"),
     },
+    # 谁能使用机器人，开着是白名单
+    "usable": {
+        "users": _b(False, "用户白名单"),
+        "groups": _b(False, "群白名单"),
+    },
+    "refuse": {
+        "notice": _b(False, "提示不可使用"),
+        "text": _t("当前会话不可使用机器人", "不可使用的提示", 500),
+    },
     "persona": {
         "sync": _b(False, "切换人格时同步资料"),
         "looks": Field("looks", {}, "人格的昵称和头像"),
@@ -229,8 +261,16 @@ SECTIONS: dict[str, dict[str, Field]] = {
 }
 
 # 只在平台一级保存的分区
-ACCOUNT_SECTIONS = ("audit", "alert", "inspect", "access", "persona")
-CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms")
+ACCOUNT_SECTIONS = (
+    "audit",
+    "alert",
+    "inspect",
+    "access",
+    "usable",
+    "refuse",
+    "persona",
+)
+CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms", "chat_billing")
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
 )
@@ -245,13 +285,17 @@ SECTION_LABELS = {
     "profile": "资料卡片",
     "album": "群相册",
     "perms": "指令权限",
+    "billing": "收费",
     "chat": "私聊回应",
     "chat_guard": "违禁与刷屏",
     "chat_perms": "指令权限",
+    "chat_billing": "收费",
     "audit": "申请审批",
     "alert": "机器人动态",
     "inspect": "抽查聊天记录",
-    "access": "黑白名单",
+    "access": "申请名单",
+    "usable": "使用名单",
+    "refuse": "不可使用时的提示",
     "persona": "人格资料",
 }
 

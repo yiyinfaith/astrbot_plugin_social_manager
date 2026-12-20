@@ -72,10 +72,13 @@ async def test_bootstrap_groups_and_detail(bot):
         "alert",
         "access",
         "inspect",
+        "usable",
+        "refuse",
         "persona",
         "chat",
         "chat_guard",
         "chat_perms",
+        "chat_billing",
     }
     assert not any(s["own"] for s in detail["sections"].values())
     assert (await post(bot, "group", platform_id="没有"))["status"] == "error"

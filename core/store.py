@@ -20,6 +20,9 @@ DEFAULT_SCOPE = ""
 USER_SCOPE, GROUP_SCOPE = "*user", "*group"
 # 对应的白名单。和黑名单分开存，切换时拉黑过的人不会变成放行的
 WHITE_SCOPES = {USER_SCOPE: "*user_allow", GROUP_SCOPE: "*group_allow"}
+# 谁能使用机器人，同样各有黑白两份
+USE_USER, USE_GROUP = "*use_user", "*use_group"
+WHITE_SCOPES |= {USE_USER: "*use_user_allow", USE_GROUP: "*use_group_allow"}
 # 好友申请和群邀请不属于任何一个已加入的群
 CONTACT_SCOPE = "*contact"
 # 每个私聊的单独设置和群设置存在同一张表，用前缀区分

@@ -43,6 +43,9 @@ const PATHS = {
   moon: '<path d="M20 14.500A8 8 0 1 1 9.500 4a6.500 6.500 0 0 0 10.500 10.500z"/>',
   check: '<path d="m5 12.500 4.500 4.500L19 7.500"/>',
   copy: '<rect x="8.500" y="8.500" width="11.500" height="11.500" rx="2"/><path d="M15.500 8.500V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.500a2 2 0 0 0 2 2h2.500"/>',
+  wallet: '<path d="M18.500 8V6A1.500 1.500 0 0 0 17 4.500H5.500A2 2 0 0 0 3.500 6.500v11a2 2 0 0 0 2 2h13A1.500 1.500 0 0 0 20 18V9.500A1.500 1.500 0 0 0 18.500 8h-13a2 2 0 0 1-2-1.500"/><path d="M16 13.800v.1"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 4v12M7 11l5 5 5-5M4 20h16"/>',
   info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 7.800v.1"/>',
   desktop: '<rect x="3.500" y="4.500" width="17" height="11.500" rx="1.500"/><path d="M12 16v3.500M8.500 19.500h7"/>',
   phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
@@ -154,7 +157,7 @@ export function dialog({ title, body, actions, width = 440 }) {
     const overlay = h("div", { class: "overlay", onmousedown: (e) => e.target === overlay && finish(null) }, box);
     document.body.append(overlay);
     document.addEventListener("keydown", onKey, true);
-    (box.querySelector("input") || box.querySelector(".dialog-actions .btn:last-child"))?.focus();
+    (box.querySelector("input") || box.querySelector(".dialog-actions .btn:last-child"))?.focus({ preventScroll: true });
   });
 }
 

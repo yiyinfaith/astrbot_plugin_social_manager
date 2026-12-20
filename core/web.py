@@ -13,11 +13,13 @@ from astrbot.api import logger
 from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
+from .billing_web import BillingApi
 from .commands import COMMANDS
 from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError, brief
 from .schema import (
     ACCOUNT_SECTIONS,
+    BILLING_MODES,
     CHAT_COMMANDS,
     CHAT_SECTIONS,
     CONTACT_MODES,
@@ -40,6 +42,8 @@ from .store import (
     AT_PROMPT,
     CONTACT_SCOPE,
     GROUP_SCOPE,
+    USE_GROUP,
+    USE_USER,
     USER_SCOPE,
     WHITE_SCOPES,
     chat_scope,
@@ -52,8 +56,13 @@ PLATFORM_TIMEOUT = 15
 UPLOAD_TIMEOUT = 60
 REQUEST_CAPS = ("join_request", "contact_request")
 GREET_SECTIONS = ("welcome", "leave", "kick")
-# 加好友、拉机器人进群用的两份名单，各有黑名单和白名单
-ACCOUNT_LISTS = {"users": USER_SCOPE, "groups": GROUP_SCOPE}
+# 名单 -> (记录黑白切换的分区, 分区里的字段, 黑名单的范围)
+ACCOUNT_LISTS = {
+    "users": ("access", "users", USER_SCOPE),
+    "groups": ("access", "groups", GROUP_SCOPE),
+    "use_users": ("usable", "users", USE_USER),
+    "use_groups": ("usable", "groups", USE_GROUP),
+}
 
 Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 
@@ -61,6 +70,7 @@ Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 class WebApi:
     def __init__(self, app: App) -> None:
         self.app = app
+        self.billing = BillingApi(app)
 
     def register(self) -> None:
         routes: list[tuple[str, Handler, str, str]] = [
@@ -82,13 +92,19 @@ class WebApi:
             ("chat/resume", self.resume_chat, "POST", "恢复回应"),
             ("chat/delete", self.delete_chat, "POST", "删除私聊数据"),
             ("account", self.account, "POST", "申请审批、机器人动态等账号设置"),
-            ("account/blacklist", self.account_blacklist, "POST", "保存申请黑白名单"),
+            (
+                "account/blacklist",
+                self.account_blacklist,
+                "POST",
+                "保存申请名单或使用名单",
+            ),
             ("account/request", self.account_request, "POST", "处理一条申请"),
             ("account/friend/delete", self.delete_friend, "POST", "删除好友"),
             ("account/leave", self.leave, "POST", "退出群聊"),
             ("bots", self.bots, "POST", "某个平台的机器人账号"),
             ("bot", self.bot, "POST", "机器人资料与人格设置"),
             ("bot/profile", self.save_bot, "POST", "修改机器人资料"),
+            *self.billing.routes(),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -224,6 +240,7 @@ class WebApi:
             ],
             "levels": LEVELS,
             "contact_modes": CONTACT_MODES,
+            "billing_modes": BILLING_MODES,
             "placeholders": PLACEHOLDERS,
             "profile_fields": PROFILE_FIELDS,
             "settings": self._settings(),
@@ -301,6 +318,7 @@ class WebApi:
             "blacklist": [
                 {"id": uid, **info} for uid, info in store.blacklist(pid, gid).items()
             ],
+            "wallet": self.billing.wallet((pid, gid)) if gid else None,
             "curfew": store.schedule(pid, gid) if gid else None,
             "channels": channels,
             "caps": self._caps(ops, gid),
@@ -465,6 +483,7 @@ class WebApi:
                 }
                 for name in CHAT_SECTIONS
             },
+            "wallet": self.billing.wallet((pid, scope)) if uid else None,
             "exempt": bool(uid) and self.app.chat.exempt(pid, uid),
             "caps": self._caps(ops, ""),
         }
@@ -489,18 +508,17 @@ class WebApi:
 
     def _blocked(self, pid: str) -> dict[str, dict[str, Any]]:
         store = self.app.store
-        white = store.peek(pid, "", "access")
 
         def rows(scope: str) -> list[dict[str, Any]]:
             return [{"id": x, **i} for x, i in store.blacklist(pid, scope).items()]
 
         return {
             kind: {
-                "white": white[kind],
+                "white": store.peek(pid, "", section)[key],
                 "black_list": rows(scope),
                 "white_list": rows(WHITE_SCOPES[scope]),
             }
-            for kind, scope in ACCOUNT_LISTS.items()
+            for kind, (section, key, scope) in ACCOUNT_LISTS.items()
         }
 
     async def _requests(self, pid: str) -> list[dict[str, Any]]:
@@ -547,7 +565,7 @@ class WebApi:
                 }
                 for name in ACCOUNT_SECTIONS
                 # 人格资料在「bot管理」里设置，名单的切换随 blocked 返回
-                if name not in ("persona", "access")
+                if name not in ("persona", "access", "usable")
             },
             "blocked": self._blocked(pid),
             "caps": self._caps(ops, ""),
@@ -556,13 +574,13 @@ class WebApi:
     async def account_blacklist(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
         kind = str(body.get("kind") or "")
-        scope = ACCOUNT_LISTS.get(kind)
-        if scope is None:
+        if kind not in ACCOUNT_LISTS:
             raise ConfigError("未知的名单")
+        section, field, scope = ACCOUNT_LISTS[kind]
         white = body.get("white", False)
         # 先把内容都检查一遍，免得只保存了一半
         access = clean_section(
-            "access", {**self.app.store.section(pid, "", "access"), kind: white}
+            section, {**self.app.store.section(pid, "", section), field: white}
         )
         changes = []
         for key, target in (
@@ -579,7 +597,7 @@ class WebApi:
             await self.app.join.replace_blacklist(
                 None, pid, target, wanted, "页面添加", before
             )
-        await self.app.store.save_section(pid, "", "access", access)
+        await self.app.store.save_section(pid, "", section, access)
         return {"blocked": self._blocked(pid)}
 
     async def account_request(self, body: dict[str, Any]) -> dict[str, Any]:

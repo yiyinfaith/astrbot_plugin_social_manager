@@ -1,8 +1,9 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { Editor } from "./editor.js?v=1.0.4";
-import { LOGOS } from "./logos.js?v=1.0.4";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.4";
+import { renderBilling } from "./billing.js?v=1.0.5";
+import { Editor } from "./editor.js?v=1.0.5";
+import { LOGOS } from "./logos.js?v=1.0.5";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.5";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -12,6 +13,7 @@ const VIEWS = {
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
   bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
+  billing: { label: "收费管理", icon: "wallet", desc: "模型价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，用不了的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
 };
@@ -33,7 +35,8 @@ const state = {
 // 每次切换平台或群都递增，过期请求的结果直接丢弃
 let ticket = 0;
 let editor = null;
-let settingsDirty = () => false;
+// 当前页面没保存的内容的名字，没有则为空
+let unsaved = () => "";
 
 const api = (path, body = {}) => bridge.apiPost(path, body);
 const platform = () => state.meta.platforms.find((p) => p.id === state.platform);
@@ -48,7 +51,7 @@ function logo(name, size = 22) {
 
 async function canLeave() {
   if (editor && !(await editor.canLeave())) return false;
-  if (settingsDirty()) return confirm("放弃未保存的修改？", "全局设置还没有保存，离开后会丢失。", "放弃修改", true);
+  if (unsaved()) return confirm("放弃未保存的修改？", `${unsaved()}还没有保存，离开后会丢失。`, "放弃修改", true);
   return true;
 }
 
@@ -74,14 +77,14 @@ function renderNav() {
 function render() {
   ticket += 1;
   editor = null;
-  settingsDirty = () => false;
+  unsaved = () => "";
   renderNav();
   const view = VIEWS[state.view];
   $("page-title").textContent = view.label;
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), defaults: renderDefaults, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), defaults: renderDefaults, billing: renderMoney, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
 function makeEditor(root, kind, onsaved) {
@@ -426,7 +429,7 @@ const groupBench = () => ({
         small: true,
         kind: "text-danger",
         onclick: async () => {
-          if (await confirm("删除这个群的数据？", "设置、黑名单和宵禁都会删除，不能恢复。", "删除", true)) await act(g, "group/delete", "已删除", () => remove(g));
+          if (await confirm("删除这个群的数据？", "设置、黑名单和宵禁都会删除，不能恢复；余额和有效期会保留。", "删除", true)) await act(g, "group/delete", "已删除", () => remove(g));
         },
       }),
   ],
@@ -493,7 +496,7 @@ const chatBench = () => ({
         small: true,
         kind: "text-danger",
         onclick: async () => {
-          if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
+          if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；余额和有效期会保留，对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
         },
       }),
   ],
@@ -644,6 +647,22 @@ function renderDefaults() {
   return load();
 }
 
+// ---------- 收费管理 ----------
+
+function renderMoney() {
+  renderBilling({
+    root: $("view"),
+    api,
+    canLeave,
+    platforms: state.meta.platforms,
+    platform: () => state.platform,
+    platformBar,
+    watch: (check) => {
+      unsaved = check;
+    },
+  });
+}
+
 // ---------- 平台能力 ----------
 
 function renderCaps() {
@@ -705,7 +724,7 @@ function renderSettings() {
   const holder = h("div", { class: "cards" });
   const foot = h("div", { class: "card-foot" });
   const dirty = () => JSON.stringify(draft) !== JSON.stringify(state.meta.settings);
-  settingsDirty = dirty;
+  unsaved = () => (dirty() ? "全局设置" : "");
   const update = () => {
     foot.classList.toggle("dirty", dirty());
     for (const btn of foot.querySelectorAll("button")) btn.disabled = !dirty();
@@ -797,7 +816,7 @@ async function start() {
 }
 
 window.addEventListener("beforeunload", (event) => {
-  if (editor?.changed.length || settingsDirty()) event.preventDefault();
+  if (editor?.changed.length || unsaved()) event.preventDefault();
 });
 
 start();

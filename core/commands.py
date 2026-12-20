@@ -27,6 +27,8 @@ class Command:
     quote: bool = False
     # 对自己使用时不受权限限制，改由处理函数检查
     own_free: bool = False
+    # 谁都能用，私聊也不用单独放行；会话被停用时照样有效
+    open: bool = False
 
     @property
     def takes_users(self) -> bool:
@@ -518,6 +520,37 @@ COMMANDS: dict[str, Command] = {
             perm="set_bot_profile",
             bot="member",
             private=True,
+        ),
+        # 收费
+        _C(
+            "recharge",
+            "bot充值",
+            "收费",
+            "<卡密> [群号]",
+            "在群里给这个群充值；私聊给自己充值，写了群号就给那个群充值",
+            bot="member",
+            private=True,
+            open=True,
+        ),
+        _C(
+            "balance",
+            "bot余额",
+            "收费",
+            "",
+            "查看当前会话的余额和剩余天数",
+            bot="member",
+            private=True,
+            open=True,
+        ),
+        _C(
+            "bill",
+            "bot账单",
+            "收费",
+            "",
+            "查看当前会话最近的消费和充值",
+            bot="member",
+            private=True,
+            open=True,
         ),
     )
 }

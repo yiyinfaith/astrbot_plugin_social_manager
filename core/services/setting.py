@@ -11,6 +11,7 @@ from astrbot.api.message_components import Image
 from ..commands import COMMANDS, available
 from ..help_image import help_image
 from ..platforms import LABELS
+from .billing import OPEN_COMMANDS
 
 if TYPE_CHECKING:
     from ..app import App, Call
@@ -37,8 +38,12 @@ class SettingService:
         caps 为 None 表示没有对应的群平台（如 WebChat），此时列出全部指令。
         """
         active = self.app.command_names(event)
+        # 没有会话收费时，充值和余额没有意义
+        hidden = set() if self.app.billing.in_use() else set(OPEN_COMMANDS)
         groups: dict[str, list[tuple[str, str]]] = {}
         for key, command in COMMANDS.items():
+            if key in hidden:
+                continue
             if key in active and (caps is None or available(command, caps)):
                 name = f"{active[key][0]} {command.usage}".rstrip()
                 groups.setdefault(command.category, []).append((name, command.desc))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -18,8 +19,8 @@ from .core.platforms.base import OpError, is_ref
 from .core.schema import PLUGIN_NAME
 from .core.web import WebApi
 
-# 违禁消息要在「判断是否接话」之类的监听器之前拦下
-LISTENER_PRIORITY = 150
+# 拉黑、欠费和违禁的消息要赶在所有插件之前拦下
+LISTENER_PRIORITY = sys.maxsize
 
 # 工具 -> 用到的指令；当前会话一条都用不了时，不把这个工具给大模型
 TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
@@ -138,6 +139,11 @@ class SocialManagerPlugin(Star):
         if key:
             async for result in self._run(key, event):
                 yield result
+
+    @filter.on_waiting_llm_request(priority=LISTENER_PRIORITY)
+    async def check_chat_allowed(self, event: AstrMessageEvent) -> None:
+        """会话没余额、到期或不在使用范围内时不开始对话"""
+        await self.app.billing.before_chat(event)
 
     @filter.on_llm_request()
     async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:
@@ -443,6 +449,24 @@ class SocialManagerPlugin(Star):
     async def cmd_bot_status(self, event: AstrMessageEvent):
         """如 忙碌、听歌中；不写则列出能用的状态。用法：设置bot状态 [状态]"""
         async for result in self._run("bot_status", event):
+            yield result
+
+    @command("recharge")
+    async def cmd_recharge(self, event: AstrMessageEvent):
+        """在群里给这个群充值；私聊给自己充值，写了群号就给那个群充值。用法：bot充值 <卡密> [群号]"""
+        async for result in self._run("recharge", event):
+            yield result
+
+    @command("balance")
+    async def cmd_balance(self, event: AstrMessageEvent):
+        """查看当前会话的余额和剩余天数"""
+        async for result in self._run("balance", event):
+            yield result
+
+    @command("bill")
+    async def cmd_bill(self, event: AstrMessageEvent):
+        """查看当前会话最近的消费和充值"""
+        async for result in self._run("bill", event):
             yield result
 
     # ---------- 大模型工具 ----------

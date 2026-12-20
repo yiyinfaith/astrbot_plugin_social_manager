@@ -21,6 +21,10 @@ async def test_help_falls_back_to_text(bot, monkeypatch):
 
     monkeypatch.setitem(bot.app.setting.cmd_help.__globals__, "help_image", broken)
     text = await bot.say(MEMBER, "/社交帮助")
+    # 没有会话收费时不列充值和余额
+    assert all((c.name in text) != c.open for c in COMMANDS.values())
+    await bot.app.store.save_section("qq", "", "billing", {"mode": "按天"})
+    text = await bot.say(MEMBER, "/社交帮助")
     assert all(c.name in text for c in COMMANDS.values())
 
 
