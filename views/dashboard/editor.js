@@ -1,7 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.6";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6";
+import { editWallet, expiryText } from "./billing.js?v=1.0.6b";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.6b";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -22,14 +22,14 @@ const GROUP_TABS = [
   { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
   { key: "profile", label: "资料卡与相册", cards: ["profile", "album"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
-  { key: "billing", label: "价格", cards: ["wallet", "billing"] },
+  { key: "billing", label: "收费", cards: ["wallet", "billing"] },
 ];
 
 const CHAT_TABS = [
   { key: "chat", label: "私聊回应", cards: ["chat"] },
   { key: "chat_guard", label: "违禁与刷屏", cards: ["chat_guard"] },
   { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
-  { key: "billing", label: "价格", cards: ["wallet", "chat_billing"] },
+  { key: "billing", label: "收费", cards: ["wallet", "chat_billing"] },
 ];
 
 // 这些设置属于机器人账号，每个平台一份，不分群和私聊
