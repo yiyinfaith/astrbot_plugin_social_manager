@@ -2,7 +2,7 @@ name: astrbot_plugin_social_manager
 display_name: 社交管理
 desc: 多平台社交管理：禁言、踢人、撤回、公告、违禁词、宵禁、进群审核、带图片的入群欢迎和退群通知，以及好友申请与群邀请审批、好友和群列表、自动退群、抽查聊天记录、QQ 资料卡片、上传群相册、机器人资料管理、使用名单、按用量或按天的会话收费。每个群和私聊都可以单独设置。
 short_desc: 多平台群管理、好友与群邀请审批、入群欢迎与退群通知。
-version: v1.0.6
+version: v1.0.7
 author: "一吟Faith"
 logo: logo.png
 category: utility
