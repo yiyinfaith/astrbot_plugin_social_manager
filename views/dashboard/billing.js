@@ -1,7 +1,7 @@
 // 价格管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.7";
-import { GUIDE, INTRO } from "./price-guide.js?v=1.0.7";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.8";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.8";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
