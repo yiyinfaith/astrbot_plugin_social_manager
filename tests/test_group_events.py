@@ -17,6 +17,7 @@ from test_web_and_tools import post
 STORE = ("qq", GROUP)
 curfew_module = importlib.import_module(f"{PACKAGE}.core.services.curfew")
 store_module = importlib.import_module(f"{PACKAGE}.core.store")
+Ctx = importlib.import_module(f"{PACKAGE}.core.platforms.base").Ctx
 
 
 async def configure(bot, section, gid=GROUP, **values):
@@ -70,6 +71,31 @@ async def test_leave_and_kick_are_separate(bot):
     bot.app.greet._seen.clear()
     await bot.notice("group_decrease", MEMBER, sub_type="kick", operator_id=2)
     assert bot.group_texts() == ["小 明被管理踢了"]
+
+
+async def test_leave_and_kick_show_name_when_member_info_is_blank(bot):
+    """SnowLuma 查询已退群的人时返回一份空资料，不报错。"""
+    gone = {MEMBER, OTHER}
+
+    def info(params):
+        uid = str(params["user_id"])
+        if uid not in gone:
+            return bot.qq.member(uid)
+        blank = {"nickname": "", "card": "", "join_time": 0, "last_sent_time": 0}
+        return {"user_id": int(uid), "level": "0", "role": "member", **blank}
+
+    bot.qq.replies["get_group_member_info"] = info
+    await configure(bot, "leave", enabled=True, text="{nickname}走了")
+    await configure(bot, "kick", enabled=True, text="{nickname}被{operator_name}踢了")
+    await bot.notice("group_decrease", MEMBER, sub_type="leave", operator_id=3)
+    assert bot.group_texts() == ["小 明走了"]
+    await bot.notice("group_decrease", OTHER, sub_type="kick", operator_id=2)
+    assert bot.group_texts() == ["小红被管理踢了"]
+
+    ops, ctx = bot.app.ops["qq"], Ctx("qq", GROUP, GROUP, "10000")
+    assert (await ops.member(ctx, MEMBER)).role == ""
+    assert (await ops.member(ctx, ADMIN)).role == "admin"
+    assert (await ops.profile(ctx, MEMBER))[1] == {}
 
 
 async def test_leave_block_and_join_mute(bot):

@@ -357,6 +357,16 @@ class OneBotOps(BaseOps):
             title=str(row.get("title") or ""),
         )
 
+    @staticmethod
+    def _in_group(row: Any) -> bool:
+        """查询已退群的人时，有的协议端不报错，而是返回一份名字和时间全空的资料。"""
+        keys = ("nickname", "nick", "card", "join_time", "last_sent_time")
+        return (
+            isinstance(row, dict)
+            and bool(row.get("user_id"))
+            and any(row.get(key) not in (None, "", 0, "0") for key in keys)
+        )
+
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
         if not is_id(uid):
             return None
@@ -370,7 +380,7 @@ class OneBotOps(BaseOps):
             )
         except OpError:
             row = None
-        if isinstance(row, dict) and row.get("user_id"):
+        if self._in_group(row):
             return self._member(row)
         nickname, _ = await self.user_level(ctx, uid)
         return Member(uid, nickname, role="") if nickname else None
@@ -1184,7 +1194,7 @@ class OneBotOps(BaseOps):
                 pass
         return (
             stranger if isinstance(stranger, dict) else {},
-            member if isinstance(member, dict) else {},
+            member if self._in_group(member) else {},
         )
 
     async def send_image(self, ctx: Ctx, to_user: str, data: bytes) -> str:

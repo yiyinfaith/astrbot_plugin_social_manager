@@ -188,6 +188,14 @@ class KookOps(BaseOps):
         query = {"user_id": uid, "guild_id": ctx.group_id}
         try:
             row = await self._api("GET", "user/view", query)
+        except OpError:
+            # 已经退出服务器的人，不带服务器查询还能拿到名字
+            try:
+                row = await self._api("GET", "user/view", {"user_id": uid})
+            except OpError:
+                return None
+            return Member(uid, str(row.get("username") or ""), role="")
+        try:
             owner = await self._owner(ctx.group_id)
             admins = await self._admin_roles(ctx.group_id)
         except OpError:

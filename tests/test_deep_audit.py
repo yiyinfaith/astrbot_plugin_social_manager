@@ -234,6 +234,22 @@ async def test_kook_owner_without_role_access(store):  # noqa: F811
     assert (await kook.member(base.Ctx("kook", "1"), "9")).role == "owner"
 
 
+async def test_kook_name_after_leaving(store):  # noqa: F811
+    """已退出服务器的人，带服务器查询会失败，改用不带服务器的查询拿名字。"""
+    kook = make(store, "kook")
+    asked = []
+
+    async def api(method, path, params):
+        asked.append(params)
+        if "guild_id" in params:
+            raise base.OpError("不在服务器")
+        return {"id": "9", "username": "甲"}
+
+    kook._api = api
+    member = await kook.member(base.Ctx("kook", "1"), "9")
+    assert (member.name, member.role, len(asked)) == ("甲", "", 2)
+
+
 async def test_satori_member_without_user(store):  # noqa: F811
     session = Session({"guild.member.get": {"user": None, "nick": "甲"}})
     inst = {"logins": [], "token": "", "api_base_url": "http://s", "session": session}
