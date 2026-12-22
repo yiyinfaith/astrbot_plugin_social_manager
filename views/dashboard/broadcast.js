@@ -1,7 +1,7 @@
 // 群聊管理和私聊管理里的广播：填写内容、选收件人、看进度和以前的记录
 
-import { imageBox } from "./images.js?v=1.0.9";
-import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast, toggle } from "./ui.js?v=1.0.9";
+import { imageBox } from "./images.js?v=1.0.9-2";
+import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast } from "./ui.js?v=1.0.9-2";
 
 const POLL_SECONDS = 2;
 const RECORDS_SHOWN = 5;
@@ -68,7 +68,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
   const word = chat ? "人" : "群";
   const [everyone, picked] = chat ? ["friends", "picked_friends"] : ["groups", "picked_groups"];
   const scope = { platform_id: platform.id };
-  const draft = { text: "", images: [], to: everyone, bot: "", skip: true };
+  const draft = { text: "", images: [], to: everyone, bot: "" };
   const chosen = new Set();
   const compose = h("div", {}, h("section", { class: "card" }, loading()));
   const records = h("div", {});
@@ -114,9 +114,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
       extra.replaceChildren(
         ...(draft.to === picked
           ? [picker(items.filter((g) => info.bots.length < 2 || !g.bots?.length || g.bots.includes(draft.bot)), word, chosen, () => sync())]
-          : draft.to === "last"
-            ? []
-            : [row("跳过最近发过的会话", "上一次的广播还在最近几条消息里时不再发；条数在「全局设置」里改", toggle(draft.skip, (value) => (draft.skip = value), "跳过最近发过的会话"))]),
+          : []),
       );
     };
     const send = button("开始广播", {
@@ -126,7 +124,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
         const label = draft.to === picked ? `选中的 ${chosen.size} 个${word}` : options.find((x) => x.value === draft.to).label;
         if (!(await confirm("开始广播？", `会发给${label}，关闭了「接收广播」的除外。`, "发送"))) return;
         await attempt(send, async () => {
-          const { total } = await api("broadcast/send", { ...scope, bot_id: draft.bot, to: draft.to, ids: [...chosen], text: draft.text, images: draft.images, skip_recent: draft.skip });
+          const { total } = await api("broadcast/send", { ...scope, bot_id: draft.bot, to: draft.to, ids: [...chosen], text: draft.text, images: draft.images });
           toast(`开始广播，共 ${total} 个会话`);
           draft.text = "";
           draft.images = [];
@@ -205,7 +203,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
     const on = opened.has(record.id) || record.running;
     const state = record.running
       ? `正在发送 ${record.done}/${record.total}`
-      : [`成功 ${record.sent}`, record.skipped.length && `跳过 ${record.skipped.length}`, record.failed.length && `失败 ${record.failed.length}`, record.recalled && `已撤回 ${record.recalled}`, record.cancelled && "中途取消"].filter(Boolean).join("，");
+      : [`成功 ${record.sent}`, record.failed.length && `失败 ${record.failed.length}`, record.recalled && `已撤回 ${record.recalled}`, record.cancelled && "中途取消"].filter(Boolean).join("，");
     return h(
       "div",
       { class: `price-item${on ? " open" : ""}` },
@@ -255,7 +253,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
       },
     });
     const line = (label, rows) => rows.length > 0 && h("p", { class: "muted" }, `${label}：${rows.map((x) => who(x) + (x.reason ? ` ${x.reason}` : "")).join("；")}`);
-    return h("div", { class: "price-body" }, record.text && h("div", { class: "report-text" }, record.text), line("跳过", record.skipped), line("失败", record.failed), h("div", { class: "stat-tools" }, h("span", { class: "spacer" }), record.running ? cancel : recall));
+    return h("div", { class: "price-body" }, record.text && h("div", { class: "report-text" }, record.text), line("失败", record.failed), h("div", { class: "stat-tools" }, h("span", { class: "spacer" }), record.running ? cancel : recall));
   }
 
   load(true);

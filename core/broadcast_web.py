@@ -64,7 +64,7 @@ class BroadcastApi:
             job = service.job(pid, record["bot_id"])
             running = job is not None and job.record["id"] == record["id"]
             sent = record["sent"]
-            reached = [*sent, *record["skipped"], *record["failed"]]
+            reached = [*sent, *record["failed"]]
             rows.append(
                 {
                     "id": record["id"],
@@ -84,7 +84,6 @@ class BroadcastApi:
                     "recallable": sum(
                         bool(x["mid"]) and not x.get("recalled") for x in sent
                     ),
-                    "skipped": self._names(record["skipped"]),
                     "failed": self._names(record["failed"]),
                     "running": running,
                     "done": job.done if job and running else 0,
@@ -130,8 +129,7 @@ class BroadcastApi:
         if not text and not images:
             raise ConfigError("请填写内容或添加图片")
         only = None
-        picked = str(to).startswith("picked")
-        if picked:
+        if str(to).startswith("picked"):
             (kind,), ids = KINDS[to], body.get("ids")
             if not isinstance(ids, list) or not 0 < len(ids) <= TARGETS_MAX:
                 raise ConfigError(f"请选择要发送的{'群' if kind == GROUP else '人'}")
@@ -146,8 +144,6 @@ class BroadcastApi:
             KINDS[to],
             only,
             append=to == "last",
-            # 指定了收件人就是要发，不看最近有没有发过
-            force=picked or body.get("skip_recent") is False,
         )
         service.launch(ops, ctx, content, job)
         return {"total": job.total}

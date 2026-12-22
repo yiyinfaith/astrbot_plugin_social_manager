@@ -38,8 +38,6 @@ _ALIASES = {
     "all": "全部",
     "a": "全部",
 }
-# 加在指令后面表示不跳过最近收到过广播的会话
-FORCE = ("强制", "false")
 # 每个机器人账号保留最近多少轮的记录
 KEEP = 10
 # 发出广播的那个会话的消息编号要查聊天记录才知道，刚发完可能还查不到
@@ -81,15 +79,13 @@ class Job:
 
     @property
     def done(self) -> int:
-        return sum(len(self.record[k]) for k in ("sent", "skipped", "failed"))
+        return sum(len(self.record[k]) for k in ("sent", "failed"))
 
 
 def summary(record: dict[str, Any]) -> str:
     """一轮广播的结果。"""
     lost = sum(not x["mid"] for x in record["sent"])
     parts = [f"成功 {len(record['sent'])} 个"]
-    if record["skipped"]:
-        parts.append(f"跳过 {len(record['skipped'])} 个")
     if record["failed"]:
         parts.append(f"失败 {len(record['failed'])} 个")
     if lost:
@@ -189,7 +185,6 @@ class BroadcastService:
         kinds: tuple[str, ...] = (),
         only: set[str] | None = None,
         append: bool = False,
-        force: bool = False,
     ) -> Job:
         """开始一轮广播；真正的发送在 run 里。"""
         pid, bot_id = ops.platform_id, self.bot_id(ops, ctx)
@@ -204,11 +199,9 @@ class BroadcastService:
                 "source": content.quote.message_id if content.quote else "",
                 "text": brief(content.text, 200),
                 "append": append,
-                "force": force or append,
                 "created_at": int(time.time()),
                 "cancelled": False,
                 "sent": [],
-                "skipped": [],
                 "failed": [],
             }
         )
@@ -230,14 +223,12 @@ class BroadcastService:
 
     async def run(self, ops: BaseOps, ctx: Ctx, content: Content, job: Job) -> None:
         store, record = self.app.store, job.record
-        settings = store.settings()
-        recent = 0 if record["force"] else settings["broadcast_recent"]
-        previous = await self._previous(ops.platform_id, record)
+        delay = store.settings()["broadcast_delay"]
         try:
             for index, target in enumerate(job.targets):
                 if index:
                     # 间隔随机，连续发得太快容易被平台限制
-                    pause = random.uniform(0, settings["broadcast_delay"])
+                    pause = random.uniform(0, delay)
                     with suppress(TimeoutError):
                         await asyncio.wait_for(job.stopping.wait(), pause)
                         record["cancelled"] = True
@@ -245,13 +236,8 @@ class BroadcastService:
                 row = {"kind": target.kind, "id": target.id, "name": target.name}
                 try:
                     place, to_user = await self._place(ops, ctx, target)
-                    if recent and await self._still_there(
-                        ops, place, to_user, previous.get(target.key), recent
-                    ):
-                        record["skipped"].append(row)
-                    else:
-                        mid = await self._deliver(ops, place, to_user, content)
-                        record["sent"].append({**row, "mid": mid})
+                    mid = await self._deliver(ops, place, to_user, content)
+                    record["sent"].append({**row, "mid": mid})
                 except Exception as exc:
                     reason = brief(str(exc) or type(exc).__name__, 80)
                     record["failed"].append({**row, "reason": reason})
@@ -291,27 +277,6 @@ class BroadcastService:
                 break
             await asyncio.sleep(FIND_WAIT)
         return mid
-
-    async def _previous(self, pid: str, record: dict[str, Any]) -> dict[str, str]:
-        """每个会话最近一次收到的广播：Target.key -> 消息编号。"""
-        found: dict[str, str] = {}
-        for old in await self.app.store.broadcasts(pid, record["bot_id"]):
-            if old["id"] == record["id"]:
-                continue
-            for x in old["sent"]:
-                if x["mid"] and not x.get("recalled"):
-                    found.setdefault(f"{x['kind']}:{x['id']}", x["mid"])
-        return found
-
-    @staticmethod
-    async def _still_there(
-        ops: BaseOps, ctx: Ctx, to_user: str, mid: str | None, count: int
-    ) -> bool:
-        """上一次的广播还在最近几条消息里，说明之后没什么人说话，不再打扰。"""
-        if not mid:
-            return False
-        rows = await ops.latest(ctx, to_user, count)
-        return any(x["message_id"] == mid for x in rows or [])
 
     def launch(
         self, ops: BaseOps, ctx: Ctx, content: Content, job: Job, notify: Any = None
@@ -361,25 +326,20 @@ class BroadcastService:
     # ---------- 指令 ----------
 
     async def cmd_send(self, call: Call) -> str:
-        kinds, force = SCOPES["群聊"], False
-        for word in call.args.lower().split():
-            name = _ALIASES.get(word, word)
-            if name in SCOPES:
-                kinds = SCOPES[name]
-            elif word in FORCE:
-                force = True
-            elif word != "true":
-                return "广播范围应为：群聊、私聊或全部"
-        return await self._begin(call, kinds, force=force)
+        word = call.args.strip().lower() or "群聊"
+        kinds = SCOPES.get(_ALIASES.get(word, word))
+        if kinds is None:
+            return "广播范围应为：群聊、私聊或全部"
+        return await self._begin(call, kinds)
 
     async def _begin(
-        self, call: Call, kinds: tuple[str, ...] = (), **options: Any
+        self, call: Call, kinds: tuple[str, ...] = (), append: bool = False
     ) -> str:
         if call.quote is None:
             return "请引用要广播的消息"
         content = Content(call.quote.text, call.quote)
         event = call.event
-        job = await self.start(call.ops, call.ctx, content, kinds, **options)
+        job = await self.start(call.ops, call.ctx, content, kinds, append=append)
 
         async def notify(text: str) -> None:
             try:

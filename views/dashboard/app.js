@@ -1,11 +1,11 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.9";
-import { broadcastView } from "./broadcast.js?v=1.0.9";
-import { Editor } from "./editor.js?v=1.0.9";
-import { LOGOS } from "./logos.js?v=1.0.9";
-import { statsSettings } from "./stats.js?v=1.0.9";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9";
+import { renderBilling } from "./billing.js?v=1.0.9-2";
+import { broadcastView } from "./broadcast.js?v=1.0.9-2";
+import { Editor } from "./editor.js?v=1.0.9-2";
+import { LOGOS } from "./logos.js?v=1.0.9-2";
+import { statsSettings } from "./stats.js?v=1.0.9-2";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-2";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -871,7 +871,6 @@ function renderSettings() {
         "广播",
         "「广播」指令和页面上的广播都用这里的设置",
         row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
-        row("跳过最近发过的会话", "上一次的广播还在最近这么多条消息里时，不再发给这个会话；0 为不跳过", number(draft.broadcast_recent, set("broadcast_recent"), { max: 100, label: "跳过最近发过的会话", suffix: "条" })),
       ),
       section("模型与提示词", "数据统计和说说用的模型和提示词，以及聊天文字的保留时间", ...statsSettings(state.meta, draft, set)),
     );

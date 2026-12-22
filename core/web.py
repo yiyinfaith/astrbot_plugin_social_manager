@@ -898,10 +898,8 @@ class WebApi:
         count = int(number("spam_count", 2, 50, "刷屏消息条数"))
         interval = number("spam_interval", 0.1, 60, "刷屏消息间隔")
         now = self._settings()
-        for key in ("broadcast_delay", "broadcast_recent"):
-            body.setdefault(key, now[key])
+        body.setdefault("broadcast_delay", now["broadcast_delay"])
         delay = number("broadcast_delay", 0, 60, "广播间隔")
-        recent = int(number("broadcast_recent", 0, 100, "跳过广播的消息数"))
         prompt = str(body.get("at_prompt") or "").replace("\r\n", "\n").strip()
         if len(prompt) > 5000:
             raise ConfigError("@ 说明不能超过 5000 个字符")
@@ -919,7 +917,6 @@ class WebApi:
                 "spam_count": count,
                 "spam_interval": interval,
                 "broadcast_delay": delay,
-                "broadcast_recent": recent,
                 **self.stats.settings(body),
             }
         )

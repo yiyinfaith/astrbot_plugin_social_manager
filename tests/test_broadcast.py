@@ -1,4 +1,4 @@
-"""广播：转发引用的消息、跳过、追加、撤回和页面接口。"""
+"""广播：转发引用的消息、追加、撤回和页面接口。"""
 
 from __future__ import annotations
 
@@ -38,10 +38,6 @@ class Chats:
         self.rooms.setdefault(int(room), []).append(row)
         return {"message_id": self.next} if known or self.returns_id else None
 
-    def talk(self, room, times):
-        for _ in range(times):
-            self.put(room, uid=MEMBER)
-
 
 @pytest.fixture
 async def chats(bot, monkeypatch):
@@ -69,7 +65,7 @@ async def records(bot):
     return (await post(bot, "broadcast", **SCOPE))["records"]
 
 
-async def test_forward_skip_append_and_recall(bot, chats):
+async def test_forward_append_and_recall(bot, chats):
     source = bot.remember(OTHER, "通知")
     text, _ = await send(bot, "/广播", reply(source))
     assert "共 2 个会话" in text
@@ -83,15 +79,11 @@ async def test_forward_skip_append_and_recall(bot, chats):
     (record,) = await records(bot)
     assert record["recallable"] == 2 and record["text"] == "通知"
 
-    # 300 群之后聊了很多，200 群还停在上一次广播
-    chats.talk(300, 12)
-    other = bot.remember(OTHER, "再次通知")
-    await send(bot, "/广播 群聊", reply(other))
-    assert [x["id"] for x in (await records(bot))[0]["skipped"]] == ["200"]
-    await send(bot, "/广播 群聊 强制", reply(other))
+    # 上一次广播之后没有人说话的群也照发
+    await send(bot, "/广播 群聊", reply(bot.remember(OTHER, "再次通知")))
     assert (await records(bot))[0]["sent"] == 2
 
-    # 追加发给上一次的收件人，不看最近有没有发过
+    # 追加发给上一次的收件人
     await send(bot, "/追加广播", reply(bot.remember(OTHER, "补充")))
     newest = (await records(bot))[0]
     assert newest["append"] and newest["sent"] == 2
@@ -139,7 +131,8 @@ async def test_only_admins(bot, chats):
     source = bot.remember(OTHER, "通知")
     assert "权限" in (await send(bot, "/广播", reply(source), uid=MEMBER))[0]
     assert "引用" in (await send(bot, "/广播"))[0]
-    assert "范围" in (await send(bot, "/广播 所有人", reply(source)))[0]
+    for word in ("所有人", "强制"):
+        assert "范围" in (await send(bot, f"/广播 {word}", reply(source)))[0]
     assert "没有正在进行" in (await send(bot, "/取消广播"))[0]
     assert "还没有可以追加" in (await send(bot, "/追加广播", reply(source)))[0]
     assert not bot.app.broadcast._jobs

@@ -1,7 +1,7 @@
 // bot管理里的说说：发表、查看好友和自己的说说、点赞、评论和回复
 
-import { imageBox } from "./images.js?v=1.0.9";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9";
+import { imageBox } from "./images.js?v=1.0.9-2";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-2";
 
 const TEXT_MAX = 5000;
 const when = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false, dateStyle: "short", timeStyle: "short" }) : "");

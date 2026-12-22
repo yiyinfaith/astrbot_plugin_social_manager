@@ -530,7 +530,7 @@ class SocialManagerPlugin(Star):
 
     @command("broadcast")
     async def cmd_broadcast(self, event: AstrMessageEvent):
-        """引用一条消息发到所有群或好友，不写范围就是群聊。用法：广播 [群聊|私聊|全部] [强制]"""
+        """引用一条消息发到所有群或好友，不写范围就是群聊。用法：广播 [群聊|私聊|全部]"""
         async for result in self._run("broadcast", event):
             yield result
 

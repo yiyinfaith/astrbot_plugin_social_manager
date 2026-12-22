@@ -56,7 +56,6 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "spam_count": 5,
     "spam_interval": 0.5,
     "broadcast_delay": 1.1,
-    "broadcast_recent": 10,
     "stats_provider": "",
     "stats_keep_days": 7,
     **{f"stats_prompt_{key}": item[1] for key, item in PROMPTS.items()},
@@ -71,7 +70,6 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
     "spam_count": ("spam", "count"),
     "spam_interval": ("spam", "interval"),
     "broadcast_delay": ("broadcast", "delay"),
-    "broadcast_recent": ("broadcast", "recent"),
     "stats_provider": ("stats", "provider"),
     "stats_keep_days": ("stats", "keep_days"),
     **{f"stats_prompt_{key}": ("stats", f"{key}_prompt") for key in PROMPTS},
@@ -81,7 +79,6 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_count": (2, 50),
     "spam_interval": (0.1, 60),
     "broadcast_delay": (0, 60),
-    "broadcast_recent": (0, 100),
     "stats_keep_days": (1, 30),
 }
 
