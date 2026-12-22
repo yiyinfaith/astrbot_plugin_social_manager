@@ -166,6 +166,12 @@ def test_parse_responses():
         "a": None,
         "b": 1,
     }
+    script = r"""_Callback({code:0,data:[{html:'\x3Cb class=\"a\"\x3E它\'s\/b: undefined',
+        'k':"a,}",n:-1.5e3,ok:true,u:undefined,},],});"""
+    assert web.parse(script)["data"] == [
+        {"html": '<b class="a">它\'s/b: undefined', "k": "a,}", "n": -1500, "ok": True}
+        | {"u": None}
+    ]
     page = '<script>frameElement.callback({"code":-3,"message":"慢点"});</script>'
     assert web.parse(page)["message"] == "慢点"
     assert web.parse('{"code":0,"content":"undefined 的意思"}')["content"][0] == "u"

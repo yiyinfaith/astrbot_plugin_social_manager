@@ -71,6 +71,46 @@ class Login:
         return {"uin": f"o{self.uin}", "skey": self.skey, "p_skey": self.p_skey}
 
 
+_TOKEN = re.compile(
+    r'"[^"\\]*(?:\\.[^"\\]*)*"'
+    r"|'[^'\\]*(?:\\.[^'\\]*)*'"
+    r"|[A-Za-z_$][\w$]*(?:\s*:)?"
+    r"|,(?=\s*[}\]])",
+    re.S,
+)
+_ESCAPE = re.compile(r'\\x([0-9a-fA-F]{2})|\\(.)|"', re.S)
+
+
+def _escape(match: re.Match[str]) -> str:
+    if match[1]:
+        return f"\\u00{match[1]}"
+    if match[2] is None or match[2] == '"':
+        return '\\"'
+    if match[2] == "\n":
+        return ""
+    return match[0] if match[2] in "\\/bfnrtu" else match[2]
+
+
+def _token(match: re.Match[str]) -> str:
+    token = match[0]
+    if token[0] in "\"'":
+        return f'"{_ESCAPE.sub(_escape, token[1:-1])}"'
+    if token == ",":
+        return ""
+    if token.endswith(":"):
+        return f'"{token[:-1].rstrip()}":'
+    return "null" if token in ("undefined", "NaN") else token
+
+
+def _plain(text: str) -> Any:
+    return json.loads(text, strict=False)
+
+
+def _script(text: str) -> Any:
+    """把 JS 对象的写法换成 JSON 再读。"""
+    return json.loads(_TOKEN.sub(_token, text), strict=False)
+
+
 def parse(text: str) -> dict[str, Any]:
     """返回值可能是 JSON、JSONP，也可能是键名不带引号的 JS 对象。"""
     start, end = text.find("{"), text.rfind("}")
@@ -80,15 +120,14 @@ def parse(text: str) -> dict[str, Any]:
         body = found[1]
     else:
         body = text[start : end + 1]
-    try:
-        data = json.loads(body, strict=False)
-    except ValueError:
+    # json5 很慢，几百 KB 的好友动态要十几秒，只在前两种都读不了时用
+    for load in (_plain, _script, json5.loads):
         try:
-            data = json5.loads(re.sub(r"\bundefined\b", "null", body))
+            data = load(body)
         except ValueError:
-            data = None
-    if isinstance(data, dict):
-        return data
+            continue
+        if isinstance(data, dict):
+            return data
     return {"code": UNKNOWN, "message": "看不懂 QQ 空间返回的内容"}
 
 
