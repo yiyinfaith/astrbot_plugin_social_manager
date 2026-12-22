@@ -12,6 +12,29 @@ from dataclasses import dataclass
 from typing import Any
 
 from .commands import COMMANDS
+from .stats.options import (
+    AUTO,
+    CARD_THEMES,
+    DAILY,
+    DEFAULT_THEME,
+    IMAGE,
+    KEEP_NONE,
+    KEEPS,
+    LABELS,
+    MBTI,
+    MILESTONES,
+    MODULES,
+    OUTPUTS,
+    PUSH_RANGES,
+    RANDOM,
+    RATIOS,
+    REPEATS,
+    RESOLUTIONS,
+    STYLE_ORDERS,
+    THEMES,
+    WEEKLY,
+    comic_styles,
+)
 
 PLUGIN_NAME = "astrbot_plugin_social_manager"
 
@@ -187,6 +210,53 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "name": _t("", "默认相册", 60),
         "show_title": _b(True, "显示等级和头衔"),
     },
+    "stats": {
+        "enabled": _b(True, "统计发言"),
+        "theme": Field("choice", CARD_THEMES[0], "图片样式", options=CARD_THEMES),
+        "limit": _i(20, 1, 100, "显示人数"),
+        "trend": _b(True, "显示变化"),
+        "trend_days": _i(7, 2, 30, "总榜趋势的天数"),
+        "titles": _b(False, "AI 头衔"),
+        "milestone": _b(False, "发言里程碑"),
+        "milestones": Field("numbers", MILESTONES, "里程碑", 1, 10**8, limit=50),
+        "reactions": _b(False, "表情回应计入发言"),
+        "ignore": _w("不统计的人"),
+        "pushes": Field("pushes", [], "定时推送", limit=20),
+    },
+    "report": {
+        "enabled": _b(True, "群分析"),
+        "days": _i(1, 1, 7, "分析天数"),
+        "min_messages": _i(100, 1, 5000, "最少消息数"),
+        "max_messages": _i(1000, 50, 5000, "最多分析的消息数"),
+        "modules": Field("picks", list(MODULES), "报告内容", options=MODULES),
+        "topics": _i(5, 1, 15, "话题数量"),
+        "titles": _i(8, 1, 20, "称号数量"),
+        "quotes": _i(5, 1, 15, "金句数量"),
+        "auto": _b(False, "定时发送"),
+        "times": Field("clocks", ["23:00"], "发送时间", limit=12),
+        "incremental": _b(False, "分批分析"),
+        "batch": _i(300, 50, 2000, "每批消息数"),
+        "output": Field("choice", IMAGE, "报告形式", options=OUTPUTS),
+        "theme": Field("choice", DEFAULT_THEME, "图片主题", options=tuple(THEMES)),
+        "label": Field("choice", MBTI, "性格标签", options=LABELS),
+        "hide_names": _b(False, "隐藏昵称"),
+        "persona": _t("", "分析人格", 200),
+        "caption": _t("", "附带文字", 500),
+        "keep": Field("choice", KEEP_NONE, "另存图片", options=KEEPS),
+        "keep_name": _t("", "相册或文件夹", 60),
+    },
+    "comic": {
+        "auto": _b(False, "定时报告后画漫画"),
+        "styles": Field("picks", ["classic"], "画风", options=tuple(comic_styles())),
+        "order": Field("choice", RANDOM, "多种画风时", options=STYLE_ORDERS),
+        "model": _t("", "AIGen 模型", 200),
+        "ratio": Field("choice", AUTO, "画面比例", options=RATIOS),
+        "resolution": Field("choice", AUTO, "清晰度", options=RESOLUTIONS),
+        "persona": _t("", "主角人格", 200),
+        "images": Field("images", [], "主角参考图"),
+        "keep": Field("choice", KEEP_NONE, "另存图片", options=KEEPS),
+        "keep_name": _t("", "相册或文件夹", 60),
+    },
     "perms": {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
@@ -270,6 +340,8 @@ ACCOUNT_SECTIONS = (
     "persona",
 )
 CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms", "chat_billing")
+# 在「数据统计」页面设置，和群的其他设置分开
+STATS_SECTIONS = ("stats", "report", "comic")
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
 )
@@ -283,6 +355,9 @@ SECTION_LABELS = {
     "vote": "禁言",
     "profile": "资料卡片",
     "album": "群相册",
+    "stats": "发言统计",
+    "report": "群分析",
+    "comic": "群漫画",
     "perms": "指令权限",
     "billing": "收费",
     "chat": "私聊回应",
@@ -335,6 +410,10 @@ PERMS: dict[str, tuple[str, str]] = {
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
     "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
+    "speech_rank": ("发言榜 / 查看发言 / 发言里程碑", "成员"),
+    "clear_speech_rank": ("清除发言榜", "超管"),
+    "group_report": ("群分析", "管理员"),
+    "group_comic": ("群漫画", "管理员"),
 }
 
 PLACEHOLDERS = (
@@ -455,6 +534,24 @@ def clean_value(field: Field, value: Any) -> Any:
         if not match or int(match[1]) > 23 or int(match[2]) > 59:
             raise ConfigError(f"{field.label}应为 24 小时制，如 23:00")
         return f"{int(match[1]):02d}:{match[2]}"
+    if kind == "clocks":
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{field.label}应为列表")
+        one = Field("clock", "", field.label)
+        times = sorted({clean_value(one, x) for x in value})
+        if len(times) > field.limit:
+            raise ConfigError(f"{field.label}最多 {field.limit} 个")
+        return times
+    if kind == "numbers":
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{field.label}应为列表")
+        one = Field("int", 0, field.label, field.low, field.high)
+        numbers = sorted({clean_value(one, x) for x in value})
+        if len(numbers) > field.limit:
+            raise ConfigError(f"{field.label}最多 {field.limit} 个")
+        return numbers
+    if kind == "pushes":
+        return _clean_pushes(field, value)
     if kind == "picks":
         if not isinstance(value, (list, tuple)):
             raise ConfigError(f"{field.label}应为列表")
@@ -505,6 +602,35 @@ def clean_value(field: Field, value: Any) -> Any:
     raise ConfigError("未知的字段类型")
 
 
+def _clean_pushes(field: Field, value: Any) -> list[dict[str, Any]]:
+    """定时推送的发言榜：[{"time", "every", "day", "range"}]。"""
+    if not isinstance(value, (list, tuple)):
+        raise ConfigError(f"{field.label}应为列表")
+    clock = Field("clock", "", "推送时间")
+    result: list[dict[str, Any]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ConfigError(f"{field.label}格式错误")
+        every = item.get("every", DAILY)
+        if every not in REPEATS:
+            raise ConfigError("推送周期的选项无效")
+        if item.get("range") not in PUSH_RANGES:
+            raise ConfigError("推送的时间段无效")
+        high = {DAILY: 1, WEEKLY: 7}.get(every, 31)
+        day = item.get("day", 1) if every != DAILY else 1
+        row = {
+            "time": clean_value(clock, item.get("time")),
+            "every": every,
+            "day": clean_value(Field("int", 1, "推送日期", 1, high), day),
+            "range": item["range"],
+        }
+        if row not in result:
+            result.append(row)
+    if len(result) > field.limit:
+        raise ConfigError(f"{field.label}最多 {field.limit} 条")
+    return result
+
+
 def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any]:
     """清洗一个分区；缺少的字段补默认值。
 
@@ -527,6 +653,15 @@ def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any
                 raise
     if strict and result.get("quiet") and result["start"] == result["end"]:
         raise ConfigError("勿扰时段的开始时间和结束时间不能相同")
+    if strict and section == "report":
+        if result["auto"] and not result["times"]:
+            raise ConfigError("请至少填写一个发送时间")
+        if not result["modules"]:
+            raise ConfigError("报告内容至少选一项")
+        if result["min_messages"] > result["max_messages"]:
+            raise ConfigError("最少消息数不能大于最多分析的消息数")
+    if strict and section == "comic" and not result["styles"]:
+        raise ConfigError("画风至少选一种")
     return result
 
 

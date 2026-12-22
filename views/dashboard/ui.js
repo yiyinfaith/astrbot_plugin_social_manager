@@ -50,6 +50,9 @@ const PATHS = {
   desktop: '<rect x="3.500" y="4.500" width="17" height="11.500" rx="1.500"/><path d="M12 16v3.500M8.500 19.500h7"/>',
   phone: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
   tablet: '<rect x="4.500" y="3" width="15" height="18" rx="2"/><path d="M11 18h2"/>',
+  chart: '<path d="M4 20h16M7 16.500v-5M12 16.500V6M17 16.500v-8"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.200 2"/>',
+  image: '<rect x="3.500" y="5" width="17" height="14" rx="2"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4 17 5-4 3.500 2.500L16 12l4.500 4"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
 };
 

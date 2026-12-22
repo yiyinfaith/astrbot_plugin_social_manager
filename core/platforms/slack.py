@@ -10,6 +10,7 @@ from slack_sdk.errors import SlackApiError
 
 from .. import clock
 from .base import (
+    MAX_AVATAR,
     PLATFORM_CAPS,
     BaseOps,
     Ctx,
@@ -17,7 +18,9 @@ from .base import (
     Member,
     OpError,
     Quote,
+    Record,
     brief,
+    download,
     to_int,
 )
 
@@ -183,6 +186,44 @@ class SlackOps(BaseOps):
             for m in data.get("messages") or []
             if m.get("ts")
         ]
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        result: list[Record] = []
+        cursor = None
+        try:
+            while len(result) < limit:
+                data = await self._call(
+                    "conversations_history",
+                    channel=ctx.group_id,
+                    oldest=str(since),
+                    limit=200,
+                    cursor=cursor,
+                )
+                result += [
+                    Record(
+                        str(m["user"]),
+                        "",
+                        to_int(str(m.get("ts") or "0").split(".")[0]),
+                        _MENTION.sub(r"@[\1]", str(m.get("text") or "")),
+                        0,
+                        str(m.get("ts") or ""),
+                    )
+                    for m in data.get("messages") or []
+                    if m.get("user") and not m.get("bot_id") and not m.get("subtype")
+                ]
+                cursor = (data.get("response_metadata") or {}).get("next_cursor")
+                if not cursor:
+                    break
+        except OpError:
+            if not result:
+                return None
+        return result[:limit][::-1]
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        user = (await self._call("users_info", user=uid))["user"]
+        profile = user.get("profile") or {}
+        url = profile.get("image_192" if size <= 192 else "image_512") or ""
+        return await download(url, MAX_AVATAR) if url else b""
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         await self._call(

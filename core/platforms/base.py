@@ -12,6 +12,7 @@ import contextvars
 import ipaddress
 import re
 import socket
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,10 +22,12 @@ from urllib.parse import urlsplit
 import aiohttp
 from astrbot.api import logger
 from astrbot.api.event import MessageChain
-from astrbot.api.message_components import At, Image, Plain, Reply
+from astrbot.api.message_components import At, Face, File, Image, Plain, Reply
 from astrbot.core.platform.astr_message_event import MessageSesion
 from astrbot.core.platform.message_type import MessageType
 from yarl import URL
+
+from ..stats.store import Message as Record
 
 # 能力键 -> 名称（能力表页面按这个顺序展示）
 CAPS: dict[str, str] = {
@@ -170,6 +173,7 @@ PLATFORM_CAPS: dict[str, frozenset[str]] = {
 PLATFORM_CAPS["qq_official_webhook"] = PLATFORM_CAPS["qq_official"]
 
 MAX_DOWNLOAD = 100 * 1024 * 1024
+MAX_AVATAR = 10 * 1024 * 1024
 _FAKE_IP = ipaddress.ip_network("198.18.0.0/15")
 
 
@@ -317,6 +321,33 @@ class BaseOps:
 
     def message_id(self, event: Any) -> str:
         return str(event.message_obj.message_id or "")
+
+    def record(self, event: Any) -> Record | None:
+        """把群消息整理成统计用的记录；@ 写成 @[用户ID]。不是聊天消息时返回 None。"""
+        text, emoji, reply = [], 0, ""
+        chain = event.get_messages()
+        for seg in chain:
+            if isinstance(seg, Plain):
+                text.append(self.strip_mentions(seg.text))
+            elif isinstance(seg, At):
+                text.append(f"@[{seg.qq}] " if str(seg.qq) != "all" else "@全体成员 ")
+            elif isinstance(seg, Face):
+                emoji += 1
+            elif isinstance(seg, File):
+                text.append(f"[文件: {seg.name or ''}]")
+            elif isinstance(seg, Reply):
+                reply = str(seg.id or "")
+        uid = str(event.get_sender_id() or "")
+        if not chain or not uid:
+            return None
+        name = str(event.get_sender_name() or "")
+        body = "".join(text).strip()
+        mid = self.message_id(event)
+        return Record(uid, name, int(time.time()), body, emoji, mid, reply)
+
+    def reaction(self, event: Any) -> bool:
+        """是不是有人给消息加了表情回应。"""
+        return False
 
     async def observe(self, event: Any) -> None:
         """每条群消息都会调用，用来积累平台接口查不到的信息。"""
@@ -486,6 +517,13 @@ class BaseOps:
         """最近消息 [(message_id, user_id)]，新的在前；None 表示平台没有接口。"""
         return None
 
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        """这个时间之后的聊天记录，旧的在前，超过 limit 只取最近的。
+
+        没有昵称的留空。None 表示平台没有接口。
+        """
+        return None
+
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         raise Unsupported("精华消息")
 
@@ -606,6 +644,11 @@ class BaseOps:
     def avatar(self, uid: str, size: int = 100) -> str:
         """能直接由账号得出的头像链接。"""
         return ""
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        """头像图片，边长不小于 size；没有时为空。"""
+        url = self.avatar(uid, 100 if size <= 100 else 640)
+        return await download(url, MAX_AVATAR) if url else b""
 
     async def delete_friend(self, ctx: Ctx, uid: str) -> None:
         raise Unsupported("删除好友")

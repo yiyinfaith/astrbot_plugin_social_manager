@@ -71,5 +71,140 @@
         "hint": "相邻两条消息的间隔小于这个值时计入刷屏，0.1～60 秒"
       }
     }
+  },
+  "stats": {
+    "description": "数据统计",
+    "type": "object",
+    "hint": "群分析、AI 头衔和漫画分镜用的对话模型，以及聊天文字的保留时间。也可以在插件页面的「数据统计 → 模型与提示词」里改；各群的开关和样式只能在插件页面设置。",
+    "items": {
+      "provider": {
+        "description": "默认模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则跟随会话的模型；调用失败时会换会话的备用模型再试一次"
+      },
+      "provider_topics": {
+        "description": "话题的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "provider_titles": {
+        "description": "群友称号的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "provider_quotes": {
+        "description": "金句的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "provider_quality": {
+        "description": "聊天锐评的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "provider_rank_titles": {
+        "description": "发言榜头衔的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "provider_comic": {
+        "description": "漫画分镜的模型",
+        "type": "string",
+        "_special": "select_provider",
+        "default": "",
+        "hint": "留空则用默认模型"
+      },
+      "parallel": {
+        "description": "同时调用",
+        "type": "int",
+        "default": 2,
+        "hint": "同时最多向大模型发几个请求，1～8；提示请求太频繁时调小"
+      },
+      "keep_days": {
+        "description": "聊天文字保留天数",
+        "type": "int",
+        "default": 7,
+        "hint": "1～30 天，超过后自动删除，不能少于要分析的天数；只有需要分析的群才保存聊天文字"
+      },
+      "overseas": {
+        "description": "文转图服务在海外",
+        "type": "bool",
+        "default": false,
+        "hint": "图片里的字体和装饰改用海外地址加载；图片字体不对或生成很慢时再试"
+      }
+    }
+  },
+  "stats_prompts": {
+    "description": "数据统计的提示词",
+    "type": "object",
+    "hint": "留空则用内置的提示词；内置内容可以在插件页面的「数据统计 → 模型与提示词」里查看。",
+    "items": {
+      "topics": {
+        "description": "话题",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${messages} 聊天记录，${count} 数量上限",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      },
+      "titles": {
+        "description": "群友称号",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${users} 群友的发言数据",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      },
+      "quotes": {
+        "description": "金句",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${messages} 聊天记录，${count} 数量上限",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      },
+      "quality": {
+        "description": "聊天锐评",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${messages} 聊天记录",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      },
+      "summary": {
+        "description": "汇总锐评",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${reviews} 各时段的点评",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      },
+      "rank_titles": {
+        "description": "发言榜头衔",
+        "type": "text",
+        "default": "",
+        "hint": "占位符：${users} 群友的发言数据",
+        "editor_mode": true,
+        "editor_language": "markdown",
+        "editor_theme": "vs-light"
+      }
+    }
   }
 }

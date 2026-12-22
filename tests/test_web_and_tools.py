@@ -73,6 +73,9 @@ async def test_bootstrap_groups_and_detail(bot):
         "access",
         "inspect",
         "usable",
+        "stats",
+        "report",
+        "comic",
         "refuse",
         "persona",
         "chat",
@@ -181,13 +184,14 @@ async def test_settings(bot):
         "spam_count": 8,
         "spam_interval": 1.5,
     }
-    assert (await post(bot, "settings", **body))["settings"] == body
+    saved = (await post(bot, "settings", **body))["settings"]
+    assert {key: saved[key] for key in body} == body
     bad = {**body, "spam_count": 1}
     assert (await post(bot, "settings", **bad))["status"] == "error"
     # 重新打开数据库后设置还在
     await bot.app.store.close()
     await bot.app.store.open()
-    assert bot.app.store.settings() == body
+    assert bot.app.store.settings() == saved
 
 
 async def test_reset_all_groups(bot):

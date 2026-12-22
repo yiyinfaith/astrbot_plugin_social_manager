@@ -18,13 +18,16 @@ from lark_oapi.core.enum import AccessTokenType, HttpMethod
 
 from .. import clock
 from .base import (
+    MAX_AVATAR,
     PLATFORM_CAPS,
     BaseOps,
     Ctx,
     GroupEvent,
     Member,
     OpError,
+    Record,
     brief,
+    download,
     read_media,
     to_int,
 )
@@ -67,11 +70,12 @@ class LarkOps(BaseOps):
         path: str,
         query: dict[str, Any] | None = None,
         body: dict[str, Any] | None = None,
+        service: str = "im/v1",
     ) -> dict[str, Any]:
         request = (
             lark.BaseRequest.builder()
             .http_method(HttpMethod[method])
-            .uri(f"/open-apis/im/v1/{path}")
+            .uri(f"/open-apis/{service}/{path}")
             .token_types({AccessTokenType.TENANT})
             .queries([(k, str(v)) for k, v in (query or {}).items() if v])
             .body(body)
@@ -290,6 +294,67 @@ class LarkOps(BaseOps):
                 uid = self.bot_id(ctx) if uid and uid == mine else uid
                 result.append((str(row["message_id"]), uid))
         return result[:limit]
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        query = {
+            "container_id_type": "chat",
+            "container_id": ctx.group_id,
+            "start_time": since,
+            "sort_type": "ByCreateTimeDesc",
+            "page_size": 50,
+        }
+        try:
+            rows = await self._pages("messages", query, limit)
+        except OpError:
+            return None
+        result = []
+        for row in rows[:limit]:
+            sender = row.get("sender") or {}
+            if sender.get("sender_type") != "user" or row.get("deleted"):
+                continue
+            result.append(
+                Record(
+                    str(sender.get("id") or ""),
+                    "",
+                    to_int(row.get("create_time")) // 1000,
+                    self._content(row),
+                    int(row.get("msg_type") == "sticker"),
+                    str(row["message_id"]),
+                    str(row.get("parent_id") or ""),
+                )
+            )
+        return result[::-1]
+
+    @staticmethod
+    def _content(row: dict[str, Any]) -> str:
+        """消息正文；富文本把各段的文字接起来。"""
+        try:
+            content = json.loads((row.get("body") or {}).get("content") or "{}")
+        except ValueError:
+            return ""
+        if not isinstance(content, dict):
+            return ""
+        text = str(content.get("text") or content.get("title") or "")
+        for line in content.get("content") or []:
+            parts = [x for x in line if isinstance(x, dict)]
+            text += "\n" + "".join(
+                f"@[{x['user_id']}]" if x.get("user_id") else str(x.get("text") or "")
+                for x in parts
+            )
+        for user in row.get("mentions") or []:
+            text = text.replace(str(user.get("key") or "@"), f"@[{user.get('id')}]")
+        return text.strip()
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        """需要应用开通读取通讯录的权限。"""
+        if not uid.startswith("ou_"):
+            return b""
+        data = await self._api(
+            "GET", f"users/{uid}", {"user_id_type": "open_id"}, service="contact/v3"
+        )
+        avatar = (data.get("user") or {}).get("avatar") or {}
+        url = avatar.get("avatar_240" if size <= 240 else "avatar_640") or ""
+        return await download(url, MAX_AVATAR) if url else b""
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         if enable:

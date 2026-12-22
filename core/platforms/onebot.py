@@ -11,6 +11,7 @@ import base64
 import html
 import re
 import time
+from collections.abc import AsyncGenerator, Iterator
 from typing import Any
 
 from aiocqhttp import ActionFailed
@@ -29,6 +30,7 @@ from .base import (
     GroupEvent,
     Member,
     OpError,
+    Record,
     Unreachable,
     Unsupported,
     brief,
@@ -99,6 +101,24 @@ STATUSES: dict[str, tuple[int, int]] = {
 # 带文字的自定义状态
 CUSTOM_STATUS = 2000
 BATTERY_STATUS = 1000
+
+
+def _segments(message: Any) -> Iterator[tuple[str, dict[str, Any]]]:
+    """消息段 (类型, 内容)；也认老协议端用的 CQ 码字符串。"""
+    if not isinstance(message, str):
+        for seg in message or []:
+            if isinstance(seg, dict):
+                data = seg.get("data")
+                yield str(seg.get("type")), data if isinstance(data, dict) else {}
+        return
+    for part in re.split(r"(\[CQ:[^\]]*\])", message):
+        if not part.startswith("[CQ:"):
+            if part:
+                yield "text", {"text": html.unescape(part)}
+            continue
+        kind, *params = part[4:-1].split(",")
+        pairs = (x.partition("=") for x in params)
+        yield kind, {key: html.unescape(value) for key, _, value in pairs}
 
 
 def _items(data: Any, *keys: str) -> list[dict]:
@@ -478,11 +498,11 @@ class OneBotOps(BaseOps):
             raise OpError("无效的消息 ID")
         await self.call(ctx, "delete_msg", message_id=int(message_id))
 
-    async def history(self, ctx: Ctx, limit: int) -> list[tuple[str, str]] | None:
-        result: list[tuple[str, str]] = []
+    async def _history(self, ctx: Ctx, limit: int) -> AsyncGenerator[list[dict], None]:
+        """一页一页往前读群消息，每页新的在前；第一页就读不到时抛 OpError。"""
         seen: set[str] = set()
         cursor = 0
-        while len(result) < limit:
+        while len(seen) < limit:
             # 各协议端翻页参数名不同：NapCat 用 message_seq/reverseOrder，
             # SnowLuma 用 message_id/reverse_order，都传上各取所需
             params: dict[str, Any] = {"count": min(200, limit)}
@@ -498,24 +518,97 @@ class OneBotOps(BaseOps):
                     ctx, "get_group_msg_history", group_id=self._gid(ctx), **params
                 )
             except OpError:
-                if result:
+                if seen:
                     break
-                return None
+                raise
             rows = _items(data, "messages")
             if rows and to_int(rows[0].get("time")) <= to_int(rows[-1].get("time")):
                 rows.reverse()
             fresh = [r for r in rows if str(r.get("message_id")) not in seen]
             if not fresh:
                 break
-            for row in fresh:
-                mid = str(row.get("message_id"))
-                seen.add(mid)
-                uid = row.get("user_id") or (row.get("sender") or {}).get("user_id")
-                result.append((mid, str(uid or "")))
+            seen.update(str(row.get("message_id")) for row in fresh)
+            yield fresh
             cursor = to_int(fresh[-1].get("message_id"))
             if not cursor:
                 break
+
+    async def history(self, ctx: Ctx, limit: int) -> list[tuple[str, str]] | None:
+        result: list[tuple[str, str]] = []
+        try:
+            async for rows in self._history(ctx, limit):
+                for row in rows:
+                    uid = row.get("user_id") or (row.get("sender") or {}).get("user_id")
+                    result.append((str(row.get("message_id")), str(uid or "")))
+        except OpError:
+            return None
         return result[:limit]
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        result: list[Record] = []
+        mine = set(self.own_ids())
+        try:
+            async for rows in self._history(ctx, limit):
+                found = [x for row in rows if (x := self._record(row))]
+                result += [x for x in found if x.at > since and x.user_id not in mine]
+                if found and found[-1].at <= since:
+                    break
+        except OpError:
+            return None
+        return result[:limit][::-1]
+
+    # ---------- 聊天内容 ----------
+
+    def record(self, event: Any) -> Record | None:
+        raw = getattr(event.message_obj, "raw_message", None)
+        if not isinstance(raw, dict):
+            return super().record(event)
+        if raw.get("post_type") not in (None, "message"):
+            return None
+        return self._record(raw)
+
+    @staticmethod
+    def _record(row: dict[str, Any]) -> Record | None:
+        """收到的和从历史里读到的消息，整理出来的结果相同。"""
+        sender = row.get("sender") or {}
+        uid = str(row.get("user_id") or sender.get("user_id") or "")
+        message = row.get("message")
+        if not is_id(uid) or uid == "0" or not message:
+            return None
+        text: list[str] = []
+        emoji, reply = 0, ""
+        for kind, data in _segments(message):
+            if kind == "text":
+                text.append(str(data.get("text") or ""))
+            elif kind == "at":
+                qq = str(data.get("qq") or "")
+                text.append("@全体成员 " if qq == "all" else f"@[{qq}] ")
+            elif kind == "file":
+                text.append(f"[文件: {data.get('name') or data.get('file') or ''}]")
+            elif kind == "reply":
+                reply = str(data.get("id") or "")
+            elif kind in ("face", "mface", "dice", "rps"):
+                emoji += 1
+            elif kind == "image":
+                sub = str(data.get("sub_type") or data.get("subType") or "0")
+                emoji += sub not in ("0", "") or "表情" in str(data.get("summary"))
+        return Record(
+            uid,
+            str(sender.get("card") or sender.get("nickname") or ""),
+            to_int(row.get("time")) or int(time.time()),
+            "".join(text).strip(),
+            emoji,
+            str(row.get("message_id") or ""),
+            reply,
+        )
+
+    def reaction(self, event: Any) -> bool:
+        raw = getattr(event.message_obj, "raw_message", None)
+        return (
+            isinstance(raw, dict)
+            and raw.get("notice_type") == "group_msg_emoji_like"
+            and raw.get("is_add", True) is not False
+        )
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         if not re.fullmatch(r"-?\d+", message_id):

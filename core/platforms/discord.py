@@ -21,6 +21,7 @@ from .base import (
     Member,
     OpError,
     Quote,
+    Record,
     brief,
     is_id,
     read_media,
@@ -366,6 +367,41 @@ class DiscordOps(BaseOps):
             ]
         except (discord.HTTPException, *_OFFLINE):
             return None
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        guild = self._guild(ctx.group_id)
+        after = dt.datetime.fromtimestamp(since, dt.UTC)
+        result: list[Record] = []
+        for channel in guild.text_channels:
+            perms = channel.permissions_for(guild.me)
+            last = channel.last_message_id
+            if not perms.read_message_history or not perms.read_messages:
+                continue
+            if not last or discord.utils.snowflake_time(last) < after:
+                continue
+            try:
+                async for m in channel.history(
+                    limit=limit, after=after, oldest_first=False
+                ):
+                    if not m.author.bot:
+                        result.append(
+                            Record(
+                                str(m.author.id),
+                                m.author.display_name,
+                                int(m.created_at.timestamp()),
+                                re.sub(r"<@!?(\d+)>", r"@[\1]", m.content),
+                                len(m.stickers),
+                                str(m.id),
+                            )
+                        )
+            except (discord.HTTPException, *_OFFLINE):
+                continue
+        return sorted(result, key=lambda x: x.at)[-limit:]
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        member = await self._member(ctx.group_id, uid)
+        asset = member.display_avatar.with_size(128 if size <= 128 else 512)
+        return await self._call(asset.read())
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         message = self._partial(ctx, message_id)

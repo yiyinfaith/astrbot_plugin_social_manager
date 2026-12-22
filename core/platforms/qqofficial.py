@@ -5,7 +5,16 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .base import PLATFORM_CAPS, BaseOps, Ctx, Member, OpError, brief
+from .base import (
+    MAX_AVATAR,
+    PLATFORM_CAPS,
+    BaseOps,
+    Ctx,
+    Member,
+    OpError,
+    brief,
+    download,
+)
 
 _CAPS = PLATFORM_CAPS["qq_official"]
 _MENTION = re.compile(r"<@!?(\w+)>")
@@ -47,6 +56,15 @@ class QQOfficialOps(BaseOps):
 
     def strip_mentions(self, text: str) -> str:
         return _MENTION.sub(" ", text)
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        if self._is_guild(ctx):
+            row = await self._call(self.api.get_guild_member(ctx.group_id, uid))
+            url = str((row.get("user") or {}).get("avatar") or "")
+        else:
+            side = 100 if size <= 100 else 640
+            url = f"https://q.qlogo.cn/qqapp/{self.inst.appid}/{uid}/{side}"
+        return await download(url, MAX_AVATAR) if url else b""
 
     async def member(self, ctx: Ctx, uid: str) -> Member | None:
         if not self._is_guild(ctx):

@@ -31,6 +31,7 @@ from .schema import (
     PROFILE_FIELDS,
     SECTION_LABELS,
     SECTIONS,
+    STATS_SECTIONS,
     ConfigError,
     clean_image,
     clean_section,
@@ -38,9 +39,11 @@ from .schema import (
     default_section,
     section_images,
 )
+from .stats_web import StatsApi
 from .store import (
     AT_PROMPT,
     CONTACT_SCOPE,
+    COPIED,
     GROUP_SCOPE,
     USE_GROUP,
     USE_USER,
@@ -54,6 +57,8 @@ if TYPE_CHECKING:
 
 PLATFORM_TIMEOUT = 15
 UPLOAD_TIMEOUT = 60
+# 「群聊管理」里的分区；统计、分析和漫画在「数据统计」页面设置
+BASIC_SECTIONS = tuple(x for x in GROUP_SECTIONS if x not in STATS_SECTIONS)
 REQUEST_CAPS = ("join_request", "contact_request")
 GREET_SECTIONS = ("welcome", "leave", "kick")
 # 名单 -> (记录黑白切换的分区, 分区里的字段, 黑名单的范围)
@@ -71,6 +76,7 @@ class WebApi:
     def __init__(self, app: App) -> None:
         self.app = app
         self.billing = BillingApi(app)
+        self.stats = StatsApi(app, self._scope, self._caps, self.groups)
 
     def register(self) -> None:
         routes: list[tuple[str, Handler, str, str]] = [
@@ -105,6 +111,7 @@ class WebApi:
             ("bot", self.bot, "POST", "机器人资料与人格设置"),
             ("bot/profile", self.save_bot, "POST", "修改机器人资料"),
             *self.billing.routes(),
+            *self.stats.routes(),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -243,6 +250,7 @@ class WebApi:
             "billing_modes": BILLING_MODES,
             "placeholders": PLACEHOLDERS,
             "profile_fields": PROFILE_FIELDS,
+            "stats": self.stats.meta(),
             "settings": self._settings(),
         }
 
@@ -281,7 +289,7 @@ class WebApi:
                     "member_count": row.get("member_count"),
                     "joined": row["joined"],
                     "bots": row.get("self_ids") or [],
-                    "own": sorted(store.own_sections(pid, gid)),
+                    "own": sorted(store.own_sections(pid, gid) & set(BASIC_SECTIONS)),
                     "curfew": gid in curfews,
                 }
             )
@@ -313,7 +321,7 @@ class WebApi:
                     "config": store.section(pid, gid, name),
                     "default": store.section(pid, "", name) if gid else None,
                 }
-                for name in GROUP_SECTIONS
+                for name in BASIC_SECTIONS
             },
             "blacklist": [
                 {"id": uid, **info} for uid, info in store.blacklist(pid, gid).items()
@@ -350,11 +358,18 @@ class WebApi:
                 raise ConfigError("有图片文件已经不存在，请移除后重新上传")
 
     async def reset(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, scope, _ = self._config_scope(body)
+        pid, scope, allowed = self._config_scope(body)
         if not scope:
             raise ConfigError("请先选择一个群或私聊")
-        await self.app.store.drop_section(pid, scope, None)
+        for section in self._part(body, allowed):
+            await self.app.store.drop_section(pid, scope, section)
         return {"ok": True}
+
+    @staticmethod
+    def _part(body: dict[str, Any], sections: tuple[str, ...]) -> list[str]:
+        """这个页面管的分区：「数据统计」和其他设置互不影响。"""
+        stats = bool(body.get("stats"))
+        return [x for x in sections if (x in STATS_SECTIONS) == stats]
 
     async def delete(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, gid, ops = self._scope(body)
@@ -368,6 +383,7 @@ class WebApi:
                 # 机器人多半已经不在群里，解除不了也要允许删除
                 logger.info("[社交] 删除群 %s 时解除宵禁失败：%s", gid, exc)
         await self.app.store.forget_group(pid, gid)
+        await self.app.stats.store.forget_group(pid, gid)
         return {"ok": True}
 
     async def reset_all(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -375,7 +391,9 @@ class WebApi:
         kind = body.get("kind")
         if kind not in ("group", "chat"):
             raise ConfigError("未知的配置范围")
-        await self.app.store.drop_all(pid, chats=kind == "chat")
+        chats = kind == "chat"
+        sections = self._part(body, CHAT_SECTIONS if chats else GROUP_SECTIONS)
+        await self.app.store.drop_all(pid, sections, chats)
         return {"ok": True}
 
     async def copy(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -383,7 +401,8 @@ class WebApi:
         source = str(body.get("source") or "")
         if source == pid or source not in {p["id"] for p in self._platforms()}:
             raise ConfigError("请选择另一个平台")
-        await self.app.store.copy_defaults(source, pid)
+        sections = self._part(body, COPIED)
+        await self.app.store.copy_defaults(source, pid, sections)
         return {"ok": True}
 
     async def blacklist(self, body: dict[str, Any]) -> dict[str, Any]:

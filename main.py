@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import AsyncGenerator
 from pathlib import Path
@@ -63,6 +64,7 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     ),
     "get_qq_profile": ("profile",),
     "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
+    "group_statistics": ("rank", "rank_me", "report", "comic"),
 }
 
 
@@ -486,6 +488,42 @@ class SocialManagerPlugin(Star):
         async for result in self._run("bot_status", event):
             yield result
 
+    @command("rank")
+    async def cmd_rank(self, event: AstrMessageEvent):
+        """看一段时间里谁发言最多，时间可写今日、本周、近7天或具体日期。用法：发言榜 [时间] [人数]"""
+        async for result in self._run("rank", event):
+            yield result
+
+    @command("rank_me")
+    async def cmd_rank_me(self, event: AstrMessageEvent):
+        """查看自己或群友的发言数和排名。用法：查看发言 [@群友]"""
+        async for result in self._run("rank_me", event):
+            yield result
+
+    @command("milestone")
+    async def cmd_milestone(self, event: AstrMessageEvent):
+        """生成自己的发言成就卡片"""
+        async for result in self._run("milestone", event):
+            yield result
+
+    @command("rank_clear")
+    async def cmd_rank_clear(self, event: AstrMessageEvent):
+        """清空本群的发言统计，需要确认"""
+        async for result in self._run("rank_clear", event):
+            yield result
+
+    @command("report")
+    async def cmd_report(self, event: AstrMessageEvent):
+        """用大模型总结最近的群聊，天数 1～7。用法：群分析 [天数]"""
+        async for result in self._run("report", event):
+            yield result
+
+    @command("comic")
+    async def cmd_comic(self, event: AstrMessageEvent):
+        """把最近的话题画成漫画，需要安装 AIGen 插件。用法：群漫画 [画风]"""
+        async for result in self._run("comic", event):
+            yield result
+
     @command("recharge")
     async def cmd_recharge(self, event: AstrMessageEvent):
         """在群里给这个群充值；私聊给自己充值，写了群号就给那个群充值。用法：bot充值 <卡密> [群号]"""
@@ -520,7 +558,10 @@ class SocialManagerPlugin(Star):
             )
             if call is None:
                 return error
-            return await action(call) or "完成"
+            result = await action(call)
+            if isinstance(result, dict):
+                return json.dumps(result, ensure_ascii=False)
+            return result or "完成"
         except OpError as exc:
             return f"失败：{exc}"
         except Exception as exc:
@@ -876,3 +917,57 @@ class SocialManagerPlugin(Star):
         if not tasks:
             return "请至少填写 nickname、signature、status 或 avatar"
         return "\n".join([await self._tool(key, event, task) for key, task in tasks])
+
+    @filter.llm_tool(name="group_statistics")
+    async def group_statistics(
+        self,
+        event: AstrMessageEvent,
+        action: str = "ranking",
+        period: str = "",
+        user_id: str = "",
+        days: int = 0,
+        style: str = "",
+        send_image: bool = False,
+    ):
+        """查询当前群的发言统计，或总结最近的群聊、画成漫画（始终检查当前用户的权限）。
+
+        Args:
+            action(string): ranking 发言榜，member 某个人的发言数和排名，report 最近一份群聊分析报告（没有时会分析一次），analyze 重新分析最近的群聊（需要几分钟），comic 把最近的话题画成漫画并发出（需要几分钟）
+            period(string): 只用于 ranking：今日、昨日、本周、上周、本月、上月、本年、去年、近7天，或 2026-06-01 至 2026-06-07；留空为全部时间
+            user_id(string): 只用于 member，对方的用户 ID，留空则查当前用户
+            days(number): 只用于 analyze，分析最近几天，1～7，不填则使用群里的设置
+            style(string): 只用于 comic，画风名称，留空则使用群里的设置
+            send_image(boolean): 只用于 ranking、report 和 analyze，True 把图片发到当前会话，False 只把内容返回给你
+        """
+        ranking, report = self.app.stats.ranking, self.app.stats.report
+        uid, send = str(user_id or "").strip(), flag(send_image, False)
+        if uid and not is_ref(uid):
+            return "失败：用户 ID 格式错误"
+        try:
+            action = self._choice(
+                action,
+                "ranking",
+                ("ranking", "member", "report", "analyze", "comic"),
+            )
+            length = int(float(days or 0))
+        except OpError as exc:
+            return f"失败：{exc}"
+        except (TypeError, ValueError, OverflowError):
+            return "失败：days 应为数字"
+        key, task = {
+            "ranking": (
+                "rank",
+                lambda call: ranking.tool_board(call, str(period or "").strip(), send),
+            ),
+            "member": ("rank_me", lambda call: ranking.tool_member(call, uid)),
+            "report": ("report", lambda call: report.tool_report(call, 0, False, send)),
+            "analyze": (
+                "report",
+                lambda call: report.tool_report(call, length, True, send),
+            ),
+            "comic": (
+                "comic",
+                lambda call: report.tool_comic(call, str(style or "").strip()),
+            ),
+        }[action]
+        return await self._tool(key, event, task)

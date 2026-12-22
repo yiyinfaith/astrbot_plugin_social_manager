@@ -134,14 +134,14 @@ class FileService:
             return f"已删除文件夹「{folder_name(folder)}」"
         return f"没有找到「{path}」"
 
-    async def _folder_id(self, call: Call, name: str) -> str:
+    async def folder_id(self, ops: Any, ctx: Any, name: str) -> str:
         """取文件夹 ID，不存在时先创建。"""
         for attempt in range(2):
-            folders, _ = await call.ops.list_files(call.ctx)
+            folders, _ = await ops.list_files(ctx)
             if folder := pick(folders, name, folder_name):
                 return str(folder["folder_id"])
             if attempt == 0:
-                await call.ops.make_folder(call.ctx, name)
+                await ops.make_folder(ctx, name)
         raise OpError(f"创建文件夹「{name}」失败")
 
     async def upload(self, call: Call, path: str, source: str, name: str) -> str:
@@ -153,7 +153,7 @@ class FileService:
         if "." not in target and "." in name:
             target += name[name.rindex(".") :]
         folder = re.sub(r'[\\/:*?"<>|]', "", head)[:30]
-        folder_id = await self._folder_id(call, folder) if folder else ""
+        folder_id = await self.folder_id(call.ops, call.ctx, folder) if folder else ""
         await call.ops.upload_file(call.ctx, source, target, folder_id)
         return f"已上传「{f'{folder}/' if folder else ''}{target}」"
 

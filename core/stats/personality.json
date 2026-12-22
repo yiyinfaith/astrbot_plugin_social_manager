@@ -1,0 +1,200 @@
+{
+ "mbti": {
+  "INTJ": [
+   "INTJ（建筑师）",
+   ""
+  ],
+  "INTP": [
+   "INTP（逻辑学家）",
+   ""
+  ],
+  "ENTJ": [
+   "ENTJ（指挥官）",
+   ""
+  ],
+  "ENTP": [
+   "ENTP（辩论家）",
+   ""
+  ],
+  "INFJ": [
+   "INFJ（提倡者）",
+   ""
+  ],
+  "INFP": [
+   "INFP（调停者）",
+   ""
+  ],
+  "ENFJ": [
+   "ENFJ（主人公）",
+   ""
+  ],
+  "ENFP": [
+   "ENFP（竞选者）",
+   ""
+  ],
+  "ISTJ": [
+   "ISTJ（物流师）",
+   ""
+  ],
+  "ISFJ": [
+   "ISFJ（守卫者）",
+   ""
+  ],
+  "ESTJ": [
+   "ESTJ（总经理）",
+   ""
+  ],
+  "ESTP": [
+   "ESTP（企业家）",
+   ""
+  ],
+  "ISTP": [
+   "ISTP（鉴赏家）",
+   ""
+  ],
+  "ISFP": [
+   "ISFP（探险家）",
+   ""
+  ],
+  "ESFJ": [
+   "ESFJ（执政官）",
+   ""
+  ],
+  "ESFP": [
+   "ESFP（表演者）",
+   ""
+  ]
+ },
+ "sbti": {
+  "INTJ": [
+   "CTRL（拿捏者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/CTRL.png"
+  ],
+  "INTP": [
+   "THIN-K（思考者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/THIN-K.png"
+  ],
+  "ENTJ": [
+   "BOSS（领导者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/BOSS.png"
+  ],
+  "ENTP": [
+   "JOKE-R（小丑）",
+   "gh/SXP-Simon/profile_assets@main/sbti/JOKE-R.jpg"
+  ],
+  "INFJ": [
+   "LOVE-R（多情者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/LOVE-R.png"
+  ],
+  "INFP": [
+   "SOLO（孤儿）",
+   "gh/SXP-Simon/profile_assets@main/sbti/SOLO.png"
+  ],
+  "ENFJ": [
+   "THAN-K（感恩者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/THAN-K.png"
+  ],
+  "ENFP": [
+   "GOGO（行者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/GOGO.png"
+  ],
+  "ISTJ": [
+   "OH-NO（哦不人）",
+   "gh/SXP-Simon/profile_assets@main/sbti/OH-NO.png"
+  ],
+  "ISTP": [
+   "POOR（贫困者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/POOR.png"
+  ],
+  "ESTJ": [
+   "SHIT（愤世者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/SHIT.png"
+  ],
+  "ESTP": [
+   "WOC!（握草人）",
+   "gh/SXP-Simon/profile_assets@main/sbti/WOC.png"
+  ],
+  "ISFJ": [
+   "MUM（妈妈）",
+   "gh/SXP-Simon/profile_assets@main/sbti/MUM.png"
+  ],
+  "ISFP": [
+   "MALO（吗喽）",
+   "gh/SXP-Simon/profile_assets@main/sbti/MALO.png"
+  ],
+  "ESFJ": [
+   "ATM-er（送钱者）",
+   "gh/SXP-Simon/profile_assets@main/sbti/ATM-er.png"
+  ],
+  "ESFP": [
+   "SEXY（尤物）",
+   "gh/SXP-Simon/profile_assets@main/sbti/SEXY.png"
+  ]
+ },
+ "acgti": {
+  "INTJ": [
+   "MRTS-X（Mortis）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/MRTS-X.png"
+  ],
+  "INTP": [
+   "KNAN（江户川柯南）",
+   ""
+  ],
+  "ENTJ": [
+   "SAKI（丰川祥子）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/SAKI.png"
+  ],
+  "ENTP": [
+   "CHKA（藤原千花）",
+   ""
+  ],
+  "INFJ": [
+   "DLRS（三角初华）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/DLRS.png"
+  ],
+  "INFP": [
+   "BCHI（后藤一里）",
+   ""
+  ],
+  "ENFJ": [
+   "YCYO（月见八千代）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/YCYO.png"
+  ],
+  "ENFP": [
+   "HTMK（初音未来）",
+   ""
+  ],
+  "ISTJ": [
+   "MRTS（若叶睦）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/MRTS.png"
+  ],
+  "ISTP": [
+   "AYRE（绫波丽）",
+   ""
+  ],
+  "ESTJ": [
+   "MIKT（御坂美琴）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/MIKT.png"
+  ],
+  "ESTP": [
+   "ASKA（明日香）",
+   ""
+  ],
+  "ISFJ": [
+   "SOYO（长崎爽世）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/SOYO.png"
+  ],
+  "ISFP": [
+   "LTYI（洛天依）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/LTYI.png"
+  ],
+  "ESFJ": [
+   "ANON（千早爱音）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/ANON.png"
+  ],
+  "ESFP": [
+   "FRNA（芙宁娜）",
+   "gh/SXP-Simon/profile_assets@main/acgti/characters/FRNA.png"
+  ]
+ }
+}

@@ -38,6 +38,20 @@ class Command:
 
 _C = Command
 
+_RANK_WORDS = ("发言榜", "水群榜", "B话榜", "发言排行")
+# 「今日发言榜」「本周水群榜」等，说哪个时间段就看哪个
+_RANK_ALIASES = (
+    *_RANK_WORDS[1:],
+    "发言统计",
+    *(
+        f"{when}{word}"
+        for when in ("今日", "昨日", "本周", "上周", "本月", "上月", "本年", "去年")
+        for word in _RANK_WORDS
+    ),
+    "昨天发言榜",
+    "年榜",
+)
+
 COMMANDS: dict[str, Command] = {
     c.key: c
     for c in (
@@ -520,6 +534,66 @@ COMMANDS: dict[str, Command] = {
             perm="set_bot_profile",
             bot="member",
             private=True,
+        ),
+        # 数据统计
+        _C(
+            "rank",
+            "发言榜",
+            "数据统计",
+            "[时间] [人数]",
+            "时间可写今日、本周、本月、本年、近7天或 2026-06-01；也可以直接发「今日发言榜」",
+            _RANK_ALIASES,
+            perm="speech_rank",
+            bot="member",
+        ),
+        _C(
+            "rank_me",
+            "查看发言",
+            "数据统计",
+            "[@群友]",
+            "查看自己或群友的发言数和排名",
+            ("查询发言", "我的发言"),
+            perm="speech_rank",
+            bot="member",
+            quote=True,
+        ),
+        _C(
+            "milestone",
+            "发言里程碑",
+            "数据统计",
+            "",
+            "生成自己的发言成就卡片",
+            ("发言榜里程碑",),
+            perm="speech_rank",
+            bot="member",
+        ),
+        _C(
+            "rank_clear",
+            "清除发言榜",
+            "数据统计",
+            "",
+            "清空本群的发言统计，需要确认",
+            ("清除发言榜单",),
+            perm="clear_speech_rank",
+            bot="member",
+        ),
+        _C(
+            "report",
+            "群分析",
+            "数据统计",
+            "[天数]",
+            "用大模型总结群聊：话题、群友称号、金句和锐评；天数 1～7",
+            perm="group_report",
+            bot="member",
+        ),
+        _C(
+            "comic",
+            "群漫画",
+            "数据统计",
+            "[画风]",
+            "把最近的话题画成漫画，需要安装 AIGen 插件",
+            perm="group_comic",
+            bot="member",
         ),
         # 收费
         _C(

@@ -9,6 +9,7 @@ import aiohttp
 
 from .. import clock
 from .base import (
+    MAX_AVATAR,
     PLATFORM_CAPS,
     BaseOps,
     Ctx,
@@ -16,6 +17,7 @@ from .base import (
     Member,
     OpError,
     Quote,
+    Record,
     brief,
     to_int,
 )
@@ -212,6 +214,42 @@ class MattermostOps(BaseOps):
             for pid in data.get("order") or []
             if pid in posts and not posts[pid].get("type")
         ]
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        try:
+            data = await self._api(
+                "GET", f"channels/{ctx.group_id}/posts?since={since * 1000}"
+            )
+        except OpError:
+            return None
+        rows = [
+            Record(
+                str(p["user_id"]),
+                "",
+                to_int(p.get("create_at")) // 1000,
+                str(p.get("message") or ""),
+                0,
+                str(p["id"]),
+                str(p.get("root_id") or ""),
+            )
+            for p in (data.get("posts") or {}).values()
+            # 改过或删掉的旧消息也会返回；机器人发的带有标记
+            if not p.get("type")
+            and not p.get("delete_at")
+            and not (p.get("props") or {}).get("from_bot")
+            and p.get("user_id") != self.inst.bot_self_id
+        ]
+        rows = [x for x in rows if x.at > since]
+        return sorted(rows, key=lambda x: x.at)[-limit:]
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        client = self.inst.client
+        session = await client.ensure_session()
+        url = f"{client.base_url}/api/v4/users/{uid}/image"
+        async with session.get(url, headers=client._headers()) as resp:
+            if resp.status != 200:
+                return b""
+            return await resp.content.read(MAX_AVATAR)
 
     async def essence(self, ctx: Ctx, message_id: str, enable: bool) -> None:
         await self._api("POST", f"posts/{message_id}/{'pin' if enable else 'unpin'}")

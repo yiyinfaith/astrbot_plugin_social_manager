@@ -8,6 +8,7 @@ import aiohttp
 from astrbot.api import logger
 
 from .base import (
+    MAX_AVATAR,
     PLATFORM_CAPS,
     BaseOps,
     Ctx,
@@ -15,6 +16,8 @@ from .base import (
     Member,
     OpError,
     brief,
+    download,
+    is_http,
     to_int,
 )
 
@@ -234,6 +237,11 @@ class KookOps(BaseOps):
 
     async def recall(self, ctx: Ctx, message_id: str) -> None:
         await self._api("POST", "message/delete", {"msg_id": message_id})
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        row = await self._api("GET", "user/view", {"user_id": uid})
+        url = str(row.get("avatar") or "")
+        return await download(url, MAX_AVATAR) if is_http(url) else b""
 
     async def history(self, ctx: Ctx, limit: int) -> list[tuple[str, str]] | None:
         try:

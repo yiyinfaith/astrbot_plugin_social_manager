@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from typing import Any
 
 import aiohttp
 
 from .base import (
+    MAX_AVATAR,
     PLATFORM_CAPS,
     BaseOps,
     Ctx,
     GroupEvent,
     Member,
     OpError,
+    Record,
     Unreachable,
     brief,
+    download,
+    is_http,
     to_int,
 )
 
@@ -262,6 +268,42 @@ class SatoriOps(BaseOps):
             (str(m["id"]), str((m.get("user") or {}).get("id") or ""))
             for m in data.get("data") or []
         ]
+
+    async def records(self, ctx: Ctx, since: int, limit: int) -> list[Record] | None:
+        result: list[Record] = []
+        token = None
+        try:
+            while len(result) < limit:
+                body = {"channel_id": ctx.target, "limit": 100, "order": "desc"}
+                if token:
+                    body["next"] = token
+                data = await self._api(ctx, "message.list", body)
+                rows = data.get("data") or []
+                times = [to_int(m.get("created_at")) // 1000 for m in rows]
+                for row, at in zip(rows, times, strict=True):
+                    user = row.get("user") or {}
+                    member = row.get("member") or {}
+                    uid = str(user.get("id") or "")
+                    if at <= since or not uid or uid == ctx.self_id:
+                        continue
+                    name = member.get("nick") or user.get("nick") or user.get("name")
+                    text = str(row.get("content") or "")
+                    text = re.sub(r'<at[^>]*\bid="([^"]+)"[^>]*>', r"@[\1] ", text)
+                    text = html.unescape(re.sub(r"<[^>]*>", "", text)).strip()
+                    mid = str(row.get("id") or "")
+                    result.append(Record(uid, str(name or ""), at, text, 0, mid))
+                token = data.get("next")
+                if not token or not rows or min(times) <= since:
+                    break
+        except OpError:
+            if not result:
+                return None
+        return sorted(result, key=lambda x: x.at)[-limit:]
+
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        user = await self._api(ctx, "user.get", {"user_id": uid})
+        url = str(user.get("avatar") or "")
+        return await download(url, MAX_AVATAR) if is_http(url) else b""
 
     async def handle_request(
         self, ctx: Ctx, request: dict[str, Any], approve: bool, reason: str

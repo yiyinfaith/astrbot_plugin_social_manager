@@ -1,7 +1,8 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.8";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8";
+import { editWallet, expiryText } from "./billing.js?v=1.0.8-2";
+import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-2";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-2";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -48,12 +49,22 @@ const BOT_TABS = [
   { key: "requests", label: "待处理的申请", cards: ["requests"] },
 ];
 
+// 「数据统计」里某一个群；前两页只有选中群时才有
+const STATS_TABS = [
+  { key: "speech", label: "发言数据", cards: ["speech"] },
+  { key: "reports", label: "分析报告", cards: ["reports"] },
+  { key: "stats", label: "统计设置", cards: ["stats"] },
+  { key: "report", label: "分析设置", cards: ["report"] },
+  { key: "comic", label: "漫画设置", cards: ["comic"] },
+];
+
 const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 
 const KINDS = {
   group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响" },
   chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响" },
   account: { tabs: ACCOUNT_TABS, follow: "" },
+  stats: { tabs: STATS_TABS, follow: "，跟随默认的群都会受影响" },
   bot: { tabs: BOT_TABS, follow: "", none: "这个平台没有开放修改机器人资料的接口" },
 };
 
@@ -87,6 +98,11 @@ const NEEDS = {
   bot: ["bot_name", "bot_avatar", "bot_signature", "bot_status"],
   persona: ["bot_name", "bot_avatar"],
   requests: ["join_request", "contact_request"],
+  speech: [],
+  reports: [],
+  stats: [],
+  report: [],
+  comic: [],
 };
 
 const CARD_INFO = {
@@ -118,13 +134,18 @@ const CARD_INFO = {
   bot: ["机器人资料", "只提交改过的项；QQ 对昵称和头像的修改次数有限制"],
   persona: ["人格资料", "为每个人格设置昵称和头像，这个平台的所有机器人共用"],
   requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
+  speech: ["发言数据", "和群里「发言榜」指令的数据一致"],
+  reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
+  stats: ["发言统计", "「发言榜」「查看发言」「发言里程碑」指令的设置"],
+  report: ["群分析", "「群分析」指令和定时报告的设置"],
+  comic: ["群漫画", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来"],
 };
 
 // 卡片 -> 后端的名单名称
 const BLOCKED = { block_users: "users", block_groups: "groups", use_users: "use_users", use_groups: "use_groups" };
 
 // 没有要保存的内容，或者有自己的按钮
-const PLAIN = ["requests", "wallet"];
+const PLAIN = ["requests", "wallet", "speech", "reports"];
 
 // 黑白名单切换的说明：[标题, 说明, 名单标题]
 const LIST_MODES = {
@@ -167,7 +188,7 @@ export class Editor {
    * @param api  后端调用 (path, body) => Promise
    * @param meta bootstrap 返回的字段说明
    * @param onsaved 保存成功后的回调，用来刷新列表
-   * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号
+   * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号、bot 单个机器人、stats 数据统计
    */
   constructor(root, { api, upload, meta, onsaved, kind }) {
     this.root = root;
@@ -205,7 +226,7 @@ export class Editor {
     // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
     this.remarks = new Map();
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew", "wallet"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"], stats: ["speech", "reports"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -260,6 +281,7 @@ export class Editor {
   supported(name) {
     if (name === "curfew" && !this.isGroup) return false;
     if (name === "wallet" && !this.isSingle) return false;
+    if (["speech", "reports"].includes(name) && !this.isGroup) return false;
     // 一项管理功能都没有的平台，没有指令可以设权限
     if (name === "perms" && !this.caps.size) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
@@ -506,6 +528,7 @@ export class Editor {
     }
     if (name === "chat" && (!config.start || !config.end)) throw new Error("勿扰时段应为 24 小时制，如 23:00");
     if (name === "bot" && this.caps.has("bot_name") && !config.name.trim()) throw new Error("昵称不能为空");
+    checkStats(name, config);
     const holes = (value) => value === null || (typeof value === "object" && Object.values(value).some(holes));
     if (holes(config)) throw new Error("有数值没有填写或超出范围，请检查标红的输入框");
     if (name === "vote") {
@@ -1002,6 +1025,26 @@ export class Editor {
         { stack: true },
       ),
     ];
+  }
+
+  body_speech() {
+    return speechCard(this);
+  }
+
+  body_reports() {
+    return reportsCard(this);
+  }
+
+  body_stats(...args) {
+    return statsBody(this, ...args);
+  }
+
+  body_report(...args) {
+    return reportBody(this, ...args);
+  }
+
+  body_comic(...args) {
+    return comicBody(this, ...args);
   }
 
   body_album(data, set) {

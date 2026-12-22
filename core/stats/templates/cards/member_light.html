@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>个人发言统计</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap');
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: var(--message-stats-font-family, "ZCOOL KuaiLe", "Comic Sans MS", "Chalkboard SE", "Marker Felt", "PingFang SC", cursive, sans-serif);
+            background: #fef9ef;
+            min-height: 100vh;
+            padding: 40px 24px;
+            color: #4a3728;
+            position: relative;
+        }
+
+        /* 手绘纹理背景 */
+        body::before {
+            content: '';
+            position: fixed;
+            inset: 0;
+            background:
+                radial-gradient(circle at 10% 20%, rgba(255, 183, 77, 0.15) 0%, transparent 50%),
+                radial-gradient(circle at 90% 80%, rgba(129, 199, 132, 0.12) 0%, transparent 50%),
+                radial-gradient(circle at 50% 50%, rgba(100, 181, 246, 0.08) 0%, transparent 50%);
+            pointer-events: none;
+            z-index: 0;
+        }
+
+        .container {
+            max-width: 520px;
+            margin: 0 auto;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* ====== 主卡片 ====== */
+        .rank-card {
+            background: #fffef5;
+            border-radius: 40px 60px 60px 40px;
+            padding: 28px 24px 24px;
+            border: 3px solid #5d4037;
+            box-shadow: 8px 8px 0 #5d4037;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .rank-card::before {
+            content: '✦';
+            position: absolute;
+            top: -8px;
+            left: 20px;
+            font-size: 24px;
+            color: #ff8a65;
+            transform: rotate(-15deg);
+        }
+
+        .rank-card::after {
+            content: '✧';
+            position: absolute;
+            top: -10px;
+            right: 24px;
+            font-size: 28px;
+            color: #ffb74d;
+            transform: rotate(20deg);
+        }
+
+        /* ====== Header 头部区域 ====== */
+        .header-section {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 24px;
+            padding-bottom: 20px;
+            border-bottom: 3px dashed #d7ccc8;
+        }
+
+        .avatar-lg {
+            width: 80px;
+            height: 80px;
+            border-radius: 40% 60% 60% 40%;
+            object-fit: cover;
+            flex-shrink: 0;
+            border: 3px solid #5d4037;
+            box-shadow: 4px 4px 0 #5d4037;
+        }
+
+        .avatar-placeholder-lg {
+            width: 80px;
+            height: 80px;
+            border-radius: 40% 60% 60% 40%;
+            flex-shrink: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 600;
+            font-size: 32px;
+            background: #fff3e0;
+            color: #8d6e63;
+            border: 3px solid #5d4037;
+            box-shadow: 4px 4px 0 #5d4037;
+        }
+
+        .user-info-area {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .nickname-lg {
+            font-size: 26px;
+            font-weight: 400;
+            color: #4e342e;
+            margin-bottom: 4px;
+            word-break: break-all;
+            text-shadow: 2px 2px 0 #ffe0b2;
+        }
+
+        .badge-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+            margin-top: 4px;
+        }
+
+        .sub-text {
+            font-size: 13px;
+            color: #8d6e63;
+        }
+
+        .title-badge {
+            display: inline-block;
+            padding: 2px 12px;
+            border-radius: 30px;
+            font-size: 12px;
+            font-weight: 600;
+            background: #fff3e0;
+            border: 2px solid #ffcc80;
+            transform: rotate(-1deg);
+        }
+
+        .rank-badge {
+            flex-shrink: 0;
+            width: 72px;
+            height: 72px;
+            border-radius: 50% 50% 50% 8px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            background: #fff3e0;
+            border: 3px solid #5d4037;
+            box-shadow: 4px 4px 0 #5d4037;
+            color: #bf360c;
+            transform: rotate(-2deg);
+        }
+
+        .rank-number {
+            font-size: 28px;
+            line-height: 1;
+        }
+
+        .rank-label {
+            font-size: 11px;
+            font-weight: 500;
+            margin-top: 2px;
+            color: #8d6e63;
+        }
+
+        /* ====== 总发言数独立行 ====== */
+        .total-section {
+            margin-bottom: 20px;
+            padding: 16px;
+            border-radius: 40px 40px 40px 8px;
+            text-align: center;
+            background: #fff8ee;
+            border: 3px solid #5d4037;
+            box-shadow: 6px 6px 0 #5d4037;
+            transform: rotate(-0.5deg);
+        }
+
+        .total-value {
+            font-size: 42px;
+            font-weight: 400;
+            color: #bf360c;
+            font-feature-settings: "tnum";
+            line-height: 1.2;
+            text-shadow: 2px 2px 0 #ffe0b2;
+        }
+
+        .total-label {
+            font-size: 14px;
+            margin-top: 4px;
+            color: #8d6e63;
+        }
+
+        /* ====== 2x2 统计网格 ====== */
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-bottom: 20px;
+        }
+
+        .stat-item {
+            border-radius: 30px 30px 30px 8px;
+            padding: 16px;
+            text-align: center;
+            background: #fff8ee;
+            border: 2.5px solid #5d4037;
+            box-shadow: 5px 5px 0 #5d4037;
+        }
+
+        .stat-item:nth-child(odd) {
+            transform: rotate(-1deg);
+        }
+
+        .stat-item:nth-child(even) {
+            transform: rotate(1deg);
+        }
+
+        .stat-value {
+            font-size: 28px;
+            font-weight: 400;
+            font-feature-settings: "tnum";
+            line-height: 1.2;
+            color: #4e342e;
+            text-shadow: 1px 1px 0 #ffe0b2;
+        }
+
+        .stat-value.primary {
+            color: #bf360c;
+        }
+
+        .stat-label {
+            font-size: 13px;
+            margin-top: 4px;
+            color: #8d6e63;
+        }
+
+        /* ====== 底部详情 ====== */
+        .detail-list {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .detail-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 12px 0;
+            font-size: 15px;
+            border-top: 2px dashed #d7ccc8;
+        }
+
+        .detail-row:last-child {
+            padding-bottom: 0;
+        }
+
+        .detail-label {
+            font-weight: 500;
+            color: #8d6e63;
+        }
+
+        .detail-val {
+            font-weight: 600;
+            color: #4e342e;
+        }
+
+        /* ====== Footer ====== */
+        .footer {
+            text-align: center;
+            margin-top: 24px;
+            padding-top: 16px;
+            border-top: 3px dashed #d7ccc8;
+            font-size: 14px;
+            color: #a1887f;
+        }
+
+        .footer p {
+            margin-bottom: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="rank-card">
+            <div class="header-section">
+                {% if avatar_url %}
+                    <img class="avatar-lg" src="{{ avatar_url }}" onerror="this.style.display='none'" />
+                {% else %}
+                    <div class="avatar-placeholder-lg">{{ nickname[0] if nickname else '?' }}</div>
+                {% endif %}
+                <div class="user-info-area">
+                    <div class="nickname-lg">{{ nickname }}</div>
+                    <div class="badge-row">
+                        <span class="sub-text">{{ user_id }}</span>
+                        {% if llm_title %}
+                        <span class="title-badge" style="color:{{ llm_color or '#bf360c' }}">{{ llm_title }}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="rank-badge">
+                    <div class="rank-number">#{{ rank }}</div>
+                    <div class="rank-label">排名</div>
+                </div>
+            </div>
+
+            <div class="total-section">
+                <div class="total-value">{{ total }}</div>
+                <div class="total-label">总发言数</div>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-item"><div class="stat-value primary">{{ daily }}</div><div class="stat-label">今日发言</div></div>
+                <div class="stat-item"><div class="stat-value">{{ yesterday }}</div><div class="stat-label">昨日发言</div></div>
+                <div class="stat-item"><div class="stat-value">{{ weekly }}</div><div class="stat-label">本周发言</div></div>
+                <div class="stat-item"><div class="stat-value">{{ monthly }}</div><div class="stat-label">本月发言</div></div>
+            </div>
+
+            <div class="detail-list">
+                <div class="detail-row"><span class="detail-label">活跃天数</span><span class="detail-val">{{ active_days }} 天</span></div>
+                <div class="detail-row"><span class="detail-label">最后互动</span><span class="detail-val">{{ last_date if last_date else "暂无记录" }}</span></div>
+            </div>
+        </div>
+        <div class="footer">
+            <p>🤖 由 AstrBot 社交管理插件生成</p>
+            <p>生成时间: {{ current_time }}</p>
+        </div>
+    </div>
+</body>
+</html>

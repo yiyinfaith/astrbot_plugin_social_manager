@@ -103,6 +103,17 @@ class TelegramOps(BaseOps):
         raw = event.message_obj.raw_message
         return getattr(raw, "message", None) or getattr(raw, "effective_message", None)
 
+    async def avatar_data(self, ctx: Ctx, uid: str, size: int) -> bytes:
+        photos = await self._call(
+            self.bot.get_user_profile_photos(self._id(uid), limit=1)
+        )
+        if not photos.photos:
+            return b""
+        sizes = sorted(photos.photos[0], key=lambda x: x.width)
+        photo = next((x for x in sizes if x.width >= size), sizes[-1])
+        file = await self._call(self.bot.get_file(photo.file_id))
+        return bytes(await self._call(file.download_as_bytearray()))
+
     async def observe(self, event: Any) -> None:
         """记住 用户名 → ID：Telegram 没有按用户名查普通用户的接口。"""
         message = self._message(event)

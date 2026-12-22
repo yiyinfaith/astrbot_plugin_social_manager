@@ -42,6 +42,8 @@ from .services.profile import ProfileService
 from .services.relation import RelationService
 from .services.schedule import ScheduleService, is_wakeup
 from .services.setting import SettingService
+from .services.stats import StatsService
+from .stats.periods import split_dated
 from .store import CONTACT_SCOPE, Store, chat_scope
 
 TICK_SECONDS = 20
@@ -79,6 +81,8 @@ class Call:
     request: dict[str, Any] | None = None
     # 操作算谁的；查不到定时任务的创建者时为空
     sender: str = ""
+    # 群友实际发的指令名，可能是别名
+    name: str = ""
 
 
 class App:
@@ -124,6 +128,7 @@ class App:
         self.access = AccessService(self)
         self.billing = BillingService(self)
         self.schedule = ScheduleService(self)
+        self.stats = StatsService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -137,6 +142,7 @@ class App:
             self.album,
             self.bot,
             self.billing,
+            self.stats,
         ):
             self._handlers.update(service.handlers())
 
@@ -149,6 +155,7 @@ class App:
         self.sync_zone()
         await self.store.open()
         await self.ledger.open()
+        await self.stats.start()
         self.refresh_ops()
         self.billing.start()
         self._task = asyncio.create_task(self._loop())
@@ -163,6 +170,7 @@ class App:
         for ops in self.ops.values():
             self._safely(ops.detach)
         self.ops.clear()
+        await self.stats.stop()
         await self.ledger.close()
         await self.store.close()
 
@@ -183,6 +191,7 @@ class App:
                 await self.curfew.tick()
                 self.contact.poll()
                 self.guard.prune()
+                await self.stats.tick()
                 if any("album" in ops.caps for ops in self.ops.values()):
                     self.fonts.prepare()
             except Exception:
@@ -371,22 +380,29 @@ class App:
             text.startswith(p) for p in prefixes
         ):
             return None
-        for key, names in self.command_names(event).items():
+        found = self.command_names(event)
+        for key, names in found.items():
             if args.split_command(text, names, prefixes):
                 return key
+        # 「2026年6月1日发言榜」把日期写在了指令前面
+        if split_dated(text, found.get("rank", ()), prefixes):
+            return "rank"
         return None
 
-    def _arguments(self, key: str, event: Any, ops: BaseOps) -> str:
+    def _arguments(self, key: str, event: Any, ops: BaseOps) -> tuple[str, str]:
+        """返回 (群友发的指令名, 参数)。"""
         text = args.plain_text(event, ops.strip_mentions)
         names = self.command_names().get(key) or [COMMANDS[key].name]
         found = args.split_command(text, names, self.prefixes(event))
+        if not found and key == "rank":
+            found = split_dated(text, names, self.prefixes(event))
         if found:
-            return found[1]
+            return found
         # 斜杠指令等场景消息组件里没有指令名，退回宿主处理过的文本
         found = args.split_command(
             ops.strip_mentions(event.message_str), names, self.prefixes(event)
         )
-        return found[1] if found else ""
+        return found or (names[0], "")
 
     async def _targets(
         self, command: Command, ops: BaseOps, event: Any, quote: Quote | None
@@ -456,15 +472,17 @@ class App:
                 if any(quote.user_id in x.own_ids() for x in self.ops.values()):
                     return None
                 return "请引用我发的申请通知"
+        name, arguments = self._arguments(command.key, event, ops)
         call = Call(
             command,
             event,
             ops,
             ctx,
-            self._arguments(command.key, event, ops),
+            arguments,
             await self._targets(command, ops, event, quote),
             quote,
             sender=sender,
+            name=name,
         )
         if review:
             call.request = await self.contact.find(call)
@@ -575,6 +593,7 @@ class App:
             channel_id=ctx.channel_id,
             self_id=ctx.self_id,
         )
+        await self.stats.observe(ops, ctx, event, bool(key))
         mid = ops.message_id(event)
         if uid and mid:
             key = (ctx.platform_id, ctx.target)
