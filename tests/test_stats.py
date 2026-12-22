@@ -805,22 +805,25 @@ async def test_page_settings(bot, fake):
     assert meta["providers"] == [{"id": "main", "model": "m"}]
     assert meta["aigen"] is False
     prompts = {x["key"]: x["builtin"] for x in meta["prompts"]}
+    now = bot.app.store.settings()
+    assert now["stats_prompt_topics"] == prompts["topics"]
     body = {
+        **now,
         "stats_provider": "main",
-        "stats_parallel": 3,
         "stats_keep_days": 5,
-        "stats_overseas": True,
-        "stats_prompt_topics": prompts["topics"] + "\n",
+        "stats_prompt_topics": " ",
         "stats_prompt_quotes": "只要一句",
-        "admins": ["1"],
     }
-    saved = (await post(bot, "stats/settings", **body))["settings"]
-    # 和内置的一样就不存；别的设置不受影响
-    assert saved["stats_prompt_topics"] == ""
+    saved = (await post(bot, "settings", **body))["settings"]
+    # 清空就是用回内置的
+    assert saved["stats_prompt_topics"] == prompts["topics"]
     assert saved["stats_prompt_quotes"] == "只要一句"
-    assert saved["stats_parallel"] == 3 and saved["admins"] != ["1"]
-    bad = await post(bot, "stats/settings", stats_parallel=99)
-    assert bad["status"] == "error"
+    assert (saved["stats_provider"], saved["stats_keep_days"]) == ("main", 5)
+    for bad in ({"stats_keep_days": 99}, {"stats_prompt_quotes": "长" * 20001}):
+        assert (await post(bot, "settings", **{**body, **bad}))["status"] == "error"
+    # 没有提交的不改
+    old = {k: v for k, v in body.items() if not k.startswith("stats_")}
+    assert (await post(bot, "settings", **old))["settings"] == saved
     # 自己写的提示词漏了聊天记录时会补在后面
     await configure(bot, "report", min_messages=2)
     await talk(bot, *CHAT)

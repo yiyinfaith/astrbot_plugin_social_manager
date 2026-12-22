@@ -1,6 +1,6 @@
 // 数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-2";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-3";
 
 const pad = (value) => String(value).padStart(2, "0");
 const stamp = (seconds) => {
@@ -640,7 +640,7 @@ export function reportBody(editor, data, set, update, redraw) {
   const image = data.output === "图片";
   const saved = editor.detail.history === false ? "这个平台读不到以前的消息，第一次使用后开始在本机保存聊天文字" : "开启定时发送或分批分析后，会在本机保存聊天文字";
   return [
-    h("p", { class: "notice" }, `群分析会把聊天文字交给大模型。${saved}，到期自动删除，保留天数在「模型与提示词」里设置。`),
+    h("p", { class: "notice" }, `群分析会把聊天文字交给大模型。${saved}，到期自动删除，保留天数在「全局设置」里设置。`),
     row("群分析", "用大模型总结群里最近聊了什么", toggle(data.enabled, flip("enabled"), "群分析")),
     data.enabled && [
       row("定时发送", "每天到时间后自动分析并发到群里", toggle(data.auto, flip("auto"), "定时发送")),
@@ -704,42 +704,17 @@ export function checkStats(name, config) {
   if (name === "report" && config.times.includes(null)) throw new Error("发送时间应为 24 小时制，如 23:00");
 }
 
-// ---------- 模型与提示词 ----------
+// ---------- 全局设置里的模型和提示词 ----------
 
-/** ctx：root 挂载点，api，meta，watch(返回未保存内容的函数) */
-export function renderModels({ root, api, meta, watch }) {
-  const { uses, prompts, providers } = meta.stats;
-  const keys = Object.keys(meta.settings).filter((x) => x.startsWith("stats_"));
-  // 没改过的提示词直接显示内置的
-  const read = () =>
-    Object.fromEntries(
-      keys.map((key) => {
-        const builtin = prompts.find((x) => key === `stats_prompt_${x.key}`)?.builtin;
-        return [key, meta.settings[key] || builtin || meta.settings[key]];
-      }),
-    );
-  let base = read();
-  let draft = { ...base };
-  const holder = h("div", { class: "cards" });
-  const foot = h("div", { class: "card-foot" });
-  const dirty = () => JSON.stringify(draft) !== JSON.stringify(base);
-  watch(() => (dirty() ? "模型与提示词" : ""));
-  const update = () => {
-    foot.classList.toggle("dirty", dirty());
-    for (const btn of foot.querySelectorAll("button")) btn.disabled = !dirty();
-  };
-  const set = (key) => (value) => {
-    draft[key] = value;
-    update();
-  };
-  const section = (title, desc, ...rows) => h("section", { class: "card" }, h("header", { class: "card-head" }, h("div", {}, h("h3", {}, title), h("p", {}, desc))), h("div", { class: "card-body" }, rows));
+/** 返回「全局设置」里数据统计的各行；set(键) 返回改这一项的函数。 */
+export function statsSettings(meta, draft, set) {
+  const { prompts, providers } = meta.stats;
   const models = providers.map((x) => ({ value: x.id, label: x.model && x.model !== x.id ? `${x.id}（${x.model}）` : x.id }));
-  const model = (key, label, hint, blank) => row(label, hint, select(withCurrent([{ value: "", label: blank }, ...models], draft[key]), draft[key], set(key), { label, width: 280 }));
 
   function prompt({ key, label, builtin, hint }) {
     const name = `stats_prompt_${key}`;
     const area = h("textarea", { class: "input code", rows: 14, maxlength: 20000, spellcheck: "false", "aria-label": `${label}的提示词` });
-    area.value = draft[name];
+    area.value = draft[name].trim() ? draft[name] : builtin;
     const tag = h("span", { class: "badge" }, "已修改");
     const undo = button("恢复内置", {
       iconName: "undo",
@@ -750,8 +725,8 @@ export function renderModels({ root, api, meta, watch }) {
       },
     });
     const sync = () => {
-      tag.hidden = area.value.trim() === builtin.trim();
-      undo.disabled = tag.hidden;
+      tag.hidden = !area.value.trim() || area.value.trim() === builtin.trim();
+      undo.disabled = area.value.trim() === builtin.trim();
     };
     const changed = () => {
       sync();
@@ -762,53 +737,13 @@ export function renderModels({ root, api, meta, watch }) {
     return h("details", { class: "prompt" }, h("summary", {}, icon("chevron", 16), h("span", {}, label), tag), h("div", { class: "price-body" }, area, h("div", { class: "stat-tools" }, h("span", { class: "muted" }, `占位符：${hint}`), h("span", { class: "spacer" }), undo)));
   }
 
-  const draw = () => {
-    const opened = [...holder.querySelectorAll("details")].map((x) => x.open);
-    holder.replaceChildren(
-      section(
-        "模型",
-        "群分析、AI 头衔和漫画分镜用的对话模型；调用失败时会换会话的备用模型再试一次",
-        model("stats_provider", "默认模型", null, "跟随会话的模型"),
-        uses.map((x) => model(`stats_provider_${x.key}`, x.label, null, "用默认模型")),
-        row("同时调用", "同时最多向大模型发几个请求；提示请求太频繁时调小", number(draft.stats_parallel, set("stats_parallel"), { min: 1, max: 8, label: "同时调用", suffix: "个" })),
-      ),
-      section(
-        "数据与图片",
-        "发言数一直保留；聊天文字只在需要分析的群里保存",
-        row("聊天文字保留", "超过后自动删除，不能少于要分析的天数", number(draft.stats_keep_days, set("stats_keep_days"), { min: 1, max: 30, label: "聊天文字保留", suffix: "天" })),
-        row("文转图服务在海外", "图片里的字体和装饰改用海外地址加载；图片字体不对或生成很慢时再试", toggle(draft.stats_overseas, set("stats_overseas"), "文转图服务在海外")),
-      ),
-      section("提示词", "留空或和内置的一样时，会一直使用最新的内置提示词", prompts.map(prompt)),
-    );
-    holder.querySelectorAll("details").forEach((x, i) => (x.open = opened[i] ?? false));
-    update();
-  };
-
-  const save = button("保存", {
-    kind: "primary",
-    onclick: async () => {
-      if (Object.values(draft).includes(null)) return toast("有数值没有填写或超出范围，请检查标红的输入框", "error");
-      await attempt(save, async () => {
-        const { settings } = await api("stats/settings", draft);
-        meta.settings = settings;
-        base = read();
-        draft = { ...base };
-        toast("已保存");
-        draw();
-      });
-      return update();
-    },
-  });
-  foot.append(
-    h("span", { class: "spacer" }),
-    button("撤销", {
-      onclick: () => {
-        draft = { ...base };
-        draw();
-      },
-    }),
-    save,
-  );
-  root.append(holder, h("section", { class: "card save-card" }, foot));
-  draw();
+  return [
+    row(
+      "模型",
+      "调用失败时会换会话的备用模型再试一次",
+      select(withCurrent([{ value: "", label: "跟随会话的模型" }, ...models], draft.stats_provider), draft.stats_provider, set("stats_provider"), { label: "模型", width: 280 }),
+    ),
+    row("聊天文字保留", "超过后自动删除，不能少于要分析的天数；只有需要分析的群才保存聊天文字", number(draft.stats_keep_days, set("stats_keep_days"), { min: 1, max: 30, label: "聊天文字保留", suffix: "天" })),
+    row("提示词", "点击展开修改，清空则用内置的", h("div", { class: "prompts" }, prompts.map(prompt)), { stack: true }),
+  ];
 }

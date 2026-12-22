@@ -29,12 +29,22 @@ HIDDEN = "匿名群友"
 _COLORS = ("#607d8b", "#2196f3", "#f44336", "#e91e63", "#ff9800", "#4caf50", "#009688")
 _MENTION = re.compile(r"\[([\w.:@-]{1,128})\]")
 
-# 主题用到的字体和装饰图片，国内外各有一套地址
+# 主题用到的字体和装饰图片的地址；装饰图片有一个备用的
 _REPO = "SXP-Simon/astrbot_plugin_qq_group_daily_analysis@v6.2.2/assets"
-_CDN = {False: "https://cdn.jsdmirror.com", True: "https://cdn.jsdelivr.net"}
-_FONTS = {
-    False: ("https://fonts.loli.net", "https://gstatic.loli.net"),
-    True: ("https://fonts.googleapis.com", "https://fonts.gstatic.com"),
+_CDN, _SPARE = "https://cdn.jsdmirror.com", "https://cdn.jsdelivr.net"
+_ASSETS = f"{_CDN}/gh/{_REPO}"
+_RESOURCES: dict[str, Any] = {
+    "report_language": None,
+    # 简体中文优先
+    "t2i_font_source": "Mainland",
+    "t2i_font_mode": "network",
+    "t2i_google_fonts_mirror": "https://fonts.loli.net",
+    "t2i_gstatic_mirror": "https://gstatic.loli.net",
+    "t2i_npm_mirror": f"{_CDN}/npm",
+    "cdn_assets_base": _ASSETS,
+    "t2i_atri_font_mirror": f"{_ASSETS}/ATRI",
+    "t2i_miku_assets_mirror": f"{_ASSETS}/HatsuneMiku",
+    "t2i_maria_assets_mirror": f"{_ASSETS}/maria",
 }
 
 # 装饰图片加载失败时换另一个地址，还不行就不显示，免得留下破图的图标
@@ -47,33 +57,7 @@ document.addEventListener("error", function (event) {
   img.dataset.again = "1";
   img.src = img.src.replace(hosts[from], hosts[1 - from]);
 }, true);
-</script>""".replace("HOSTS", json.dumps(list(_CDN.values())))
-
-
-def _resources(overseas: bool) -> dict[str, Any]:
-    cdn, (fonts, gstatic) = _CDN[overseas], _FONTS[overseas]
-    assets = f"{cdn}/gh/{_REPO}"
-    return {
-        "report_language": None,
-        "t2i_font_source": "Overseas" if overseas else "Mainland",
-        "t2i_font_mode": "network",
-        "t2i_google_fonts_mirror": fonts,
-        "t2i_gstatic_mirror": gstatic,
-        "t2i_npm_mirror": f"{cdn}/npm",
-        "cdn_assets_base": assets,
-        "t2i_atri_font_mirror": f"{assets}/ATRI",
-        "t2i_miku_assets_mirror": f"{assets}/HatsuneMiku",
-        "t2i_maria_assets_mirror": f"{assets}/maria",
-        "avatar_reuse_registry": {},
-        "avatar_reuse_aliases": {},
-    }
-
-
-def mirror_fonts(page: str, overseas: bool) -> str:
-    """卡片模板里写的是谷歌字体的原地址，国内改用镜像。"""
-    for old, new in zip(_FONTS[True], _FONTS[overseas], strict=True):
-        page = page.replace(old, new)
-    return page
+</script>""".replace("HOSTS", json.dumps([_CDN, _SPARE]))
 
 
 @lru_cache(maxsize=16)
@@ -187,12 +171,12 @@ class _Names:
         return Markup("".join(parts).replace("\n", "<br>"))
 
 
-def _label(mbti: str, mode: str, overseas: bool) -> dict[str, Any]:
+def _label(mbti: str, mode: str) -> dict[str, Any]:
     display, image = _personality()[mode.lower()].get(mbti, ["", ""])
     return {
         "mbti": mbti,
         "profile_display": mbti if mode == MBTI else display,
-        "profile_image": f"{_CDN[overseas]}/{image}" if image else "",
+        "profile_image": f"{_CDN}/{image}" if image else "",
         "profile_image_opacity": 0.8,
         "profile_image_size_mode": "contain",
     }
@@ -206,13 +190,17 @@ def report_html(
     group_name: str,
     label: str = MBTI,
     hide_names: bool = False,
-    overseas: bool = False,
 ) -> tuple[str, int]:
     """返回 (网页, 图片宽度)。"""
     if theme not in THEMES:
         theme = DEFAULT_THEME
     env = _environment(theme)
-    shared = {**_resources(overseas), "hide_user_names": hide_names}
+    shared = {
+        **_RESOURCES,
+        "avatar_reuse_registry": {},
+        "avatar_reuse_aliases": {},
+        "hide_user_names": hide_names,
+    }
     who = _Names(people(report), avatars, hide_names)
     stats = report["stats"]
 
@@ -236,7 +224,7 @@ def report_html(
             "title": t["title"],
             "reason": who.rich(t["reason"]),
             "avatar_data": avatars.get(t["user_id"], ""),
-            **_label(t["mbti"], label, overseas),
+            **_label(t["mbti"], label),
         }
         for t in report["titles"]
     ]
@@ -314,7 +302,7 @@ def report_text(
     if report["titles"]:
         lines.append("\n【群友称号】")
         for row in report["titles"]:
-            kind = _label(row["mbti"], label, False)["profile_display"]
+            kind = _label(row["mbti"], label)["profile_display"]
             tail = f"（{kind}）" if kind else ""
             lines.append(
                 f"· {who.name(row['user_id'])}：{row['title']}{tail}\n"

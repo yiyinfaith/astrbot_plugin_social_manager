@@ -45,8 +45,6 @@ AT_PROMPT = (
     "示例：你好[at:123456789]，关于你的问题...\n"
     "艾特全体示例：[at:all]请大家注意以下通知..."
 )
-# 数据统计里能单独指定模型的用途；不指定的用「默认模型」，再没有就用会话的模型
-STATS_USES = ("topics", "titles", "quotes", "quality", "rank_titles", "comic")
 # 对所有平台和群生效的设置，面板「全局设置」和插件配置页都能改
 SETTING_DEFAULTS: dict[str, Any] = {
     # 机器人管理员；没填时用 AstrBot 自己的
@@ -58,11 +56,8 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "spam_count": 5,
     "spam_interval": 0.5,
     "stats_provider": "",
-    **{f"stats_provider_{key}": "" for key in STATS_USES},
-    "stats_parallel": 2,
     "stats_keep_days": 7,
-    "stats_overseas": False,
-    **{f"stats_prompt_{key}": "" for key in PROMPTS},
+    **{f"stats_prompt_{key}": item[1] for key, item in PROMPTS.items()},
 }
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
@@ -74,17 +69,13 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
     "spam_count": ("spam", "count"),
     "spam_interval": ("spam", "interval"),
     "stats_provider": ("stats", "provider"),
-    **{f"stats_provider_{key}": ("stats", f"provider_{key}") for key in STATS_USES},
-    "stats_parallel": ("stats", "parallel"),
     "stats_keep_days": ("stats", "keep_days"),
-    "stats_overseas": ("stats", "overseas"),
-    **{f"stats_prompt_{key}": ("stats_prompts", key) for key in PROMPTS},
+    **{f"stats_prompt_{key}": ("stats", f"{key}_prompt") for key in PROMPTS},
 }
 # (最小值, 最大值)；配置页可以随便填，读取时收回范围内
 SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_count": (2, 50),
     "spam_interval": (0.1, 60),
-    "stats_parallel": (1, 8),
     "stats_keep_days": (1, 30),
 }
 

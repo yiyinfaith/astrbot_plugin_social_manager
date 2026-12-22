@@ -19,7 +19,7 @@ from ..stats.options import BY_TIME, CARD_THEMES, FOLLOW_PERSONA
 from ..stats.periods import RANK_NAME, Period, PeriodError, make, parse, previous
 from ..stats.prompts import fill
 from ..stats.render import RenderError
-from ..stats.report_page import cards, mirror_fonts
+from ..stats.report_page import cards
 from ..stats.store import Person
 from .members import SenderFilter
 
@@ -240,9 +240,8 @@ class RankingService:
         return name if name in _CARDS else SIMPLE
 
     async def _draw(self, template: str, width: int, **values: Any) -> bytes:
-        overseas = self.app.store.settings()["stats_overseas"]
         page = cards().get_template(f"{template}.html").render(**values)
-        return await self.stats.renderer.image(mirror_fonts(page, overseas), width)
+        return await self.stats.renderer.image(page, width)
 
     async def picture(
         self, ops: BaseOps, ctx: Ctx, board: Board, limit: int = 0, me: str = ""

@@ -878,6 +878,7 @@ class WebApi:
                 "at_prompt": prompt or AT_PROMPT,
                 "spam_count": count,
                 "spam_interval": interval,
+                **self.stats.settings(body),
             }
         )
         return {"settings": self._settings()}

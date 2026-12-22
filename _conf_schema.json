@@ -75,62 +75,14 @@
   "stats": {
     "description": "数据统计",
     "type": "object",
-    "hint": "群分析、AI 头衔和漫画分镜用的对话模型，以及聊天文字的保留时间。也可以在插件页面的「数据统计 → 模型与提示词」里改；各群的开关和样式只能在插件页面设置。",
+    "hint": "群分析、AI 头衔和漫画分镜用的模型和提示词，以及聊天文字的保留时间。也可以在插件页面的「全局设置」里改；各群的开关和样式在插件页面的「数据统计」里设置。",
     "items": {
       "provider": {
-        "description": "默认模型",
+        "description": "模型",
         "type": "string",
         "_special": "select_provider",
         "default": "",
         "hint": "留空则跟随会话的模型；调用失败时会换会话的备用模型再试一次"
-      },
-      "provider_topics": {
-        "description": "话题的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "provider_titles": {
-        "description": "群友称号的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "provider_quotes": {
-        "description": "金句的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "provider_quality": {
-        "description": "聊天锐评的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "provider_rank_titles": {
-        "description": "发言榜头衔的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "provider_comic": {
-        "description": "漫画分镜的模型",
-        "type": "string",
-        "_special": "select_provider",
-        "default": "",
-        "hint": "留空则用默认模型"
-      },
-      "parallel": {
-        "description": "同时调用",
-        "type": "int",
-        "default": 2,
-        "hint": "同时最多向大模型发几个请求，1～8；提示请求太频繁时调小"
       },
       "keep_days": {
         "description": "聊天文字保留天数",
@@ -138,69 +90,56 @@
         "default": 7,
         "hint": "1～30 天，超过后自动删除，不能少于要分析的天数；只有需要分析的群才保存聊天文字"
       },
-      "overseas": {
-        "description": "文转图服务在海外",
-        "type": "bool",
-        "default": false,
-        "hint": "图片里的字体和装饰改用海外地址加载；图片字体不对或生成很慢时再试"
-      }
-    }
-  },
-  "stats_prompts": {
-    "description": "数据统计的提示词",
-    "type": "object",
-    "hint": "留空则用内置的提示词；内置内容可以在插件页面的「数据统计 → 模型与提示词」里查看。",
-    "items": {
-      "topics": {
-        "description": "话题",
+      "topics_prompt": {
+        "description": "话题的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${messages} 聊天记录，${count} 数量上限",
+        "default": "请从下面的群聊记录里提取 1 到 ${count} 个主要话题。记录较多时尽量覆盖不同的话题。\n\n每个话题包含：\n- topic：话题名称，10 个字以内\n- contributors：主要参与者的用户 ID，最多 5 个，按参与程度排序\n- detail：话题详情，说清楚谁做了什么、前因后果，有结论或共识的要写出来\n\n要求：\n- detail 用你自己的人设和口吻来写。\n- 提到群友时写成 `[用户ID]`，例如 `[123456]`，这样才能显示出头像和昵称；不要只写昵称，也不要写没有方括号的 ID。\n- 优先选讨论深入、参与人数多的话题，忽略刷屏、表情和没有内容的闲聊。\n- 没有明确的话题时返回 []。\n\n聊天记录的格式是 `[HH:MM] [用户ID]: 内容`：\n\n${messages}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n[{\"topic\": \"话题名称\", \"contributors\": [\"123456\", \"654321\"], \"detail\": \"[123456] 分享了……，[654321] 补充了……\"}]",
+        "hint": "占位符：${messages} 聊天记录，${count} 数量上限；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"
       },
-      "titles": {
-        "description": "群友称号",
+      "titles_prompt": {
+        "description": "群友称号的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${users} 群友的发言数据",
+        "default": "请根据下面的发言数据，给每位群友起一个称号，并推测 MBTI 类型。\n\n要求：\n- 每人只有一个称号，称号不能重复，8 个字以内。\n- 称号要贴合数据，例如：发言最多的「龙王」、深夜发言多的「夜猫子」、表情多的「表情包军火库」、单条很长的「评论家」、经常回复别人的「互动达人」，也可以自己发挥。\n- reason 用你自己的人设和口吻写一两句理由，不要使用侮辱性的词。\n\n发言数据：\n\n${users}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n[{\"user_id\": \"123456\", \"title\": \"称号\", \"mbti\": \"ENFP\", \"reason\": \"理由\"}]",
+        "hint": "占位符：${users} 群友的发言数据；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"
       },
-      "quotes": {
-        "description": "金句",
+      "quotes_prompt": {
+        "description": "金句的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${messages} 聊天记录，${count} 数量上限",
+        "default": "请从下面的群聊记录里挑出最多 ${count} 句「金句」：脑洞清奇、逻辑跳脱、反差强烈，或者一本正经地胡说八道，让人看了印象深刻的原话。\n\n每句包含：\n- content：原话，一字不改\n- sender：说这句话的人的用户 ID，必须和记录里的一致\n- reason：为什么选它，用你自己的人设和口吻来写\n\n要求：\n- 不选单纯的网络热词和复读。\n- 不选涉及隐私、色情或人身攻击的内容。\n- 提到群友时写成 `[用户ID]`，例如 `[123456]`，这样才能显示出头像和昵称；不要只写昵称，也不要写没有方括号的 ID。\n- 没有合适的就少选，或者返回 []。\n\n聊天记录的格式是 `[HH:MM] [用户ID]: 内容`：\n\n${messages}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n[{\"content\": \"原话\", \"sender\": \"123456\", \"reason\": \"理由\"}]",
+        "hint": "占位符：${messages} 聊天记录，${count} 数量上限；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"
       },
-      "quality": {
-        "description": "聊天锐评",
+      "quality_prompt": {
+        "description": "聊天锐评的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${messages} 聊天记录",
+        "default": "请给下面的群聊记录写一份「聊天质量锐评」。\n\n要求：\n- 把聊天内容分成 3 到 6 个维度，name 是 2 到 6 个字的概括，例如「技术讨论」「情感树洞」「无意义水群」，不要出现人名、项目名和具体的事件。\n- percentage 是这个维度占的比例，总和不超过 100。\n- comment 是对这个维度的一句点评，可以具体提到发生了什么，语气犀利、幽默或温情都行，符合你自己的人设。\n- title 和 subtitle 是这份报告的主标题和副标题，summary 是一句总结。\n\n聊天记录的格式是 `[HH:MM] [用户ID]: 内容`：\n\n${messages}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n{\"title\": \"今日主题\", \"subtitle\": \"副标题\", \"dimensions\": [{\"name\": \"技术讨论\", \"percentage\": 40, \"comment\": \"点评\"}], \"summary\": \"一句话总结\"}",
+        "hint": "占位符：${messages} 聊天记录；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"
       },
-      "summary": {
-        "description": "汇总锐评",
+      "summary_prompt": {
+        "description": "汇总锐评的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${reviews} 各时段的点评",
+        "default": "下面是同一个群在不同时段的几份聊天点评，请合并成一份完整的「聊天质量锐评」。\n\n要求：\n- 归纳出 3 到 6 个能代表全部时段的维度，name 是 2 到 6 个字的概括，不要出现具体的事件。\n- percentage 按各时段的占比和消息数综合估计，总和不超过 100。\n- comment 融合各时段里有意思的内容，用你自己的人设和口吻来写。\n- title、subtitle 和 summary 概括全部时段。\n\n各时段的点评：\n\n${reviews}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n{\"title\": \"今日主题\", \"subtitle\": \"副标题\", \"dimensions\": [{\"name\": \"技术讨论\", \"percentage\": 40, \"comment\": \"点评\"}], \"summary\": \"一句话总结\"}",
+        "hint": "占位符：${reviews} 各时段的点评；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"
       },
-      "rank_titles": {
-        "description": "发言榜头衔",
+      "rank_titles_prompt": {
+        "description": "发言榜头衔的提示词",
         "type": "text",
-        "default": "",
-        "hint": "占位符：${users} 群友的发言数据",
+        "default": "你擅长给群友起有趣的头衔。请根据下面的发言数据，给每个人起一个头衔，并配一个颜色。\n\n要求：\n- 头衔不超过 6 个字，不能重复，风格可以霸气、搞怪或中二，不要使用侮辱性的词。\n- 结合发言数、排名和活跃天数来想，前 3 名可以更夸张。\n- color 是和头衔气质相配的十六进制颜色，要够深，放在浅色背景上看得清。\n\n发言数据：\n\n${users}\n\n只返回 JSON，不要写代码块标记和任何说明文字。字符串里的双引号写成 \\\" 。格式：\n{\"titles\": {\"123456\": {\"title\": \"头衔\", \"color\": \"#3B82F6\"}}}",
+        "hint": "占位符：${users} 群友的发言数据；清空则用内置的提示词",
         "editor_mode": true,
         "editor_language": "markdown",
         "editor_theme": "vs-light"

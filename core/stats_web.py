@@ -1,4 +1,4 @@
-"""「数据统计」页面的接口：发言数据、分析报告、群漫画，以及模型和提示词。"""
+"""「数据统计」页面的接口：发言数据、分析报告、群漫画，以及全局设置里的模型和提示词。"""
 
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ from .stats.options import (
 from .stats.periods import TITLES, Period, PeriodError, make, parse
 from .stats.prompts import PROMPTS
 from .stats.render import data_url
-from .store import STATS_USES
 
 if TYPE_CHECKING:
     from .app import App
@@ -45,14 +44,6 @@ PROMPT_MAX = 20_000
 # 后台任务做完后，结果最多留这么久等页面来取
 JOB_KEEP = 1800
 REPORT, COMIC = "report", "comic"
-USE_LABELS = {
-    "topics": "话题",
-    "titles": "群友称号",
-    "quotes": "金句",
-    "quality": "聊天锐评",
-    "rank_titles": "发言榜头衔",
-    "comic": "漫画分镜",
-}
 TRIGGERS = {"auto": "定时", "command": "指令", "tool": "对话", "page": "页面"}
 
 
@@ -88,7 +79,6 @@ class StatsApi:
             ("stats/run", self.run, "POST", "开始分析或画漫画"),
             ("stats/job", self.job, "POST", "分析或漫画的进度"),
             ("stats/comic/send", self.comic_send, "POST", "把漫画发到群里"),
-            ("stats/settings", self.settings, "POST", "保存模型和提示词"),
         ]
 
     # ---------- 公共 ----------
@@ -125,7 +115,6 @@ class StatsApi:
             "no_persona": NO_PERSONA,
             "personas": [x["id"] for x in self.app.bot.personas()],
             "providers": providers,
-            "uses": [{"key": k, "label": USE_LABELS[k]} for k in STATS_USES],
             "prompts": [
                 {"key": key, "label": label, "builtin": text, "hint": hint}
                 for key, (label, text, _, hint) in PROMPTS.items()
@@ -454,28 +443,24 @@ class StatsApi:
 
     # ---------- 模型和提示词 ----------
 
-    async def settings(self, body: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def settings(body: dict[str, Any]) -> dict[str, Any]:
+        """检查「全局设置」里数据统计的部分；没有提交的不改。"""
         values: dict[str, Any] = {}
-        ranges = {
-            "stats_parallel": (1, 8, "同时调用"),
-            "stats_keep_days": (1, 30, "保留天数"),
-        }
-        for key, value in body.items():
-            if key in ranges:
-                low, high, label = ranges[key]
-                if type(value) is not int or not low <= value <= high:
-                    raise ConfigError(f"{label}应为 {low}～{high} 的整数")
-                values[key] = value
-            elif key == "stats_overseas":
-                values[key] = bool(value)
-            elif key.startswith(("stats_provider", "stats_prompt_")):
-                text = str(value or "").replace("\r\n", "\n").strip()
-                if len(text) > PROMPT_MAX:
-                    raise ConfigError(f"提示词不能超过 {PROMPT_MAX} 个字符")
-                name = key.removeprefix("stats_prompt_")
-                if name in PROMPTS and text == PROMPTS[name][1].strip():
-                    # 和内置的一样就不用存，以后内置的更新了能跟上
-                    text = ""
-                values[key] = text
-        await self.app.store.save_settings(values)
-        return {"settings": self.app.store.settings()}
+        if "stats_provider" in body:
+            values["stats_provider"] = str(body["stats_provider"] or "").strip()
+        if "stats_keep_days" in body:
+            days = body["stats_keep_days"]
+            if type(days) is not int or not 1 <= days <= 30:
+                raise ConfigError("聊天文字的保留天数应为 1～30 的整数")
+            values["stats_keep_days"] = days
+        for name, (label, builtin, *_) in PROMPTS.items():
+            key = f"stats_prompt_{name}"
+            if key not in body:
+                continue
+            text = str(body[key] or "").replace("\r\n", "\n").strip()
+            if len(text) > PROMPT_MAX:
+                raise ConfigError(f"「{label}」的提示词不能超过 {PROMPT_MAX} 个字符")
+            # 清空就是改回内置的
+            values[key] = text or builtin
+        return values

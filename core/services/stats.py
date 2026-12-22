@@ -98,7 +98,6 @@ class StatsService:
         self._seats: dict[tuple[str, str], tuple[str, float]] = {}
         self._checked: datetime | None = None
         self._done: dict[str, float] = {}
-        self._gate: tuple[int, asyncio.Semaphore] = (0, asyncio.Semaphore(1))
 
     def handlers(self) -> dict[str, Any]:
         return {**self.ranking.handlers(), **self.report.handlers()}
@@ -259,10 +258,9 @@ class StatsService:
 
     # ---------- 大模型 ----------
 
-    def _providers(self, kind: str, umo: str) -> list[str]:
-        """按顺序尝试的模型：这一项指定的、默认的、会话的、会话的备用模型。"""
-        settings = self.app.store.settings()
-        found = [settings.get(f"stats_provider_{kind}"), settings["stats_provider"]]
+    def _providers(self, umo: str) -> list[str]:
+        """按顺序尝试的模型：设置里指定的、会话的、会话的备用模型。"""
+        found = [self.app.store.settings()["stats_provider"]]
         context = self.app.context
         try:
             using = context.get_using_provider(umo=umo)
@@ -292,32 +290,25 @@ class StatsService:
             return ""
         return str((persona or {}).get("prompt") or "")
 
-    def _limit(self) -> asyncio.Semaphore:
-        size = self.app.store.settings()["stats_parallel"]
-        if self._gate[0] != size:
-            self._gate = (size, asyncio.Semaphore(size))
-        return self._gate[1]
-
     async def models(self, umo: str, persona: str, platform: str) -> Models:
         system = await self._persona(persona, umo, platform)
         settings = self.app.store.settings()
         tried: dict[str, int] = {}
 
         async def ask(kind: str, prompt: str) -> Any:
-            ids = self._providers(kind, umo)
+            ids = self._providers(umo)
             if not ids:
                 raise NoModel(
                     "没有可用的模型，请先在 AstrBot 里添加，或在插件页面的"
-                    "「数据统计」里指定"
+                    "「全局设置」里指定"
                 )
             # 第二次换下一个模型
             index = tried[kind] = tried.get(kind, -1) + 1
-            async with self._limit():
-                return await self.app.context.llm_generate(
-                    chat_provider_id=ids[min(index, len(ids) - 1)],
-                    prompt=prompt,
-                    system_prompt=system or None,
-                )
+            return await self.app.context.llm_generate(
+                chat_provider_id=ids[min(index, len(ids) - 1)],
+                prompt=prompt,
+                system_prompt=system or None,
+            )
 
         return Models(
             ask,

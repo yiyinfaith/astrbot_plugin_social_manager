@@ -44,8 +44,6 @@ HISTORY_MAX = 5000
 REST_MIN = 20
 # 画漫画时，这么久以内的报告里的话题可以直接用
 FRESH_SECONDS = 12 * 3600
-# 定时报告同时进行的群数
-AUTO_PARALLEL = 2
 AIGEN = "astrbot_plugin_aigen"
 NO_AIGEN = "群漫画需要 AIGen 插件（astrbot_plugin_aigen），请先安装并启用"
 
@@ -56,7 +54,6 @@ class ReportService:
         self.app = stats.app
         self.store = stats.store
         self._busy: dict[tuple[str, str], str] = {}
-        self._queue = asyncio.Semaphore(AUTO_PARALLEL)
 
     def handlers(self) -> dict[str, Any]:
         return {"report": self.cmd_report, "comic": self.cmd_comic}
@@ -244,7 +241,6 @@ class ReportService:
             group_name=report.get("group_name") or ctx.group_id,
             label=data["label"],
             hide_names=data["hide_names"],
-            overseas=self.app.store.settings()["stats_overseas"],
         )
         return await self.stats.renderer.image(page, width, "high")
 
@@ -433,25 +429,24 @@ class ReportService:
 
     async def push(self, ops: BaseOps, gid: str) -> None:
         pid = ops.platform_id
-        async with self._queue:
-            if await self.app.billing.group_stopped(pid, gid):
-                return
-            ctx = ops.stored_context(gid)
-            event = ctx.event = self.stats.background(ops, ctx)
-            try:
-                report = await self.analyze(ops, ctx, trigger="auto")
-                await self.stats.send(ops, ctx, await self.reply(ops, ctx, report))
-            except Exception as exc:
-                logger.warning("[社交] 群 %s 的定时分析没有完成：%s", gid, exc)
-                return
-            if not self.stats.config(ctx, "comic")["auto"] or not report["topics"]:
-                return
-            try:
-                topics = self._named_topics(report)
-                chain = await self.comic(ops, ctx, event, topics=topics)
-                await self.stats.send(ops, ctx, chain)
-            except Exception as exc:
-                logger.warning("[社交] 群 %s 的定时漫画没有完成：%s", gid, exc)
+        if await self.app.billing.group_stopped(pid, gid):
+            return
+        ctx = ops.stored_context(gid)
+        event = ctx.event = self.stats.background(ops, ctx)
+        try:
+            report = await self.analyze(ops, ctx, trigger="auto")
+            await self.stats.send(ops, ctx, await self.reply(ops, ctx, report))
+        except Exception as exc:
+            logger.warning("[社交] 群 %s 的定时分析没有完成：%s", gid, exc)
+            return
+        if not self.stats.config(ctx, "comic")["auto"] or not report["topics"]:
+            return
+        try:
+            topics = self._named_topics(report)
+            chain = await self.comic(ops, ctx, event, topics=topics)
+            await self.stats.send(ops, ctx, chain)
+        except Exception as exc:
+            logger.warning("[社交] 群 %s 的定时漫画没有完成：%s", gid, exc)
 
     # ---------- 指令 ----------
 

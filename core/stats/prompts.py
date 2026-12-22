@@ -107,6 +107,8 @@ ${{users}}
 {_JSON}格式：
 {{"titles": {{"123456": {{"title": "头衔", "color": "#3B82F6"}}}}}}"""
 
+# 内置提示词是插件配置的默认值，用户装上后就存进了配置。以后改动时要认出旧版的文字并
+# 换成新的，否则老用户会一直用旧的。
 # 设置键的后缀 -> (名称, 内置提示词, 必须出现的占位符, 说明)
 PROMPTS: dict[str, tuple[str, str, str, str]] = {
     "topics": ("话题", TOPICS, "messages", "${messages} 聊天记录，${count} 数量上限"),
