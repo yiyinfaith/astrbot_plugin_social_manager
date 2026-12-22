@@ -340,8 +340,6 @@ ACCOUNT_SECTIONS = (
     "persona",
 )
 CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms", "chat_billing")
-# 在「数据统计」页面设置，和群的其他设置分开
-STATS_SECTIONS = ("stats", "report", "comic")
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
 )

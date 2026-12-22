@@ -1,4 +1,4 @@
-"""「数据统计」页面的接口：发言数据、分析报告、群漫画，以及全局设置里的模型和提示词。"""
+"""数据统计的页面接口：发言数据、分析报告、群漫画，以及全局设置里的模型和提示词。"""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from astrbot.core.provider.entities import ProviderType
 
 from . import clock
 from .platforms.base import BaseOps, Ctx, OpError, brief, read_image
-from .schema import STATS_SECTIONS, ConfigError
+from .schema import ConfigError
 from .services.ranking import Board
 from .services.report import AIGEN, DAYS_MAX
 from .stats.options import (
@@ -48,25 +48,20 @@ TRIGGERS = {"auto": "定时", "command": "指令", "tool": "对话", "page": "�
 
 
 class StatsApi:
-    """scope 把请求里的平台和群取出来；caps 是这个群能用的平台功能。"""
+    """scope 把请求里的平台和群取出来。"""
 
     def __init__(
         self,
         app: App,
         scope: Callable[[dict[str, Any]], tuple[str, str, BaseOps | None]],
-        caps: Callable[[BaseOps | None, str], list[str]],
-        groups: Handler,
     ) -> None:
         self.app = app
-        self._scope, self._caps, self._groups = scope, caps, groups
+        self._scope = scope
         # (平台, 群) -> 正在做或刚做完的事情
         self._jobs: dict[tuple[str, str], dict[str, Any]] = {}
 
     def routes(self) -> list[tuple[str, Handler, str, str]]:
         return [
-            ("stats/groups", self.groups, "POST", "每个群的发言数"),
-            ("stats/group", self.group, "POST", "统计、分析和漫画的设置"),
-            ("stats/delete", self.delete, "POST", "删除一个群的统计数据"),
             ("stats/speech", self.speech, "POST", "一个群的发言数据"),
             ("stats/speech/image", self.speech_image, "POST", "预览发言榜图片"),
             ("stats/speech/send", self.speech_send, "POST", "把发言榜发到群里"),
@@ -95,7 +90,6 @@ class StatsApi:
             if item.meta().provider_type == ProviderType.CHAT_COMPLETION
         ]
         return {
-            "sections": STATS_SECTIONS,
             "card_themes": same(CARD_THEMES),
             "periods": [{"value": k, "label": v} for k, v in TITLES.items()],
             "repeats": REPEATS,
@@ -140,42 +134,32 @@ class StatsApi:
             raise OpError("平台没有运行")
         return ops, ops.stored_context(gid)
 
-    # ---------- 群 ----------
+    # ---------- 群聊管理里的部分 ----------
 
-    async def groups(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, _, _ = self._scope(body)
-        found = await self._groups(body)
+    async def counts(self, pid: str) -> dict[str, dict[str, int]]:
+        """有发言记录或分析报告的群 -> 发言数和报告数。"""
         store = self.app.stats.store
         today = clock.now().date()
-        counts = await store.overview(
-            pid, today.isoformat(), (today - timedelta(1)).isoformat()
-        )
+        yesterday = today - timedelta(1)
+        found = await store.overview(pid, today.isoformat(), yesterday.isoformat())
         reports = await store.report_counts(pid)
-        rows = {row["id"]: row for row in found["groups"]}
-        for gid in counts.keys() | reports.keys():
-            if gid not in rows:
-                # 群已经退出，但统计数据还在
-                name = self.app.store.group(pid, gid).get("name") or ""
-                rows[gid] = {"id": gid, "name": name, "avatar": "", "joined": False}
-        result = []
-        for gid, row in rows.items():
-            own = self.app.store.own_sections(pid, gid)
-            empty = {"today": 0, "yesterday": 0, "total": 0, "people": 0}
-            result.append(
-                {
-                    **{k: row.get(k) for k in ("id", "name", "avatar", "joined")},
-                    "own": sorted(own & set(STATS_SECTIONS)),
-                    **counts.get(gid, empty),
-                    "reports": reports.get(gid, (0, 0))[0],
-                    "auto": self._auto(pid, gid),
-                }
-            )
-        result.sort(
-            key=lambda x: (not x["joined"], -x["today"], -x["total"], x["name"])
-        )
-        return {"groups": result, "listed": found["listed"]}
+        return {
+            gid: {
+                **{k: found.get(gid, {}).get(k, 0) for k in ("today", "yesterday")},
+                "total": found.get(gid, {}).get("total", 0),
+                "reports": reports.get(gid, (0, 0))[0],
+            }
+            for gid in found.keys() | reports.keys()
+        }
 
-    def _auto(self, pid: str, gid: str) -> list[str]:
+    def traits(self, ops: BaseOps | None) -> dict[str, bool]:
+        """平台有没有表情回应事件，能不能读到以前的消息。"""
+        return {
+            "reactions": ops is None or type(ops).reaction is not BaseOps.reaction,
+            "history": ops is None or self.app.stats.has_history(ops),
+        }
+
+    def auto(self, pid: str, gid: str) -> list[str]:
         """这个群开了哪些定时任务。"""
         stats = self.app.store.peek(pid, gid, "stats")
         report = self.app.store.peek(pid, gid, "report")
@@ -185,35 +169,6 @@ class StatsApi:
         if report["enabled"] and report["auto"]:
             found.append("群分析")
         return found
-
-    async def group(self, body: dict[str, Any]) -> dict[str, Any]:
-        """不写群号时是平台默认。"""
-        pid, gid, ops = self._scope(body)
-        store = self.app.store
-        own = store.own_sections(pid, gid)
-        return {
-            "platform_id": pid,
-            "group_id": gid,
-            "sections": {
-                name: {
-                    "own": name in own,
-                    "config": store.section(pid, gid, name),
-                    "default": store.section(pid, "", name) if gid else None,
-                }
-                for name in STATS_SECTIONS
-            },
-            "caps": self._caps(ops, gid),
-            # 平台有没有表情回应事件，能不能读到以前的消息
-            "reactions": ops is None or type(ops).reaction is not BaseOps.reaction,
-            "history": ops is None or self.app.stats.has_history(ops),
-        }
-
-    async def delete(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, gid = self._group(body)
-        for section in STATS_SECTIONS:
-            await self.app.store.drop_section(pid, gid, section)
-        await self.app.stats.store.forget_group(pid, gid)
-        return {"ok": True}
 
     # ---------- 发言数据 ----------
 

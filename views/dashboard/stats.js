@@ -1,6 +1,6 @@
-// 数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
+// 群聊管理里的数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-3";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
 
 const pad = (value) => String(value).padStart(2, "0");
 const stamp = (seconds) => {
@@ -11,6 +11,9 @@ const count = (value) => value.toLocaleString("zh-CN");
 const shortDay = (day) => day.slice(5).replace("-", "/");
 const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const POLL_SECONDS = 3;
+// 数据下面还有设置，排行和报告先只列出这么多
+const RANKS_SHOWN = 10;
+const REPORTS_SHOWN = 5;
 
 const fail = (error) => toast(error.message, "error");
 
@@ -195,9 +198,13 @@ export function speechCard(editor) {
     clear.disabled = !result.total;
     preview.disabled = send.disabled = offline || !ranking.rows.length;
     if (!result.total) {
-      box.replaceChildren(empty(editor.detail.sections.stats.config.enabled ? "还没有发言记录，群里有人说话后就会出现" : "这个群没有开启发言统计，可以在「统计设置」里开启"));
+      box.replaceChildren(empty(editor.detail.sections.stats.config.enabled ? "还没有发言记录，群里有人说话后就会出现" : "这个群没有开启发言统计，可以在下面的「统计设置」里开启"));
       return;
     }
+    const ranks = h("div", {});
+    const rows = (list) => list.map((x) => rankRow(x, ranking.rows[0].count));
+    const all = button(`显示前 ${ranking.rows.length} 名`, { iconName: "chevron", small: true, onclick: () => ranks.replaceChildren(...rows(ranking.rows)) });
+    ranks.append(...rows(ranking.rows.slice(0, RANKS_SHOWN)), ranking.rows.length > RANKS_SHOWN ? h("div", { class: "more" }, all) : "");
     const range = ranking.from ? (ranking.from === ranking.to ? ranking.from : `${ranking.from} 至 ${ranking.to}`) : "";
     box.replaceChildren(
       h("div", { class: "stat-tiles" }, tile("今日", chart.at(-1).count, "条"), tile("昨日", chart.at(-2).count, "条"), tile("总发言", result.total, "条"), tile("发言人数", result.people, "人")),
@@ -206,8 +213,7 @@ export function speechCard(editor) {
         "section",
         { class: "ranks" },
         h("h4", {}, ranking.title, h("span", { class: "muted" }, [range, `${count(ranking.total)} 条`, `${count(ranking.people)} 人`].filter(Boolean).join(" · "))),
-        ranking.rows.length ? ranking.rows.map((x) => rankRow(x, ranking.rows[0].count)) : h("p", { class: "muted" }, "这段时间没有人发言"),
-        ranking.people > ranking.rows.length && h("p", { class: "muted" }, `只列出前 ${ranking.rows.length} 名`),
+        ranking.rows.length ? ranks : h("p", { class: "muted" }, "这段时间没有人发言"),
       ),
     );
   }
@@ -319,11 +325,18 @@ export function reportsCard(editor) {
     try {
       const { reports, job } = await api("stats/reports", scope);
       if (newest && reports.length) opened.add(reports[0].id);
-      list.replaceChildren(...(reports.length ? reports.map(item) : [empty("还没有分析报告")]));
+      drawList(reports);
       if (!newest) follow(job);
     } catch (error) {
       list.replaceChildren(empty(error.message));
     }
+  }
+
+  function drawList(reports) {
+    if (!reports.length) return list.replaceChildren(empty("还没有分析报告"));
+    const rest = reports.slice(REPORTS_SHOWN);
+    const more = h("div", { class: "more" }, button(`显示其余 ${rest.length} 份`, { iconName: "chevron", small: true, onclick: () => more.replaceWith(...rest.map(item)) }));
+    return list.replaceChildren(...reports.slice(0, REPORTS_SHOWN).map(item), rest.length ? more : "");
   }
 
   function item(report) {
@@ -667,7 +680,7 @@ export function reportBody(editor, data, set, update, redraw) {
       has(quotes) && row("金句数量", null, number(data.quotes, set("quotes"), { min: 1, max: 15, label: "金句数量", suffix: "句" })),
       row("分析人格", "用谁的口吻来写", personaSelect(meta, data.persona, set("persona"), "分析人格", "不用人格")),
       row("报告形式", "图片生成失败时会改发文字", select(meta.stats.outputs, data.output, flip("output"), { label: "报告形式", width: 140 })),
-      image && row("图片主题", "在「分析报告」里可以换主题预览", select(meta.stats.themes, data.theme, set("theme"), { label: "图片主题", width: 140 })),
+      image && row("图片主题", editor.isSingle && "在上面打开一份报告，可以换主题预览", select(meta.stats.themes, data.theme, set("theme"), { label: "图片主题", width: 140 })),
       row("隐藏昵称", "报告里不显示群友的昵称", toggle(data.hide_names, set("hide_names"), "隐藏昵称")),
       row("附带文字", "和报告一起发出", caption, { stack: true }),
       image && keepRows(editor, data, set, redraw, "报告"),
@@ -683,7 +696,7 @@ export function comicBody(editor, data, set, update, redraw) {
   };
   return [
     !meta.stats.aigen && h("p", { class: "notice" }, "群漫画需要 AIGen 插件（astrbot_plugin_aigen），现在没有安装或没有启用。"),
-    row("定时报告后画漫画", "在「分析设置」里开启定时发送后有效；费用算在机器人管理员的 AIGen 账户上", toggle(data.auto, set("auto"), "定时报告后画漫画")),
+    row("定时报告后画漫画", "在上面的「分析设置」里开启定时发送后有效；费用算在机器人管理员的 AIGen 账户上", toggle(data.auto, set("auto"), "定时报告后画漫画")),
     row("画风", "点击切换；指令里也可以写画风名称", picks(meta.stats.styles, data.styles, flip("styles")), { stack: true }),
     data.styles.length > 1 && row("多种画风时", null, select(meta.stats.orders, data.order, set("order"), { label: "多种画风时", width: 140 })),
     row("AIGen 模型", "填 AIGen 里的模型名称", textInput(data.model, set("model"), { label: "AIGen 模型", placeholder: "留空则用 AIGen 的默认模型" })),

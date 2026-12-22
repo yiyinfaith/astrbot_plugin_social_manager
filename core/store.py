@@ -385,10 +385,8 @@ class Store:
         for key in keys:
             self._sections.pop(key, None)
 
-    async def copy_defaults(
-        self, source: str, target: str, sections: Collection[str] = COPIED
-    ) -> None:
-        for section in sections:
+    async def copy_defaults(self, source: str, target: str) -> None:
+        for section in COPIED:
             data = self._sections.get((source, DEFAULT_SCOPE, section))
             if data is None:
                 await self.drop_section(target, DEFAULT_SCOPE, section)

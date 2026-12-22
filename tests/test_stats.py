@@ -737,7 +737,7 @@ async def test_tool(bot, fake):
 async def test_page_groups_and_speech(bot, fake):
     await fill(bot, 0, u3=3, u4=1)
     await fill(bot, 1, u4=2)
-    groups = (await post(bot, "stats/groups", platform_id="qq"))["groups"]
+    groups = (await post(bot, "groups", platform_id="qq"))["groups"]
     assert groups[0]["id"] == GROUP
     assert (groups[0]["today"], groups[0]["yesterday"], groups[0]["total"]) == (4, 2, 6)
     data = await post(bot, "stats/speech", **SCOPE, period="day")
@@ -833,25 +833,36 @@ async def test_page_settings(bot, fake):
     assert "周末去爬山吗" in custom
 
 
-async def test_sections_are_separate(bot):
-    """数据统计和群聊管理的设置互不影响。"""
+async def test_stats_are_part_of_groups(bot):
+    """统计、分析和漫画的设置在群聊管理里，一起恢复默认、一起删除。"""
     await configure(bot, "stats", limit=5)
     await configure(bot, "guard", word_ban_time=5)
-    detail = await post(bot, "stats/group", **SCOPE)
-    assert set(detail["sections"]) == {"stats", "report", "comic"}
+    detail = await post(bot, "group", **SCOPE)
+    assert {"stats", "report", "comic", "guard"} <= set(detail["sections"])
     assert detail["sections"]["stats"]["own"] and detail["reactions"]
-    assert (await post(bot, "groups", platform_id="qq"))["groups"][0]["own"] == [
-        "guard"
-    ]
-    await post(bot, "group/reset", **SCOPE, stats=True)
-    assert bot.app.store.own_sections("qq", GROUP) == {"guard"}
-    await configure(bot, "stats", limit=5)
-    await post(bot, "default/reset", platform_id="qq", kind="group")
-    assert bot.app.store.own_sections("qq", GROUP) == {"stats"}
-    await fill(bot, 0, u3=1)
-    await post(bot, "stats/delete", **SCOPE)
+    row = (await post(bot, "groups", platform_id="qq"))["groups"][0]
+    assert row["own"] == ["guard", "stats"] and row["auto"] == []
+    await post(bot, "group/reset", **SCOPE)
     assert not bot.app.store.own_sections("qq", GROUP)
+    await configure(bot, "report", auto=True)
+    row = (await post(bot, "groups", platform_id="qq"))["groups"][0]
+    assert row["auto"] == ["群分析"]
+    await post(bot, "default/reset", platform_id="qq", kind="group")
+    assert not bot.app.store.own_sections("qq", GROUP)
+    await fill(bot, 0, u3=1)
+    await post(bot, "group/delete", **SCOPE)
     assert await ranking(bot) == {}
+
+
+async def test_groups_with_only_counts_are_listed(bot):
+    """只剩统计数据的群也要能找到，否则没法删除。"""
+    row = ("qq", "999", "2020-01-01", "u", 3, 0)
+    await bot.app.stats.store._write(
+        ("INSERT INTO stat_days VALUES (?,?,?,?,?,?)", [row])
+    )
+    rows = {x["id"]: x for x in (await post(bot, "groups", platform_id="qq"))["groups"]}
+    assert rows["999"]["total"] == 3 and rows["999"]["today"] == 0
+    assert not rows["999"]["joined"]
 
 
 @pytest.mark.parametrize(

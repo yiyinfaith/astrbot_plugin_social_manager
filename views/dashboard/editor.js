@@ -1,8 +1,8 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.8-3";
-import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-3";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-3";
+import { editWallet, expiryText } from "./billing.js?v=1.0.8-4";
+import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-4";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -16,12 +16,13 @@ const PLACEHOLDER_LABELS = {
 };
 
 const GROUP_TABS = [
-  { key: "welcome", label: "入群欢迎", cards: ["welcome"] },
-  { key: "leave", label: "退群通知", cards: ["leave", "kick"] },
+  { key: "greet", label: "进退群", cards: ["welcome", "leave", "kick"] },
   { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
   { key: "guard", label: "违禁与刷屏", cards: ["guard"] },
   { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
-  { key: "profile", label: "资料卡与相册", cards: ["profile", "album"] },
+  { key: "profile", label: "资料与相册", cards: ["profile", "album"] },
+  { key: "speech", label: "发言统计", cards: ["speech", "stats"] },
+  { key: "report", label: "分析与漫画", cards: ["reports", "report", "comic"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "billing"] },
 ];
@@ -49,22 +50,12 @@ const BOT_TABS = [
   { key: "requests", label: "待处理的申请", cards: ["requests"] },
 ];
 
-// 「数据统计」里某一个群；前两页只有选中群时才有
-const STATS_TABS = [
-  { key: "speech", label: "发言数据", cards: ["speech"] },
-  { key: "reports", label: "分析报告", cards: ["reports"] },
-  { key: "stats", label: "统计设置", cards: ["stats"] },
-  { key: "report", label: "分析设置", cards: ["report"] },
-  { key: "comic", label: "漫画设置", cards: ["comic"] },
-];
-
 const REQUEST_KINDS = { join: "进群申请", friend: "好友申请", invite: "群邀请" };
 
 const KINDS = {
   group: { tabs: GROUP_TABS, follow: "，跟随默认的群都会受影响" },
   chat: { tabs: CHAT_TABS, follow: "，跟随默认的私聊都会受影响" },
   account: { tabs: ACCOUNT_TABS, follow: "" },
-  stats: { tabs: STATS_TABS, follow: "，跟随默认的群都会受影响" },
   bot: { tabs: BOT_TABS, follow: "", none: "这个平台没有开放修改机器人资料的接口" },
 };
 
@@ -136,9 +127,9 @@ const CARD_INFO = {
   requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
   speech: ["发言数据", "和群里「发言榜」指令的数据一致"],
   reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
-  stats: ["发言统计", "「发言榜」「查看发言」「发言里程碑」指令的设置"],
-  report: ["群分析", "「群分析」指令和定时报告的设置"],
-  comic: ["群漫画", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来"],
+  stats: ["统计设置", "「发言榜」「查看发言」「发言里程碑」指令的设置"],
+  report: ["分析设置", "「群分析」指令和定时报告的设置"],
+  comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来"],
 };
 
 // 卡片 -> 后端的名单名称
@@ -188,7 +179,7 @@ export class Editor {
    * @param api  后端调用 (path, body) => Promise
    * @param meta bootstrap 返回的字段说明
    * @param onsaved 保存成功后的回调，用来刷新列表
-   * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号、bot 单个机器人、stats 数据统计
+   * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号、bot 单个机器人
    */
   constructor(root, { api, upload, meta, onsaved, kind }) {
     this.root = root;
@@ -226,7 +217,7 @@ export class Editor {
     // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
     this.remarks = new Map();
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew", "wallet"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"], stats: ["speech", "reports"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -282,8 +273,6 @@ export class Editor {
     if (name === "curfew" && !this.isGroup) return false;
     if (name === "wallet" && !this.isSingle) return false;
     if (["speech", "reports"].includes(name) && !this.isGroup) return false;
-    // 一项管理功能都没有的平台，没有指令可以设权限
-    if (name === "perms" && !this.caps.size) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
   }
 
@@ -482,6 +471,9 @@ export class Editor {
       const result = await this.api("group/section", { ...this.scope(), section: name, config });
       this.detail.sections[name] = { ...this.detail.sections[name], own: result.own, config: result.config };
     }, name, draw);
+    // 上面的数据卡片用到了这份设置
+    const above = { stats: "speech", report: "reports" }[name];
+    this.root.querySelector(`[data-section="${above}"]`)?.replaceWith(this.card(above));
   }
 
   /** 几项分别提交，部分失败时只留下没改成的。 */

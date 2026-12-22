@@ -703,6 +703,11 @@ textarea.input {
   margin-left: 4px;
 }
 
+.metric small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 /* ---------- 卡片与配置行 ---------- */
 
 .card {
@@ -1144,7 +1149,7 @@ textarea.input {
 
 .tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   overflow-x: auto;
   margin-bottom: 12px;
   /* 分隔线画在里面：用负边距去压线会多出 1 像素，出现竖向滚动条 */
@@ -1155,7 +1160,7 @@ textarea.input {
 .tabs button {
   position: relative;
   flex: none;
-  padding: 10px 14px;
+  padding: 10px;
   font-weight: 500;
   color: var(--muted);
   border-bottom: 2px solid transparent;
@@ -1931,6 +1936,15 @@ textarea.input {
 }
 
 @media (max-width: 560px) {
+  .detail-head {
+    flex-wrap: wrap;
+  }
+
+  .detail-actions {
+    flex-basis: 100%;
+    justify-content: flex-end;
+  }
+
   .contact-item:has(.contact-actions) .contact-copy {
     flex-basis: 100%;
   }
@@ -1999,6 +2013,11 @@ textarea.input {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* 和卡片标题、设置行左右对齐 */
+.card-body > :is(.stat-tools, .stat-box, .stat-result) {
+  margin-inline: 8px;
 }
 
 .stat-tools > .input {
@@ -2196,6 +2215,12 @@ textarea.input {
   gap: 10px;
   padding: 7px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.more {
+  display: flex;
+  justify-content: center;
+  margin-top: 8px;
 }
 
 .rank-row:last-of-type {

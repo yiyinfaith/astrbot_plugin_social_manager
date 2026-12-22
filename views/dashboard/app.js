@@ -1,20 +1,19 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.8-3";
-import { Editor } from "./editor.js?v=1.0.8-3";
-import { LOGOS } from "./logos.js?v=1.0.8-3";
-import { statsSettings } from "./stats.js?v=1.0.8-3";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-3";
+import { renderBilling } from "./billing.js?v=1.0.8-4";
+import { Editor } from "./editor.js?v=1.0.8-4";
+import { LOGOS } from "./logos.js?v=1.0.8-4";
+import { statsSettings } from "./stats.js?v=1.0.8-4";
+import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
 
 const VIEWS = {
-  groups: { label: "群聊管理", icon: "groups", desc: "每个群可以跟随平台默认，也可以单独设置" },
+  groups: { label: "群聊管理", icon: "groups", desc: "每个群的设置、发言统计和分析报告；设置可以跟随平台默认，也可以单独修改" },
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
   bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
-  stats: { label: "数据统计", icon: "chart", desc: "发言榜、群分析报告和群漫画；没有单独设置的群使用「默认配置 → 数据统计」" },
   billing: { label: "价格管理", icon: "wallet", desc: "模型价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，不可用的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
@@ -86,7 +85,7 @@ function render() {
   $("page-desc").textContent = view.desc;
   $("page-actions").replaceChildren();
   $("view").replaceChildren();
-  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), stats: () => renderBench(statsBench()), defaults: renderDefaults, billing: renderMoney, caps: renderCaps, settings: renderSettings })[state.view]();
+  ({ groups: () => renderBench(groupBench()), chats: () => renderBench(chatBench()), bots: () => renderBench(botBench()), defaults: renderDefaults, billing: renderMoney, caps: renderCaps, settings: renderSettings })[state.view]();
 }
 
 function makeEditor(root, kind, onsaved) {
@@ -134,9 +133,8 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
 
 /**
  * 左边列表、右边设置。spec 描述群聊和私聊不同的部分：
- *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口；rows 列表在返回结果里的名字，默认和 list 相同
- *   reset 恢复跟随默认时附带的参数
- *   metrics(items) 顶部数字；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
+ *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口，list 也是列表在返回结果里的名字
+ *   metrics(items) 顶部数字，每项是 [名称, 数字, 单位, 补充说明]；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
@@ -176,7 +174,7 @@ function renderBench(spec) {
   );
 
   function drawAll() {
-    metrics.replaceChildren(...spec.metrics(state.items).map(([label, value, unit]) => h("div", { class: "metric" }, h("span", {}, label), h("strong", {}, value, h("em", {}, unit)))));
+    metrics.replaceChildren(...spec.metrics(state.items).map(([label, value, unit, more]) => h("div", { class: "metric" }, h("span", {}, label), h("strong", {}, value, h("em", {}, unit)), more && h("small", {}, more))));
     drawList();
   }
 
@@ -258,7 +256,7 @@ function renderBench(spec) {
       if (keep === true) document.querySelector(".platform-bar").replaceWith(platformBar(load));
       const result = await api(spec.list, { platform_id: state.platform });
       if (mine !== ticket) return undefined;
-      state.items = result[spec.rows ?? spec.list];
+      state.items = result[spec.list];
       state.listed = result.listed;
       // 一项都没有时不分左右两栏
       if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
@@ -307,7 +305,7 @@ function renderBench(spec) {
       const done = () => {
         item.own = [];
       };
-      if ((await act(item, "group/reset", "已恢复为跟随默认", done, spec.reset)) && state.current === id) await show(id);
+      if ((await act(item, "group/reset", "已恢复为跟随默认", done)) && state.current === id) await show(id);
     };
     drawHead = () => {
       title.textContent = item.name || item.id;
@@ -387,6 +385,8 @@ function avatar(item, size = 34) {
 
 // ---------- 群聊管理 ----------
 
+const sum = (items, key) => items.reduce((total, item) => total + item[key], 0).toLocaleString("zh-CN");
+
 const groupBench = () => ({
   kind: "group",
   noun: "群",
@@ -396,17 +396,25 @@ const groupBench = () => ({
   search: "搜索群名或群号",
   none: "还没有群",
   unlisted: "这个平台不提供群列表，这里只显示机器人收到过消息的群",
-  resetText: "这个群单独设置的内容会被清除，黑名单、宵禁和「数据统计」里的设置保留。",
+  resetText: "这个群单独设置的内容会被清除，黑名单、宵禁、发言数据和分析报告保留。",
   metrics: (items) => [
-    ["群聊", items.filter((g) => g.joined).length, "个"],
-    ["单独设置", items.filter((g) => g.own.length).length, "个群"],
-    ["宵禁", items.filter((g) => g.curfew).length, "个群"],
-    ["可用功能", platform().caps.length, `/ ${Object.keys(state.meta.caps).length} 项`],
+    ["群聊", items.filter((g) => g.joined).length, "个", `今天 ${items.filter((g) => g.today).length} 个群有人发言`],
+    ["今日发言", sum(items, "today"), "条", `昨日 ${sum(items, "yesterday")} 条`],
+    ["分析报告", sum(items, "reports"), "份", `${items.filter((g) => g.auto.length).length} 个群开启了定时发送`],
+    ["单独设置", items.filter((g) => g.own.length).length, "个群", `${items.filter((g) => g.curfew).length} 个群有宵禁`],
   ],
-  filters: (items) => [["all", "全部", () => true], ["own", "单独设置", (g) => g.own.length || g.curfew], items.some((g) => !g.joined) && ["left", "已退出", (g) => !g.joined]],
+  filters: (items) => [
+    ["all", "全部", () => true],
+    ["auto", "定时发送", (g) => g.auto.length],
+    ["own", "单独设置", (g) => g.own.length || g.curfew],
+    items.some((g) => !g.joined) && ["left", "已退出", (g) => !g.joined],
+  ],
   faded: (g) => !g.joined,
-  sub: (g) => [g.member_count && `${g.member_count} 人`, !g.joined && "已退出"],
-  marks: (g) => g.curfew && h("span", { class: "mark", title: "设置了宵禁" }, icon("moon", 15)),
+  sub: (g) => [g.member_count && `${g.member_count} 人`, g.today && `今日 ${g.today}`, !g.joined && "已退出"],
+  marks: (g) => [
+    g.auto.length > 0 && h("span", { class: "mark", title: `定时发送：${g.auto.join("、")}` }, icon("clock", 15)),
+    g.curfew && h("span", { class: "mark", title: "设置了宵禁" }, icon("moon", 15)),
+  ],
   about: (g) => [g.id, g.member_count && `${g.member_count} 人`, !g.joined && "机器人已不在这个群"],
   saved: (g, saved) => {
     g.curfew = Boolean(saved.curfew);
@@ -532,61 +540,13 @@ const botBench = () => ({
   actions: () => [],
 });
 
-// ---------- 数据统计 ----------
-
-// 列表里放不下长数字
-const brief = (value) => (value < 10000 ? String(value) : `${(value / 10000).toFixed(value < 100000 ? 1 : 0)}万`);
-const sum = (items, key) => items.reduce((total, item) => total + item[key], 0).toLocaleString("zh-CN");
-
-const statsBench = () => ({
-  kind: "stats",
-  noun: "群",
-  key: "group_id",
-  list: "stats/groups",
-  rows: "groups",
-  detail: "stats/group",
-  reset: { stats: true },
-  search: "搜索群名或群号",
-  none: "还没有群",
-  unlisted: "这个平台不提供群列表，这里只显示机器人收到过消息的群",
-  resetText: "这个群单独设置的统计、分析和漫画设置会被清除，发言数据和分析报告保留。",
-  metrics: (items) => [
-    ["今日发言", sum(items, "today"), "条"],
-    ["昨日发言", sum(items, "yesterday"), "条"],
-    ["今天有人发言", items.filter((g) => g.today).length, "个群"],
-    ["分析报告", sum(items, "reports"), "份"],
-  ],
-  filters: (items) => [
-    ["all", "全部", () => true],
-    ["auto", "定时发送", (g) => g.auto.length],
-    ["own", "单独设置", (g) => g.own.length],
-    items.some((g) => !g.joined) && ["left", "已退出", (g) => !g.joined],
-  ],
-  faded: (g) => !g.joined,
-  sub: (g) => [`今日 ${g.today}`, `共 ${brief(g.total)}`],
-  marks: (g) => (g.auto.length ? h("span", { class: "mark", title: `定时发送：${g.auto.join("、")}` }, icon("clock", 15)) : null),
-  about: (g) => [g.id, !g.joined && "机器人已不在这个群"],
-  actions: (g, { act, remove }) => [
-    !g.joined &&
-      button("删除数据", {
-        iconName: "trash",
-        small: true,
-        kind: "text-danger",
-        onclick: async () => {
-          if (await confirm("删除这个群的统计数据？", "发言统计、分析报告，以及统计、分析和漫画的单独设置都会删除，不能恢复。", "删除", true)) await act(g, "stats/delete", "已删除", () => remove(g));
-        },
-      }),
-  ],
-});
-
 // ---------- 默认配置 ----------
 
-// 群聊、私聊各有一份默认；机器人账号的设置不分群和私聊；统计、分析和漫画的设置单独恢复和复制
+// 群聊、私聊各有一份默认；机器人账号的设置不分群和私聊
 const SCOPES = {
-  group: { label: "群聊", path: "group", noun: "群", kept: "，黑名单、宵禁和「数据统计」里的设置保留" },
+  group: { label: "群聊", path: "group", noun: "群", kept: "，黑名单、宵禁、发言数据和分析报告保留" },
   chat: { label: "私聊", path: "chat", noun: "私聊", kept: "" },
   account: { label: "机器人账号", path: "account" },
-  stats: { label: "数据统计", path: "stats/group", noun: "群", kept: "，发言数据和分析报告保留", what: "统计、分析和漫画设置", extra: { stats: true } },
 };
 
 function renderDefaults() {
@@ -622,17 +582,17 @@ function renderDefaults() {
     );
 
   const drawActions = () => {
-    const { noun, kept, what = "内容", extra } = SCOPES[state.scope];
+    const { noun, kept } = SCOPES[state.scope];
     $("page-actions").replaceChildren(
       ...[
         noun &&
           button(`所有${noun}跟随默认`, {
             iconName: "undo",
-            title: `清除这个平台所有${noun}单独设置的${what}`,
+            title: `清除这个平台所有${noun}单独设置的内容`,
             onclick: async () => {
-              if (!(await confirm(`所有${noun}跟随默认？`, `「${state.platform}」所有${noun}单独设置的${what}都会清除，改用这里的默认配置${kept}。`, "全部恢复", true))) return;
+              if (!(await confirm(`所有${noun}跟随默认？`, `「${state.platform}」所有${noun}单独设置的内容都会清除，改用这里的默认配置${kept}。`, "全部恢复", true))) return;
               try {
-                await api("default/reset", { platform_id: state.platform, kind: extra ? "group" : state.scope, ...extra });
+                await api("default/reset", { platform_id: state.platform, kind: state.scope });
                 toast(`所有${noun}已恢复跟随默认`);
               } catch (error) {
                 toast(error.message, "error");
@@ -645,15 +605,12 @@ function renderDefaults() {
   };
 
   async function copyFrom() {
-    const { extra, what } = SCOPES[state.scope];
     const others = state.meta.platforms.filter((p) => p.id !== state.platform);
     let source = others[0].id;
     const ok = await dialog({
       title: "复制默认配置",
       body: [
-        h("p", {}, extra
-            ? `把选中平台的${what}复制到「${state.platform}」，原来的会被覆盖。`
-            : `把选中平台的群聊和私聊默认配置复制到「${state.platform}」，原来的会被覆盖。黑名单、机器人账号和「数据统计」的设置不会复制。`),
+        h("p", {}, `把选中平台的群聊和私聊默认配置复制到「${state.platform}」，原来的会被覆盖。黑名单和机器人账号的设置不会复制。`),
         select(
           others.map((p) => ({ value: p.id, label: p.name && p.id !== p.name ? `${p.id}（${p.label}）` : p.label })),
           source,
@@ -670,7 +627,7 @@ function renderDefaults() {
     });
     if (!ok) return;
     try {
-      await api("default/copy", { platform_id: state.platform, source, ...extra });
+      await api("default/copy", { platform_id: state.platform, source });
       toast("已复制");
       load();
     } catch (error) {
