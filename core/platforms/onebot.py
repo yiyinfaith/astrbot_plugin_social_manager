@@ -1363,6 +1363,18 @@ class OneBotOps(BaseOps):
             battery_status=100 if ext == BATTERY_STATUS else 0,
         )
 
+    # ---------- QQ 空间 ----------
+
+    async def zone_cookies(self, ctx: Ctx) -> str:
+        _, data = await self._first(
+            ctx, ("get_cookies", {"domain": "user.qzone.qq.com"})
+        )
+        return str(data.get("cookies") or "") if isinstance(data, dict) else ""
+
+    async def zone_call(self, ctx: Ctx, action: str, **params: Any) -> Any:
+        _, data = await self._first(ctx, (action, params))
+        return data
+
     # ---------- 发送 ----------
 
     async def send(self, ctx: Ctx, chain: list[Any]) -> None:

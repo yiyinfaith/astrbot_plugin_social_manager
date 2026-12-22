@@ -16,7 +16,7 @@ from astrbot.api.util import get_astrbot_plugin_data_path
 from .core.app import App
 from .core.args import parse_duration, parse_switch
 from .core.commands import COMMANDS, available
-from .core.platforms.base import OpError, is_ref
+from .core.platforms.base import OpError, is_id, is_ref
 from .core.schema import PLUGIN_NAME
 from .core.services.billing import is_blocked
 from .core.services.schedule import CRON_TOOL
@@ -65,6 +65,15 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
     "get_qq_profile": ("profile",),
     "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
     "group_statistics": ("rank", "rank_me", "report", "comic"),
+    "manage_social_feed": (
+        "zone_view",
+        "zone_like",
+        "zone_comment",
+        "zone_reply",
+        "zone_publish",
+        "zone_delete",
+        "zone_visitors",
+    ),
 }
 
 
@@ -486,6 +495,48 @@ class SocialManagerPlugin(Star):
     async def cmd_bot_status(self, event: AstrMessageEvent):
         """如 忙碌、听歌中；不写则列出能用的状态。用法：设置bot状态 [状态]"""
         async for result in self._run("bot_status", event):
+            yield result
+
+    @command("zone_view")
+    async def cmd_zone_view(self, event: AstrMessageEvent):
+        """查看好友动态或某个人的说说。用法：看说说 [@群友|QQ号] [序号|1~3]"""
+        async for result in self._run("zone_view", event):
+            yield result
+
+    @command("zone_like")
+    async def cmd_zone_like(self, event: AstrMessageEvent):
+        """给说说点赞，序号指刚才看过的。用法：赞说说 [@群友|QQ号] [序号|1~3]"""
+        async for result in self._run("zone_like", event):
+            yield result
+
+    @command("zone_comment")
+    async def cmd_zone_comment(self, event: AstrMessageEvent):
+        """用大模型评论说说，序号指刚才看过的。用法：评说说 [@群友|QQ号] [序号|1~3]"""
+        async for result in self._run("zone_comment", event):
+            yield result
+
+    @command("zone_reply")
+    async def cmd_zone_reply(self, event: AstrMessageEvent):
+        """用大模型回复看过的说说里的一条评论。用法：回评 [说说序号] [评论序号]"""
+        async for result in self._run("zone_reply", event):
+            yield result
+
+    @command("zone_publish")
+    async def cmd_zone_publish(self, event: AstrMessageEvent):
+        """发表说说；不写内容则根据最近的群聊写一条。用法：发说说 [内容] [图片]"""
+        async for result in self._run("zone_publish", event):
+            yield result
+
+    @command("zone_delete")
+    async def cmd_zone_delete(self, event: AstrMessageEvent):
+        """删除机器人自己的说说，不写则删除最新的一条。用法：删说说 [序号]"""
+        async for result in self._run("zone_delete", event):
+            yield result
+
+    @command("zone_visitors")
+    async def cmd_zone_visitors(self, event: AstrMessageEvent):
+        """查看最近谁访问过机器人的空间"""
+        async for result in self._run("zone_visitors", event):
             yield result
 
     @command("broadcast")
@@ -983,3 +1034,43 @@ class SocialManagerPlugin(Star):
             ),
         }[action]
         return await self._tool(key, event, task)
+
+    @filter.llm_tool(name="manage_social_feed")
+    async def manage_social_feed(
+        self,
+        event: AstrMessageEvent,
+        action: str = "view",
+        user_id: str = "",
+        index: str = "",
+        text: str = "",
+    ):
+        """查看好友在 QQ 空间发的说说，或用机器人的账号发说说、点赞、评论和回复（始终检查当前用户的权限）。
+
+        Args:
+            action(string): view 查看说说和评论，like 点赞，comment 评论，reply 回复一条评论，publish 发表说说（当前消息里附带或引用的图片会一起发），delete 删除机器人自己的说说，visitors 查看空间的访客
+            user_id(string): 只用于 view、like 和 comment，对方的 QQ 号，留空为全部好友的动态
+            index(string): 说说的序号，如 2；view 还可以写范围，如 1~3。like、comment 和 delete 不填则为第一条。reply 必填，写成「说说序号.评论序号」，如 1.2，序号以最近一次 view 的结果为准
+            text(string): comment 和 reply 要发的内容，publish 的正文；留空则自动生成
+        """
+        uid = str(user_id or "").strip()
+        number, words = str(index or "").strip(), str(text or "").strip()
+        if uid and not is_id(uid):
+            return "失败：user_id 应为 QQ 号"
+        keys = {
+            "view": "zone_view",
+            "like": "zone_like",
+            "comment": "zone_comment",
+            "reply": "zone_reply",
+            "publish": "zone_publish",
+            "delete": "zone_delete",
+            "visitors": "zone_visitors",
+        }
+        try:
+            action = self._choice(action, "view", keys)
+        except OpError as exc:
+            return f"失败：{exc}"
+        return await self._tool(
+            keys[action],
+            event,
+            lambda call: self.app.qzone.tool(call, action, uid, number, words),
+        )

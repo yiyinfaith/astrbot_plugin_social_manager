@@ -2400,3 +2400,87 @@ textarea.input {
   flex: 1;
   min-width: 0;
 }
+
+/* ---------- 说说 ---------- */
+
+.feed-list {
+  margin: 14px 8px 0;
+}
+
+.feed-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 0;
+}
+
+.feed-item + .feed-item,
+.feed-list > .more {
+  border-top: 1px solid var(--line);
+}
+
+.feed-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.feed-head .avatar {
+  width: 36px;
+  height: 36px;
+}
+
+.feed-text,
+.feed-forward {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.feed-forward {
+  padding: 8px 12px;
+  border-radius: var(--r-control);
+  background: var(--field);
+  color: var(--muted);
+}
+
+.feed-comments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-control);
+  background: var(--field);
+}
+
+.feed-comment {
+  overflow-wrap: anywhere;
+}
+
+.feed-comment.sub {
+  padding-left: 20px;
+}
+
+.feed-comment .text-link {
+  color: var(--primary);
+  font-size: 12px;
+}
+
+.feed-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.feed-comment .feed-reply {
+  margin-top: 8px;
+}
+
+.feed-visitors {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  max-height: 60vh;
+  overflow: auto;
+}

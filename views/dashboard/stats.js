@@ -31,7 +31,7 @@ async function attempt(btn, task) {
   return ok;
 }
 
-const parseClock = (text) => {
+export const parseClock = (text) => {
   const match = String(text).trim().match(/^(\d{1,2})[:：](\d{2})$/);
   return match && match[1] < 24 && match[2] < 60 ? `${match[1].padStart(2, "0")}:${match[2]}` : null;
 };

@@ -50,6 +50,10 @@ CONTACT_MODES = (MANUAL, AUTO_AGREE, AUTO_REJECT, IGNORE)
 FREE, BY_USAGE, BY_DAY = "免费", "按用量", "按天"
 BILLING_MODES = (FREE, BY_USAGE, BY_DAY)
 
+# 随机评论说说后在哪里说一声
+NOTIFY_GROUP, NOTIFY_AUDITOR, NOTIFY_NONE = "当前群", "审批员", "不通知"
+ZONE_NOTICES = (NOTIFY_GROUP, NOTIFY_AUDITOR, NOTIFY_NONE)
+
 # 可以按私聊放行的指令；申请审批看的是审批员，不在这里
 CHAT_COMMANDS = tuple(
     key for key, c in COMMANDS.items() if c.private and c.category == "好友与群"
@@ -336,6 +340,24 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "sync": _b(False, "切换人格时同步资料"),
         "looks": Field("looks", {}, "人格的昵称和头像"),
     },
+    "qzone": {
+        "count": _i(3, 1, 20, "看说说的条数"),
+        "like": _b(True, "评论时点赞"),
+        "post_auto": _b(False, "定时发说说"),
+        "post_times": Field("clocks", ["23:30"], "发说说的时间", limit=12),
+        "post_days": _i(1, 1, 7, "聊天记录的天数"),
+        "post_messages": _i(500, 50, 2000, "聊天记录的条数"),
+        "ignore_groups": _w("不取材的群"),
+        "comment_auto": _b(False, "定时评论好友的说说"),
+        "comment_times": Field("clocks", ["08:00"], "评论的时间", limit=12),
+        "comment_max": _i(20, 1, 50, "每次最多查看的说说"),
+        "chance": _f(0, 0, 100, "随机评论的概率"),
+        "chance_notify": Field(
+            "choice", NOTIFY_GROUP, "随机评论后通知", options=ZONE_NOTICES
+        ),
+        "ignore_users": _w("不自动评论的人"),
+        "notify": _b(True, "把定时任务的结果发给审批员"),
+    },
 }
 
 # 只在平台一级保存的分区
@@ -347,6 +369,7 @@ ACCOUNT_SECTIONS = (
     "usable",
     "refuse",
     "persona",
+    "qzone",
 )
 CHAT_SECTIONS = (
     "chat",
@@ -388,6 +411,7 @@ SECTION_LABELS = {
     "usable": "使用名单",
     "refuse": "不可使用时的提示",
     "persona": "人格资料",
+    "qzone": "自动发说说和评论",
 }
 
 # 权限键 -> (名称, 默认等级)。默认等级与原插件一致，只有「撤回」收紧为管理员。
@@ -428,6 +452,9 @@ PERMS: dict[str, tuple[str, str]] = {
     "get_msg_history": ("抽查", "超管"),
     "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
     "broadcast": ("广播 / 追加广播 / 撤回广播 / 取消广播", "超管"),
+    "zone_view": ("看说说", "成员"),
+    "zone_interact": ("赞说说 / 评说说 / 回评", "成员"),
+    "zone_manage": ("发说说 / 删说说 / 查看访客", "超管"),
     "speech_rank": ("发言榜 / 查看发言", "成员"),
     "group_report": ("群分析", "管理员"),
     "group_comic": ("群漫画", "管理员"),
@@ -679,6 +706,11 @@ def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any
             raise ConfigError("最少消息数不能大于最多分析的消息数")
     if strict and section == "comic" and not result["styles"]:
         raise ConfigError("画风至少选一种")
+    if strict and section == "qzone":
+        if result["post_auto"] and not result["post_times"]:
+            raise ConfigError("请至少填写一个发说说的时间")
+        if result["comment_auto"] and not result["comment_times"]:
+            raise ConfigError("请至少填写一个评论的时间")
     return result
 
 

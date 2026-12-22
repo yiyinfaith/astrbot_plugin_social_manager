@@ -13,7 +13,7 @@ const $ = (id) => document.getElementById(id);
 const VIEWS = {
   groups: { label: "群聊管理", icon: "groups", desc: "每个群的设置、发言统计和分析报告；设置可以跟随平台默认，也可以单独修改" },
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
-  bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像，以及待处理的申请" },
+  bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像、QQ 空间说说，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
   billing: { label: "价格管理", icon: "wallet", desc: "模型价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，不可用的指令和设置会自动隐藏" },
@@ -41,7 +41,7 @@ let editor = null;
 let unsaved = () => "";
 
 // 只读取内容的接口，断线时可以放心重试
-const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
 const RETRY_AFTER = [300, 1200];
 const BROKEN = /status code (502|503|504)\b|network error/i;
 
@@ -833,7 +833,7 @@ function renderSettings() {
         row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
         row("跳过最近发过的会话", "上一次的广播还在最近这么多条消息里时，不再发给这个会话；0 为不跳过", number(draft.broadcast_recent, set("broadcast_recent"), { max: 100, label: "跳过最近发过的会话", suffix: "条" })),
       ),
-      section("数据统计", "群分析、AI 头衔和漫画分镜用的模型和提示词，以及聊天文字的保留时间", ...statsSettings(state.meta, draft, set)),
+      section("模型与提示词", "数据统计和说说用的模型和提示词，以及聊天文字的保留时间", ...statsSettings(state.meta, draft, set)),
     );
     holder.querySelectorAll("details").forEach((x, i) => {
       x.open = opened[i] ?? false;

@@ -1,6 +1,7 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
 import { editWallet, expiryText } from "./billing.js?v=1.0.8-6";
+import { checkQzone, feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.8-6";
 import { imageBox } from "./images.js?v=1.0.8-6";
 import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-6";
 import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
@@ -44,6 +45,7 @@ const ACCOUNT_TABS = [
 const BOT_TABS = [
   { key: "bot", label: "资料", cards: ["bot"] },
   { key: "persona", label: "人格", cards: ["persona"] },
+  { key: "feed", label: "说说", cards: ["zone_post", "zone_feed", "qzone"] },
   { key: "requests", label: "待处理的申请", cards: ["requests"] },
 ];
 
@@ -85,6 +87,9 @@ const NEEDS = {
   album: ["album"],
   bot: ["bot_name", "bot_avatar", "bot_signature", "bot_status"],
   persona: ["bot_name", "bot_avatar"],
+  zone_post: ["qzone"],
+  zone_feed: ["qzone"],
+  qzone: ["qzone"],
   requests: ["join_request", "contact_request"],
   speech: [],
   reports: [],
@@ -125,6 +130,9 @@ const CARD_INFO = {
   album: ["群相册", "「上传群相册」指令的设置"],
   bot: ["机器人资料", "只提交改过的项；QQ 对昵称和头像的修改次数有限制"],
   persona: ["人格资料", "为每个人格设置昵称和头像，这个平台的所有机器人共用"],
+  zone_post: ["发说说", "用这个机器人的账号发到 QQ 空间；在聊天里可以用「发说说」指令"],
+  zone_feed: ["说说", "这个机器人能看到的说说，可以点赞、评论和回复"],
+  qzone: ["自动发说说和评论", "这个平台的所有机器人共用；写说说和评论用的模型与提示词在「全局设置」里"],
   requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
   speech: ["发言数据", "和群里「发言榜」指令的数据一致"],
   reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
@@ -141,7 +149,7 @@ const CARD_INFO = {
 const BLOCKED = { block_users: "users", block_groups: "groups", use_users: "use_users", use_groups: "use_groups" };
 
 // 没有要保存的内容，或者有自己的按钮
-const PLAIN = ["requests", "wallet", "speech", "reports", "chat_speech"];
+const PLAIN = ["requests", "zone_post", "zone_feed", "wallet", "speech", "reports", "chat_speech"];
 
 // 黑白名单切换的说明：[标题, 说明, 名单标题]
 const LIST_MODES = {
@@ -219,8 +227,9 @@ export class Editor {
     this.drafts = {};
     // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
     this.remarks = new Map();
+    this.post = null;
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet", "chat_speech"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet", "chat_speech"], account: Object.keys(BLOCKED), bot: ["bot", "requests", "zone_post", "zone_feed"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -524,6 +533,7 @@ export class Editor {
     if (name === "chat" && (!config.start || !config.end)) throw new Error("勿扰时段应为 24 小时制，如 23:00");
     if (name === "bot" && this.caps.has("bot_name") && !config.name.trim()) throw new Error("昵称不能为空");
     checkStats(name, config);
+    if (name === "qzone") checkQzone(config);
     const holes = (value) => value === null || (typeof value === "object" && Object.values(value).some(holes));
     if (holes(config)) throw new Error("有数值没有填写或超出范围，请检查标红的输入框");
     if (name === "vote") {
@@ -1115,6 +1125,18 @@ export class Editor {
         : h("p", { class: "muted" }, "还没有人格，请先在 AstrBot 的「人格设定」里添加。"),
       this.caps.has("bot_avatar") && personas.length > 0 && h("p", { class: "config-hint perm-note" }, "用「设置bot头像」换头像时，会自动记到当时正在用的人格上。"),
     ];
+  }
+
+  body_zone_post() {
+    return publishCard(this);
+  }
+
+  body_zone_feed() {
+    return feedCard(this);
+  }
+
+  body_qzone(data, set, _update, redraw) {
+    return qzoneBody(data, set, redraw);
   }
 
   body_requests() {

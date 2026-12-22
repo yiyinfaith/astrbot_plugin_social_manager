@@ -18,6 +18,7 @@ from .broadcast_web import BroadcastApi
 from .commands import COMMANDS
 from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError, brief
+from .qzone_web import QzoneApi
 from .schema import (
     ACCOUNT_SECTIONS,
     BILLING_MODES,
@@ -74,6 +75,7 @@ class WebApi:
         self.app = app
         self.billing = BillingApi(app)
         self.broadcast = BroadcastApi(app, self._scope)
+        self.qzone = QzoneApi(app, self._bot_ctx)
         self.stats = StatsApi(app, self._scope, self._chat_id)
 
     def register(self) -> None:
@@ -111,6 +113,7 @@ class WebApi:
             *self.billing.routes(),
             *self.stats.routes(),
             *self.broadcast.routes(),
+            *self.qzone.routes(),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -586,8 +589,8 @@ class WebApi:
                     "default": None,
                 }
                 for name in ACCOUNT_SECTIONS
-                # 人格资料在「bot管理」里设置，名单的切换随 blocked 返回
-                if name not in ("persona", "access", "usable")
+                # 人格资料和说说在「bot管理」里设置，名单的切换随 blocked 返回
+                if name not in ("persona", "qzone", "access", "usable")
             },
             "blocked": self._blocked(pid),
             "caps": self._caps(ops, ""),
@@ -759,11 +762,12 @@ class WebApi:
                 for x in self.app.bot.personas()
             ],
             "sections": {
-                "persona": {
-                    "own": "persona" in store.own_sections(pid, ""),
-                    "config": store.section(pid, "", "persona"),
+                name: {
+                    "own": name in store.own_sections(pid, ""),
+                    "config": store.section(pid, "", name),
                     "default": None,
                 }
+                for name in ("persona", "qzone")
             },
             "requests": await self._bot_requests(ops, pid, bot_id),
             "caps": caps if online else [x for x in caps if x in REQUEST_CAPS],

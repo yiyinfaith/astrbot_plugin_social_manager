@@ -75,6 +75,7 @@ async def test_bootstrap_groups_and_detail(bot):
         "usable",
         "refuse",
         "persona",
+        "qzone",
         "chat",
         "chat_guard",
         "chat_stats",

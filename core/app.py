@@ -40,6 +40,7 @@ from .services.members import MemberService
 from .services.mention import MentionService
 from .services.moderation import ModerationService
 from .services.profile import ProfileService
+from .services.qzone import QzoneService
 from .services.relation import RelationService
 from .services.schedule import ScheduleService, is_wakeup
 from .services.setting import SettingService
@@ -131,6 +132,7 @@ class App:
         self.schedule = ScheduleService(self)
         self.stats = StatsService(self)
         self.broadcast = BroadcastService(self)
+        self.qzone = QzoneService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -146,6 +148,7 @@ class App:
             self.billing,
             self.stats,
             self.broadcast,
+            self.qzone,
         ):
             self._handlers.update(service.handlers())
 
@@ -195,6 +198,7 @@ class App:
                 self.contact.poll()
                 self.guard.prune()
                 await self.stats.tick()
+                self.qzone.tick()
                 if any("album" in ops.caps for ops in self.ops.values()):
                     self.fonts.prepare()
             except Exception:
@@ -598,6 +602,7 @@ class App:
             self_id=ctx.self_id,
         )
         await self.stats.observe(ops, ctx, event, bool(key))
+        used = bool(key)
         mid = ops.message_id(event)
         if uid and mid:
             key = (ctx.platform_id, ctx.target)
@@ -612,6 +617,7 @@ class App:
             # 只拉黑了这个人：发言照样查违禁词，但不能用机器人
             await self.access.refuse(event, pid)
             return None
+        self.qzone.observe(ops, ctx, event, used)
         return key
 
     async def on_group_event(self, event: GroupEvent) -> None:

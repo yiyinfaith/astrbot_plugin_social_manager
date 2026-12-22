@@ -125,10 +125,15 @@ def data_url(data: bytes, mime: str) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
-def _shrink(data: bytes, size: int) -> str:
+def shrink(data: bytes, size: int, crop: bool = True) -> str:
+    """缩小后转成内嵌图片；crop 为真时裁成正方形，否则保持比例。"""
     with Image.open(BytesIO(data)) as image:
         image.seek(0)
-        thumb = ImageOps.fit(image.convert("RGBA"), (size, size))
+        thumb = image.convert("RGBA")
+        if crop:
+            thumb = ImageOps.fit(thumb, (size, size))
+        else:
+            thumb.thumbnail((size, size))
         base = Image.new("RGB", thumb.size, "white")
         base.paste(thumb, mask=thumb.getchannel("A"))
         output = BytesIO()
@@ -178,7 +183,7 @@ class Avatars:
                 async with asyncio.timeout(AVATAR_TIMEOUT):
                     data = await ops.avatar_data(ctx, uid, size)
                 if data:
-                    image = await asyncio.to_thread(_shrink, data, size)
+                    image = await asyncio.to_thread(shrink, data, size)
                     keep = AVATAR_SECONDS
             except Exception as exc:
                 logger.debug("[社交] 读取 %s 的头像失败：%r", uid, exc)

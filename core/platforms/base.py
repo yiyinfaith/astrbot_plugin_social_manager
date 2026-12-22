@@ -63,6 +63,7 @@ CAPS: dict[str, str] = {
     "bot_avatar": "修改机器人头像",
     "bot_signature": "修改机器人签名",
     "bot_status": "修改机器人在线状态",
+    "qzone": "QQ 空间说说",
 }
 
 # 各平台接口真正开放的能力。集中写在这里，展示能力表时就不用加载所有平台的 SDK
@@ -678,6 +679,16 @@ class BaseOps:
     ) -> None:
         """合并转发到 ctx 的群，to_user 不为空时发给这个人。"""
         raise Unsupported("转发聊天记录")
+
+    # ---------- QQ 空间 ----------
+
+    async def zone_cookies(self, ctx: Ctx) -> str:
+        """QQ 空间网页的登录凭据。"""
+        raise Unsupported("QQ 空间")
+
+    async def zone_call(self, ctx: Ctx, action: str, **params: Any) -> Any:
+        """协议端自带的说说接口。"""
+        raise Unsupported("QQ 空间")
 
     # ---------- 群发 ----------
 
