@@ -287,7 +287,7 @@ export function qzoneBody(data, set, redraw) {
     row("评论时点赞", null, toggle(data.like, set("like"), "评论时点赞")),
     row("定时发说说", "到时间后随机挑一个最近有人聊天的群，根据聊天内容写一条发表", toggle(data.post_auto, again("post_auto"), "定时发说说")),
     data.post_auto && clocks("post_times", "发说说的时间"),
-    row("取材范围", "写说说时读取的聊天记录，「发说说」指令也用这里的设置", h("span", { class: "with-suffix" }, number(data.post_days, set("post_days"), { min: 1, max: 7, label: "聊天记录的天数", suffix: "天" }), number(data.post_messages, set("post_messages"), { min: 50, max: 2000, step: 50, label: "聊天记录的条数", suffix: "条" }))),
+    row("取材范围", "写说说时读取的聊天记录，「发说说」指令也用这里的设置", h("span", { class: "feed-range" }, number(data.post_days, set("post_days"), { min: 1, max: 7, label: "聊天记录的天数", suffix: "天" }), number(data.post_messages, set("post_messages"), { min: 50, max: 2000, step: 50, label: "聊天记录的条数", suffix: "条" }))),
     row("不取材的群", "不读取这些群的聊天记录", tags(data.ignore_groups, set("ignore_groups"), { label: "不取材的群", placeholder: "输入群号后按回车" }), { stack: true }),
     row("定时评论好友的说说", "到时间后评论好友动态里还没有评论过的说说", toggle(data.comment_auto, again("comment_auto"), "定时评论好友的说说")),
     data.comment_auto && clocks("comment_times", "评论的时间"),

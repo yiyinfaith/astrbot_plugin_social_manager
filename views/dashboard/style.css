@@ -2466,6 +2466,12 @@ textarea.input {
   font-size: 12px;
 }
 
+.feed-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .feed-reply {
   display: flex;
   flex-direction: column;
