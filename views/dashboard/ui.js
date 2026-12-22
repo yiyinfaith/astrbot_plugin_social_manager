@@ -455,6 +455,11 @@ export function empty(text, extra) {
   return h("div", { class: "empty" }, icon("info", 28), h("p", {}, text), extra);
 }
 
+/** 加载失败：显示原因，可以原地重新加载。 */
+export function failed(error, retry) {
+  return empty(error.message || "加载失败", button("刷新", { iconName: "refresh", kind: "tonal", onclick: retry }));
+}
+
 export function loading() {
   return h("div", { class: "loading", role: "status", "aria-label": "加载中" }, h("span", { class: "spinner" }));
 }

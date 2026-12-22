@@ -1,8 +1,8 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.8-4";
-import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-4";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
+import { editWallet, expiryText } from "./billing.js?v=1.0.8-5";
+import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-5";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -129,7 +129,7 @@ const CARD_INFO = {
   reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
   stats: ["统计设置", "「发言榜」「查看发言」「发言里程碑」指令的设置"],
   report: ["分析设置", "「群分析」指令和定时报告的设置"],
-  comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来"],
+  comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来；费用算在发指令的人的 AIGen 账户上"],
 };
 
 // 卡片 -> 后端的名单名称

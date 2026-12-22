@@ -640,6 +640,8 @@ class AIGen:
     def __init__(self) -> None:
         self.conf = {"model": "默认模型"}
         self.calls = []
+        # AIGen 按事件的发送者扣费
+        self.payers = []
         self.refuse = ""
         self.result = [ImageSeg.fromBytes(jpeg())]
 
@@ -648,6 +650,7 @@ class AIGen:
 
     async def _generate(self, event, prompt, negative, model, images, **options):
         self.calls.append((prompt, model, images, options))
+        self.payers.append(event.get_sender_id())
         return self.result
 
 
@@ -688,6 +691,15 @@ async def test_comic(bot, fake, aigen):
     assert "余额不足" in await bot.say(ADMIN, "/群漫画")
     aigen.refuse = "请先注册"
     assert "请先注册" in await bot.say(ADMIN, "/群漫画")
+
+
+async def test_comic_is_paid_by_the_caller(bot, fake, aigen):
+    await configure(bot, "report", min_messages=2)
+    await configure(bot, "perms", items={"group_comic": "成员"})
+    await talk(bot, *CHAT)
+    await bot.say(MEMBER, "/群漫画")
+    await bot.say(OTHER, "/群漫画")
+    assert aigen.payers == [MEMBER, OTHER]
 
 
 async def test_comic_styles_in_order(bot, fake, aigen):

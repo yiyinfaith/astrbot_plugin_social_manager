@@ -388,7 +388,7 @@
 
 ### 群漫画
 
-`群漫画` 把最近的话题改编成分镜，再用 [AIGen 插件](https://github.com/yiyinfaith/astrbot_plugin_aigen) 画出来，**需要先安装 AIGen**。费用按 AIGen 的规则算在发指令的人身上；定时和在页面上发起的算在机器人管理员身上。
+`群漫画` 把最近的话题改编成分镜，再用 [AIGen 插件](https://github.com/yiyinfaith/astrbot_plugin_aigen) 画出来，**需要先安装 AIGen**。画图的费用从发指令的人的 AIGen 账户扣除；定时和在页面上发起的没有人发指令，从机器人管理员的 AIGen 账户扣除。
 
 | 设置 | 默认值 | 说明 |
 | --- | --- | --- |

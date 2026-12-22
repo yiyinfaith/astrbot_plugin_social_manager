@@ -1,10 +1,10 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.8-4";
-import { Editor } from "./editor.js?v=1.0.8-4";
-import { LOGOS } from "./logos.js?v=1.0.8-4";
-import { statsSettings } from "./stats.js?v=1.0.8-4";
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
+import { renderBilling } from "./billing.js?v=1.0.8-5";
+import { Editor } from "./editor.js?v=1.0.8-5";
+import { LOGOS } from "./logos.js?v=1.0.8-5";
+import { statsSettings } from "./stats.js?v=1.0.8-5";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -39,7 +39,29 @@ let editor = null;
 // 当前页面没保存的内容的名字，没有则为空
 let unsaved = () => "";
 
-const api = (path, body = {}) => bridge.apiPost(path, body);
+// 只读取内容的接口，断线时可以放心重试
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/reports", "stats/report", "stats/job", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
+const RETRY_AFTER = [300, 1200];
+const BROKEN = /status code (502|503|504)\b|network error/i;
+
+/** AstrBot 会关掉空闲几秒的连接，中间的代理如果还在用旧连接转发，就会返回 502；重试时会换新连接。 */
+async function request(path, send) {
+  for (let count = 0; ; count += 1) {
+    try {
+      return await send();
+    } catch (error) {
+      const broken = String(error?.message).match(BROKEN);
+      if (!broken) throw error;
+      const code = broken[1] ? `（${broken[1]}）` : "";
+      if (!READS.has(path)) throw new Error(`连接中断${code}，这次操作不一定成功，请刷新后确认`);
+      if (count >= RETRY_AFTER.length) throw new Error(`连不上 AstrBot${code}，请稍后刷新`);
+      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER[count]));
+    }
+  }
+}
+
+const api = (path, body = {}) => request(path, () => bridge.apiPost(path, body));
+const bootstrap = () => request("bootstrap", () => bridge.apiGet("bootstrap"));
 const platform = () => state.meta.platforms.find((p) => p.id === state.platform);
 
 function logo(name, size = 22) {
@@ -231,7 +253,7 @@ function renderBench(spec) {
     detail.replaceChildren(h("section", { class: "card" }, empty(`从左边选择一个${spec.noun}开始设置`)));
   }
 
-  async function load(keep = false) {
+  async function load(keep = false, tab = keep === true ? editor?.tab : undefined) {
     ticket += 1;
     const mine = ticket;
     const before = keep === true ? state.current : "";
@@ -244,7 +266,7 @@ function renderBench(spec) {
     drawDetail();
     try {
       if (keep === true) {
-        const meta = await bridge.apiGet("bootstrap");
+        const meta = await bootstrap();
         // 等待期间可能已经切到别的页面，不能去动那个页面的平台栏
         if (mine !== ticket) return undefined;
         state.meta = meta;
@@ -261,12 +283,17 @@ function renderBench(spec) {
       // 一项都没有时不分左右两栏
       if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
       drawAll();
-      if (before && state.items.some((item) => item.id === before)) await show(before);
+      if (before && state.items.some((item) => item.id === before)) await show(before, tab);
       else if (spec.compact && state.items.length && !window.matchMedia("(max-width: 860px)").matches) await show(state.items[0].id);
     } catch (error) {
       if (mine !== ticket) return undefined;
-      if (spec.compact) bench.replaceChildren(h("section", { class: "card bench-empty" }, empty(error.message)));
-      else list.replaceChildren(empty(error.message));
+      const retry = failed(error, () => {
+        // 刷新成功后回到原来选中的那一项
+        state.current = before;
+        load(true, tab);
+      });
+      if (spec.compact) bench.replaceChildren(h("section", { class: "card bench-empty" }, retry));
+      else list.replaceChildren(retry);
     }
     return undefined;
   }
@@ -284,10 +311,9 @@ function renderBench(spec) {
     if (window.matchMedia("(max-width: 860px)").matches) window.scrollTo({ top: 0 });
   }
 
-  async function show(id) {
+  async function show(id, tab = editor?.tab) {
     ticket += 1;
     const mine = ticket;
-    const tab = editor?.tab;
     state.current = id;
     editor = null;
     drawHead = () => {};
@@ -334,7 +360,7 @@ function renderBench(spec) {
       editor = current;
       current.show(platform(), result);
     } catch (error) {
-      if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, empty(error.message)));
+      if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, failed(error, () => show(id, tab))));
     }
   }
 
@@ -553,7 +579,7 @@ function renderDefaults() {
   if (!state.meta.platforms.length) return noPlatform();
   const body = h("div", {});
   const scopes = h("div", { class: "scope-bar" });
-  $("view").append(platformBar(load), scopes, body);
+  $("view").append(platformBar(() => load()), scopes, body);
 
   const drawScopes = () =>
     scopes.replaceChildren(
@@ -635,11 +661,11 @@ function renderDefaults() {
     }
   }
 
-  async function load() {
+  async function load(last = "") {
     ticket += 1;
     const mine = ticket;
     const kind = state.scope;
-    const tab = editor?.kind === kind ? editor.tab : "";
+    const tab = editor?.kind === kind ? editor.tab : last;
     editor = null;
     body.replaceChildren(loading());
     try {
@@ -649,7 +675,7 @@ function renderDefaults() {
       if (tab) editor.tab = tab;
       editor.show(platform(), result);
     } catch (error) {
-      if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, empty(error.message)));
+      if (mine === ticket) body.replaceChildren(h("section", { class: "card" }, failed(error, () => load(tab))));
     }
   }
 
@@ -826,13 +852,11 @@ async function start() {
     document.documentElement.dataset.theme = context?.isDark ? "dark" : "light";
   });
   try {
-    state.meta = await bridge.apiGet("bootstrap");
+    state.meta = await bootstrap();
     state.platform = state.meta.platforms[0]?.id ?? "";
     render();
   } catch (error) {
-    $("view").replaceChildren(
-      h("section", { class: "card" }, empty(error.message || "加载失败", button("重试", { kind: "tonal", onclick: () => start() }))),
-    );
+    $("view").replaceChildren(h("section", { class: "card" }, failed(error, start)));
   }
 }
 

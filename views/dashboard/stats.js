@@ -1,6 +1,6 @@
 // 群聊管理里的数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
 
-import { busy, button, confirm, dialog, empty, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-4";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
 
 const pad = (value) => String(value).padStart(2, "0");
 const stamp = (seconds) => {
@@ -188,7 +188,7 @@ export function speechCard(editor) {
     } catch (error) {
       if (mine !== ticket) return;
       box.classList.remove("waiting");
-      if (box.querySelector(".loading")) box.replaceChildren(empty(error.message));
+      if (box.querySelector(".loading")) box.replaceChildren(failed(error, () => load()));
       else fail(error);
       return;
     }
@@ -255,7 +255,7 @@ export function reportsCard(editor) {
     iconName: "image",
     kind: "tonal",
     disabled: offline,
-    title: "用最近的话题画一张漫画",
+    title: "用最近的话题画一张漫画，费用算在机器人管理员的 AIGen 账户上",
     onclick: async () => {
       if (!meta.stats.aigen) return toast("群漫画需要 AIGen 插件（astrbot_plugin_aigen），请先安装并启用", "error");
       return start(comic, { kind: "comic", style });
@@ -328,7 +328,7 @@ export function reportsCard(editor) {
       drawList(reports);
       if (!newest) follow(job);
     } catch (error) {
-      list.replaceChildren(empty(error.message));
+      list.replaceChildren(failed(error, () => load()));
     }
   }
 
@@ -696,7 +696,7 @@ export function comicBody(editor, data, set, update, redraw) {
   };
   return [
     !meta.stats.aigen && h("p", { class: "notice" }, "群漫画需要 AIGen 插件（astrbot_plugin_aigen），现在没有安装或没有启用。"),
-    row("定时报告后画漫画", "在上面的「分析设置」里开启定时发送后有效；费用算在机器人管理员的 AIGen 账户上", toggle(data.auto, set("auto"), "定时报告后画漫画")),
+    row("定时报告后画漫画", "在上面的「分析设置」里开启定时发送后有效；没有人发指令，费用算在机器人管理员的 AIGen 账户上", toggle(data.auto, set("auto"), "定时报告后画漫画")),
     row("画风", "点击切换；指令里也可以写画风名称", picks(meta.stats.styles, data.styles, flip("styles")), { stack: true }),
     data.styles.length > 1 && row("多种画风时", null, select(meta.stats.orders, data.order, set("order"), { label: "多种画风时", width: 140 })),
     row("AIGen 模型", "填 AIGen 里的模型名称", textInput(data.model, set("model"), { label: "AIGen 模型", placeholder: "留空则用 AIGen 的默认模型" })),
