@@ -14,6 +14,7 @@ from astrbot.api.web import error_response, json_response, request
 from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 
 from .billing_web import BillingApi
+from .broadcast_web import BroadcastApi
 from .commands import COMMANDS
 from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError, brief
@@ -72,7 +73,8 @@ class WebApi:
     def __init__(self, app: App) -> None:
         self.app = app
         self.billing = BillingApi(app)
-        self.stats = StatsApi(app, self._scope)
+        self.broadcast = BroadcastApi(app, self._scope)
+        self.stats = StatsApi(app, self._scope, self._chat_id)
 
     def register(self) -> None:
         routes: list[tuple[str, Handler, str, str]] = [
@@ -108,6 +110,7 @@ class WebApi:
             ("bot/profile", self.save_bot, "POST", "修改机器人资料"),
             *self.billing.routes(),
             *self.stats.routes(),
+            *self.broadcast.routes(),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -443,6 +446,8 @@ class WebApi:
                 logger.warning("[社交] 获取 %s 的好友列表失败", pid, exc_info=True)
         rows = {row["id"]: row for row in friends or []}
         known = store.chats(pid)
+        counts = await self.stats.chat_counts(pid)
+        nothing = {"today": 0, "yesterday": 0, "total": 0}
         result = []
         for uid in {**rows, **known}:
             row, info = rows.get(uid, {}), known.get(uid, {})
@@ -463,6 +468,7 @@ class WebApi:
                     "own": sorted(store.own_sections(pid, chat_scope(uid))),
                     "paused": store.paused_until(pid, uid),
                     "last_seen": info.get("last_seen", 0),
+                    **counts.get(chat_scope(uid), nothing),
                 }
             )
         result.sort(
@@ -509,7 +515,9 @@ class WebApi:
 
     async def delete_chat(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
-        await self.app.store.forget_chat(pid, self._chat_id(body))
+        uid = self._chat_id(body)
+        await self.app.store.forget_chat(pid, uid)
+        await self.app.stats.store.forget_group(pid, chat_scope(uid))
         return {"ok": True}
 
     # ---------- 机器人账号 ----------
@@ -857,10 +865,15 @@ class WebApi:
 
         count = int(number("spam_count", 2, 50, "刷屏消息条数"))
         interval = number("spam_interval", 0.1, 60, "刷屏消息间隔")
+        now = self._settings()
+        for key in ("broadcast_delay", "broadcast_recent"):
+            body.setdefault(key, now[key])
+        delay = number("broadcast_delay", 0, 60, "广播间隔")
+        recent = int(number("broadcast_recent", 0, 100, "跳过广播的消息数"))
         prompt = str(body.get("at_prompt") or "").replace("\r\n", "\n").strip()
         if len(prompt) > 5000:
             raise ConfigError("@ 说明不能超过 5000 个字符")
-        admins = body.get("admins", self._settings()["admins"])
+        admins = body.get("admins", now["admins"])
         if not isinstance(admins, list):
             raise ConfigError("管理员应为列表")
         await self.app.store.save_settings(
@@ -873,6 +886,8 @@ class WebApi:
                 "at_prompt": prompt or AT_PROMPT,
                 "spam_count": count,
                 "spam_interval": interval,
+                "broadcast_delay": delay,
+                "broadcast_recent": recent,
                 **self.stats.settings(body),
             }
         )

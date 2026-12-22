@@ -55,6 +55,8 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "at_prompt": AT_PROMPT,
     "spam_count": 5,
     "spam_interval": 0.5,
+    "broadcast_delay": 1.1,
+    "broadcast_recent": 10,
     "stats_provider": "",
     "stats_keep_days": 7,
     **{f"stats_prompt_{key}": item[1] for key, item in PROMPTS.items()},
@@ -68,6 +70,8 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
     "at_prompt": ("at_tool", "llm_prompt"),
     "spam_count": ("spam", "count"),
     "spam_interval": ("spam", "interval"),
+    "broadcast_delay": ("broadcast", "delay"),
+    "broadcast_recent": ("broadcast", "recent"),
     "stats_provider": ("stats", "provider"),
     "stats_keep_days": ("stats", "keep_days"),
     **{f"stats_prompt_{key}": ("stats", f"{key}_prompt") for key in PROMPTS},
@@ -76,6 +80,8 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
 SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_count": (2, 50),
     "spam_interval": (0.1, 60),
+    "broadcast_delay": (0, 60),
+    "broadcast_recent": (0, 100),
     "stats_keep_days": (1, 30),
 }
 
@@ -161,6 +167,12 @@ CREATE TABLE IF NOT EXISTS requests (
     status TEXT NOT NULL DEFAULT '',
     created_at INTEGER NOT NULL,
     PRIMARY KEY (platform_id, flag)
+);
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    platform_id TEXT NOT NULL,
+    bot_id TEXT NOT NULL,
+    data TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -704,6 +716,41 @@ class Store:
             (status, pid, flag),
         )
         await self.db.commit()
+
+    # ---------- 群发广播 ----------
+
+    async def add_broadcast(self, record: dict[str, Any], keep: int) -> int:
+        """记一轮新的广播并返回编号，每个机器人账号只留最近 keep 轮。"""
+        key = (record["platform_id"], record["bot_id"])
+        cursor = await self.db.execute(
+            "INSERT INTO broadcasts (platform_id, bot_id, data) VALUES (?,?,?)",
+            (*key, json.dumps(record)),
+        )
+        await self.db.execute(
+            "DELETE FROM broadcasts WHERE platform_id=? AND bot_id=? AND id NOT IN"
+            " (SELECT id FROM broadcasts WHERE platform_id=? AND bot_id=?"
+            " ORDER BY id DESC LIMIT ?)",
+            (*key, *key, keep),
+        )
+        await self.db.commit()
+        return int(cursor.lastrowid or 0)
+
+    async def save_broadcast(self, record: dict[str, Any]) -> None:
+        await self.db.execute(
+            "UPDATE broadcasts SET data=? WHERE id=?",
+            (json.dumps(record), record["id"]),
+        )
+        await self.db.commit()
+
+    async def broadcasts(self, pid: str, bot_id: str = "") -> list[dict[str, Any]]:
+        """保留的广播记录，新的在前；不写账号时是这个平台的全部。"""
+        where, args = ("", (pid,)) if not bot_id else (" AND bot_id=?", (pid, bot_id))
+        rows = await self._rows(
+            "SELECT id, data FROM broadcasts WHERE platform_id=?"
+            f"{where} ORDER BY id DESC",
+            args,
+        )
+        return [{**json.loads(raw), "id": key} for key, raw in rows]
 
     # ---------- 用户名 ----------
 

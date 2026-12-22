@@ -1,10 +1,11 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.8-5";
-import { Editor } from "./editor.js?v=1.0.8-5";
-import { LOGOS } from "./logos.js?v=1.0.8-5";
-import { statsSettings } from "./stats.js?v=1.0.8-5";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
+import { renderBilling } from "./billing.js?v=1.0.8-6";
+import { broadcastView } from "./broadcast.js?v=1.0.8-6";
+import { Editor } from "./editor.js?v=1.0.8-6";
+import { LOGOS } from "./logos.js?v=1.0.8-6";
+import { statsSettings } from "./stats.js?v=1.0.8-6";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -40,7 +41,7 @@ let editor = null;
 let unsaved = () => "";
 
 // 只读取内容的接口，断线时可以放心重试
-const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/reports", "stats/report", "stats/job", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
 const RETRY_AFTER = [300, 1200];
 const BROKEN = /status code (502|503|504)\b|network error/i;
 
@@ -158,6 +159,7 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口，list 也是列表在返回结果里的名字
  *   metrics(items) 顶部数字，每项是 [名称, 数字, 单位, 补充说明]；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
+ *   extra 右上角多一个按钮，打开和具体条目无关的内容
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
 function renderBench(spec) {
@@ -186,7 +188,10 @@ function renderBench(spec) {
   // 重画当前详情的标题和按钮，不动正在编辑的内容
   let drawHead = () => {};
   $("view").append(platformBar(load), ...(spec.compact ? [] : [metrics]), bench);
+  const EXTRA = "*extra";
+  const extra = spec.extra && button(spec.extra.label, { iconName: spec.extra.icon, onclick: () => openExtra() });
   $("page-actions").append(
+    ...(extra ? [extra] : []),
     button("刷新", {
       iconName: "refresh",
       onclick: async (event) => {
@@ -246,6 +251,16 @@ function renderBench(spec) {
     );
   }
 
+  // 群发广播占用右边的位置，不属于列表里的任何一项
+  async function openExtra() {
+    if (state.current === EXTRA || !(await canLeave())) return;
+    ticket += 1;
+    state.current = EXTRA;
+    drawList();
+    drawDetail();
+    frame(h("span", { class: "avatar device", style: "width:44px;height:44px" }, icon(spec.extra.icon, 24)), h("div", { class: "detail-copy" }, h("h3", {}, spec.extra.label), h("p", {}, spec.extra.about())), ...spec.extra.view());
+  }
+
   function drawDetail() {
     bench.classList.toggle("opened", Boolean(state.current));
     if (state.current) return;
@@ -259,6 +274,7 @@ function renderBench(spec) {
     const before = keep === true ? state.current : "";
     state.current = "";
     state.items = [];
+    if (extra) extra.disabled = true;
     metrics.replaceChildren();
     if (spec.compact) bench.replaceChildren(h("section", { class: "card bench-empty" }, loading()));
     else list.replaceChildren(loading());
@@ -282,8 +298,10 @@ function renderBench(spec) {
       state.listed = result.listed;
       // 一项都没有时不分左右两栏
       if (spec.compact) bench.replaceChildren(...(state.items.length ? [list.parentElement, detail] : [h("section", { class: "card bench-empty" }, empty(spec.none()))]));
+      if (extra) extra.disabled = false;
       drawAll();
-      if (before && state.items.some((item) => item.id === before)) await show(before, tab);
+      if (before === EXTRA) await openExtra();
+      else if (before && state.items.some((item) => item.id === before)) await show(before, tab);
       else if (spec.compact && state.items.length && !window.matchMedia("(max-width: 860px)").matches) await show(state.items[0].id);
     } catch (error) {
       if (mine !== ticket) return undefined;
@@ -423,6 +441,12 @@ const groupBench = () => ({
   none: "还没有群",
   unlisted: "这个平台不提供群列表，这里只显示机器人收到过消息的群",
   resetText: "这个群单独设置的内容会被清除，黑名单、宵禁、发言数据和分析报告保留。",
+  extra: {
+    label: "群发广播",
+    icon: "megaphone",
+    about: () => `${platform().label}（${state.platform}）`,
+    view: () => broadcastView({ api, upload: (path, file) => bridge.upload(path, file), platform: platform(), groups: state.items.filter((g) => g.joined) }),
+  },
   metrics: (items) => [
     ["群聊", items.filter((g) => g.joined).length, "个", `今天 ${items.filter((g) => g.today).length} 个群有人发言`],
     ["今日发言", sum(items, "today"), "条", `昨日 ${sum(items, "yesterday")} 条`],
@@ -486,11 +510,11 @@ const chatBench = () => ({
   search: "搜索昵称或账号",
   none: "还没有好友，也没有人私聊过机器人",
   unlisted: "没有获取到好友列表，这里只显示私聊过机器人的人",
-  resetText: "这个私聊单独设置的内容会被清除。",
+  resetText: "这个私聊单独设置的内容会被清除，发言数据保留。",
   metrics: (items) => [
     state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
-    ["单独设置", items.filter((c) => c.own.length).length, "个私聊"],
-    ["暂停回应", items.filter((c) => c.paused).length, "个私聊"],
+    ["单独设置", items.filter((c) => c.own.length).length, "个私聊", `${items.filter((c) => c.paused).length} 个暂停回应`],
+    ["今日发言", sum(items, "today"), "条", `昨日 ${sum(items, "yesterday")} 条`],
     ["近 7 天活跃", items.filter((c) => c.last_seen * 1000 > Date.now() - 7 * 86400000).length, "个私聊"],
   ],
   filters: (items) => [
@@ -499,7 +523,7 @@ const chatBench = () => ({
     items.some((c) => c.friend === false) && ["stranger", "非好友", (c) => c.friend === false],
   ],
   faded: () => false,
-  sub: (c) => [c.device && "自己的设备", c.friend === false && "非好友"],
+  sub: (c) => [c.device && "自己的设备", c.today && `今日 ${c.today}`, c.friend === false && "非好友"],
   marks: (c) => (c.paused ? h("span", { class: "mark", title: `暂停回应到 ${timeText(c.paused)}` }, icon("pause", 15)) : null),
   about: (c) => [c.device ? "机器人账号自己的设备" : c.id, c.friend === false && "不是好友", c.last_seen && `最近私聊 ${dateText(c.last_seen)}`, c.paused && `暂停回应到 ${timeText(c.paused)}`],
   note: (result) => (result.exempt ? "此人是机器人管理员或审批员，「私聊回应」和「违禁与刷屏」对此人不生效。" : ""),
@@ -533,7 +557,7 @@ const chatBench = () => ({
         small: true,
         kind: "text-danger",
         onclick: async () => {
-          if (await confirm("删除这个私聊的数据？", "单独设置的内容会删除，不能恢复；余额和有效期会保留，对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
+          if (await confirm("删除这个私聊的数据？", "单独设置的内容和发言统计都会删除，不能恢复；余额和有效期会保留，对方再次私聊时会重新出现在列表里。", "删除", true)) await act(c, "chat/delete", "已删除", () => remove(c));
         },
       }),
   ],
@@ -571,7 +595,7 @@ const botBench = () => ({
 // 群聊、私聊各有一份默认；机器人账号的设置不分群和私聊
 const SCOPES = {
   group: { label: "群聊", path: "group", noun: "群", kept: "，黑名单、宵禁、发言数据和分析报告保留" },
-  chat: { label: "私聊", path: "chat", noun: "私聊", kept: "" },
+  chat: { label: "私聊", path: "chat", noun: "私聊", kept: "，发言数据保留" },
   account: { label: "机器人账号", path: "account" },
 };
 
@@ -802,6 +826,12 @@ function renderSettings() {
         "同一个人连续快速发送多条消息时判定为刷屏，禁言时长在各群的「违禁与刷屏」里设置",
         row("连续消息条数", null, number(draft.spam_count, set("spam_count"), { min: 2, max: 50, label: "连续消息条数", suffix: "条" })),
         row("消息间隔", "相邻两条消息的间隔小于这个值时计入刷屏", number(draft.spam_interval, set("spam_interval"), { min: 0.1, max: 60, step: 0.1, label: "消息间隔", suffix: "秒" })),
+      ),
+      section(
+        "群发广播",
+        "「广播」指令和「群聊管理」里的群发广播都用这里的设置",
+        row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
+        row("跳过最近发过的会话", "上一次的广播还在最近这么多条消息里时，不再发给这个会话；0 为不跳过", number(draft.broadcast_recent, set("broadcast_recent"), { max: 100, label: "跳过最近发过的会话", suffix: "条" })),
       ),
       section("数据统计", "群分析、AI 头衔和漫画分镜用的模型和提示词，以及聊天文字的保留时间", ...statsSettings(state.meta, draft, set)),
     );

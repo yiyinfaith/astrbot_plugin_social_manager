@@ -1,8 +1,9 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.8-5";
-import { checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-5";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
+import { editWallet, expiryText } from "./billing.js?v=1.0.8-6";
+import { imageBox } from "./images.js?v=1.0.8-6";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-6";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -16,20 +17,16 @@ const PLACEHOLDER_LABELS = {
 };
 
 const GROUP_TABS = [
-  { key: "greet", label: "进退群", cards: ["welcome", "leave", "kick"] },
-  { key: "join", label: "进群审核", cards: ["join", "blacklist"] },
-  { key: "guard", label: "违禁与刷屏", cards: ["guard"] },
-  { key: "vote", label: "宵禁与禁言", cards: ["curfew", "vote"] },
-  { key: "profile", label: "资料与相册", cards: ["profile", "album"] },
-  { key: "speech", label: "发言统计", cards: ["speech", "stats"] },
-  { key: "report", label: "分析与漫画", cards: ["reports", "report", "comic"] },
+  { key: "greet", label: "进退群", cards: ["welcome", "leave", "kick", "join", "blacklist"] },
+  { key: "manage", label: "群管理", cards: ["guard", "curfew", "vote", "profile", "album", "broadcast"] },
+  { key: "stats", label: "数据统计", cards: ["speech", "stats", "reports", "report", "comic"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "billing"] },
 ];
 
 const CHAT_TABS = [
-  { key: "chat", label: "私聊回应", cards: ["chat"] },
-  { key: "chat_guard", label: "违禁与刷屏", cards: ["chat_guard"] },
+  { key: "chat", label: "私聊回应", cards: ["chat", "chat_guard", "chat_broadcast"] },
+  { key: "stats", label: "数据统计", cards: ["chat_speech", "chat_stats"] },
   { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "chat_billing"] },
 ];
@@ -94,6 +91,10 @@ const NEEDS = {
   stats: [],
   report: [],
   comic: [],
+  broadcast: [],
+  chat_speech: [],
+  chat_stats: [],
+  chat_broadcast: [],
 };
 
 const CARD_INFO = {
@@ -127,8 +128,12 @@ const CARD_INFO = {
   requests: ["待处理的申请", "这个机器人收到的进群申请、好友申请和群邀请，包括被 QQ 拦下的"],
   speech: ["发言数据", "和群里「发言榜」指令的数据一致"],
   reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
-  stats: ["统计设置", "「发言榜」「查看发言」「发言里程碑」指令的设置"],
+  stats: ["统计设置", "「发言榜」「查看发言」指令的设置"],
   report: ["分析设置", "「群分析」指令和定时报告的设置"],
+  broadcast: ["接收广播", "群发广播时要不要发到群里"],
+  chat_speech: ["发言数据", "对方每天私聊机器人的消息数，指令不算"],
+  chat_stats: ["统计设置", "按天记录私聊里的发言数"],
+  chat_broadcast: ["接收广播", "向好友群发广播时要不要发给对方"],
   comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来；费用算在发指令的人的 AIGen 账户上"],
 };
 
@@ -136,7 +141,7 @@ const CARD_INFO = {
 const BLOCKED = { block_users: "users", block_groups: "groups", use_users: "use_users", use_groups: "use_groups" };
 
 // 没有要保存的内容，或者有自己的按钮
-const PLAIN = ["requests", "wallet", "speech", "reports"];
+const PLAIN = ["requests", "wallet", "speech", "reports", "chat_speech"];
 
 // 黑白名单切换的说明：[标题, 说明, 名单标题]
 const LIST_MODES = {
@@ -170,8 +175,6 @@ const BILLING_HINTS = {
 
 const clone = (value) => structuredClone(value);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-const imageCache = new Map();
 
 export class Editor {
   /**
@@ -217,7 +220,7 @@ export class Editor {
     // 申请的备注和理由：处理一条后会重画，别的行里写到一半的内容要留着
     this.remarks = new Map();
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet", "chat_speech"], account: Object.keys(BLOCKED), bot: ["bot", "requests"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -271,7 +274,7 @@ export class Editor {
 
   supported(name) {
     if (name === "curfew" && !this.isGroup) return false;
-    if (name === "wallet" && !this.isSingle) return false;
+    if (["wallet", "chat_speech"].includes(name) && !this.isSingle) return false;
     if (["speech", "reports"].includes(name) && !this.isGroup) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
   }
@@ -472,7 +475,7 @@ export class Editor {
       this.detail.sections[name] = { ...this.detail.sections[name], own: result.own, config: result.config };
     }, name, draw);
     // 上面的数据卡片用到了这份设置
-    const above = { stats: "speech", report: "reports" }[name];
+    const above = { stats: "speech", chat_stats: "chat_speech", report: "reports" }[name];
     this.root.querySelector(`[data-section="${above}"]`)?.replaceWith(this.card(above));
   }
 
@@ -1039,6 +1042,22 @@ export class Editor {
     return comicBody(this, ...args);
   }
 
+  body_chat_speech() {
+    return chatSpeechCard(this);
+  }
+
+  body_chat_stats(data, set) {
+    return row("统计发言", "关闭后不再记录，已有的数据保留", toggle(data.enabled, set("enabled"), "统计发言"));
+  }
+
+  body_broadcast(data, set) {
+    return row("接收广播", "关闭后，群发广播时跳过", toggle(data.enabled, set("enabled"), "接收广播"));
+  }
+
+  body_chat_broadcast(data, set) {
+    return this.body_broadcast(data, set);
+  }
+
   body_album(data, set) {
     const name = h("input", { class: "input", type: "text", maxlength: 60, placeholder: "留空则用第一个相册", "aria-label": "默认相册", oninput: () => set("name")(name.value.trim()) });
     name.value = data.name;
@@ -1166,109 +1185,6 @@ export class Editor {
   }
 
   images(data, onchange, single = false) {
-    const box = h("div", { class: "images" });
-    const file = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp,image/bmp", multiple: !single, class: "sr-only", tabIndex: -1, "aria-hidden": "true" });
-    const change = (next) => {
-      const list = single ? next.slice(-1) : next;
-      data.images = list;
-      onchange(list);
-      draw();
-    };
-    const send = async (files) => {
-      const images = [...files].filter((f) => f.type.startsWith("image/"));
-      if (!images.length) return toast("请选择图片文件", "error");
-      add.classList.add("busy");
-      add.disabled = true;
-      for (const item of images) {
-        if (item.size > 20 * 1024 * 1024) {
-          toast(`${item.name} 超过 20 MB`, "error");
-          continue;
-        }
-        try {
-          const { ref, url } = await this.uploadFile("images/upload", item);
-          imageCache.set(ref, url);
-          if (!data.images.includes(ref)) change([...data.images, ref]);
-        } catch (error) {
-          toast(`${item.name}：${error.message}`, "error");
-        }
-      }
-      add.classList.remove("busy");
-      add.disabled = false;
-      return undefined;
-    };
-    file.addEventListener("change", () => {
-      const files = [...file.files];
-      file.value = "";
-      if (files.length) send(files);
-    });
-    const add = h("button", { type: "button", class: "image-add", onclick: () => file.click() }, icon("upload", 20), h("span", {}, "上传图片"));
-    const link = h("button", { type: "button", class: "image-add", onclick: () => this.askLink(data, change) }, icon("link", 20), h("span", {}, "图片链接"));
-    const draw = () => box.replaceChildren(...data.images.map((ref) => this.thumb(ref, () => change(data.images.filter((x) => x !== ref)))), ...(single && data.images.length ? [] : [add, link]), file);
-    box.addEventListener("dragover", (event) => {
-      event.preventDefault();
-      box.classList.add("drop");
-    });
-    box.addEventListener("dragleave", () => box.classList.remove("drop"));
-    box.addEventListener("drop", (event) => {
-      event.preventDefault();
-      box.classList.remove("drop");
-      if (event.dataTransfer.files.length) send(event.dataTransfer.files);
-    });
-    draw();
-    return box;
-  }
-
-  thumb(ref, remove) {
-    const img = h("img", { alt: "图片预览", referrerpolicy: "no-referrer" });
-    const view = h(
-      "button",
-      {
-        type: "button",
-        class: "image-view",
-        title: "查看大图",
-        onclick: () =>
-          dialog({
-            title: "图片预览",
-            width: 560,
-            body: h("img", { class: "image-large", src: img.src, alt: "图片预览" }),
-            actions: [{ label: "关闭", value: null }],
-          }),
-      },
-      img,
-    );
-    const el = h("div", { class: "image" }, view, h("button", { type: "button", class: "image-remove", title: "移除", "aria-label": "移除图片", onclick: remove }, icon("close", 14)));
-    const fail = (text) => {
-      view.disabled = true;
-      view.replaceChildren(h("span", { class: "muted" }, text));
-    };
-    img.addEventListener("error", () => fail("加载失败"));
-    if (/^https?:/.test(ref)) img.src = ref;
-    else if (imageCache.has(ref)) img.src = imageCache.get(ref);
-    else
-      this.api("image", { ref })
-        .then(({ url }) => {
-          imageCache.set(ref, url);
-          img.src = url;
-        })
-        .catch(() => fail("文件丢失"));
-    return el;
-  }
-
-  async askLink(data, change) {
-    const input = h("input", { class: "input", type: "url", placeholder: "https://", "aria-label": "图片链接" });
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") input.closest(".dialog").querySelector(".btn.primary").click();
-    });
-    const url = await dialog({
-      title: "添加图片链接",
-      body: [input, h("p", { class: "muted" }, "发送时才会读取，链接失效就发不出图片；长期使用建议直接上传。")],
-      actions: [
-        { label: "取消", value: null },
-        { label: "添加", value: () => input.value.trim(), kind: "primary" },
-      ],
-    });
-    if (url === null) return;
-    if (!/^https?:\/\/\S+$/.test(url)) toast("请填写 http 或 https 开头的链接", "error");
-    else if (!data.images.includes(url)) change([...data.images, url]);
+    return imageBox({ api: this.api, upload: this.uploadFile }, data, onchange, single);
   }
 }

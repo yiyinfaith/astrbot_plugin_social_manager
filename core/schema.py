@@ -257,6 +257,9 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "keep": Field("choice", KEEP_NONE, "另存图片", options=KEEPS),
         "keep_name": _t("", "相册或文件夹", 60),
     },
+    "broadcast": {
+        "enabled": _b(True, "接收广播"),
+    },
     "perms": {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
@@ -282,6 +285,12 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "allow": Field(
             "picks", list(CHAT_DEFAULT), "允许使用的指令", options=CHAT_COMMANDS
         ),
+    },
+    "chat_stats": {
+        "enabled": _b(True, "统计发言"),
+    },
+    "chat_broadcast": {
+        "enabled": _b(True, "接收广播"),
     },
     "chat_billing": _BILLING,
     # 以下分区属于机器人账号，只在平台一级保存
@@ -339,7 +348,14 @@ ACCOUNT_SECTIONS = (
     "refuse",
     "persona",
 )
-CHAT_SECTIONS = ("chat", "chat_guard", "chat_perms", "chat_billing")
+CHAT_SECTIONS = (
+    "chat",
+    "chat_guard",
+    "chat_stats",
+    "chat_broadcast",
+    "chat_perms",
+    "chat_billing",
+)
 GROUP_SECTIONS = tuple(
     name for name in SECTIONS if name not in ACCOUNT_SECTIONS + CHAT_SECTIONS
 )
@@ -356,10 +372,13 @@ SECTION_LABELS = {
     "stats": "发言统计",
     "report": "群分析",
     "comic": "群漫画",
+    "broadcast": "接收广播",
     "perms": "指令权限",
     "billing": "收费",
     "chat": "私聊回应",
     "chat_guard": "违禁与刷屏",
+    "chat_stats": "发言统计",
+    "chat_broadcast": "接收广播",
     "chat_perms": "指令权限",
     "chat_billing": "收费",
     "audit": "申请审批",
@@ -408,8 +427,8 @@ PERMS: dict[str, tuple[str, str]] = {
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
     "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
-    "speech_rank": ("发言榜 / 查看发言 / 发言里程碑", "成员"),
-    "clear_speech_rank": ("清除发言榜", "超管"),
+    "broadcast": ("广播 / 追加广播 / 撤回广播 / 取消广播", "超管"),
+    "speech_rank": ("发言榜 / 查看发言", "成员"),
     "group_report": ("群分析", "管理员"),
     "group_comic": ("群漫画", "管理员"),
 }

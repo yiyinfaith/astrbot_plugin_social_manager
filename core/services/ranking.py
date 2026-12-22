@@ -1,4 +1,4 @@
-"""发言榜、个人发言数据和里程碑。"""
+"""发言榜、个人发言数据和里程碑卡片。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 from astrbot.api.message_components import Plain
-from astrbot.api.util import SessionController, session_waiter
 
 from .. import clock
 from ..platforms.base import BaseOps, Ctx, OpError, brief, is_id
@@ -21,7 +20,6 @@ from ..stats.prompts import fill
 from ..stats.render import RenderError
 from ..stats.report_page import cards
 from ..stats.store import Person
-from .members import SenderFilter
 
 if TYPE_CHECKING:
     from ..app import Call
@@ -37,7 +35,6 @@ _CARDS = {
 MILESTONE_WIDTH = 540
 # 样式选「昼夜切换」时，这几个小时用深色
 NIGHT = (18, 6)
-CONFIRM_SECONDS = 60
 TITLE_SECONDS = 120
 TOOL_ROWS = 50
 
@@ -60,6 +57,11 @@ class Board:
 
     def percent(self, person: Person) -> float:
         return person.count * 100 / self.total if self.total else 0.0
+
+
+def _behind(rank: int, people: int) -> float:
+    """超过了百分之多少的群友。"""
+    return round((people - rank) * 100 / people, 1)
 
 
 def compare(
@@ -152,8 +154,6 @@ class RankingService:
         return {
             "rank": self.cmd_rank,
             "rank_me": self.cmd_me,
-            "milestone": self.cmd_milestone,
-            "rank_clear": self.cmd_clear,
         }
 
     # ---------- 计算 ----------
@@ -344,7 +344,34 @@ class RankingService:
             "weekly": sum(n for day, (n, _) in days.items() if day >= week),
             "monthly": sum(n for day, (n, _) in days.items() if day >= month),
             "active_days": active.get(uid, 0),
+            "surpassed_percent": _behind(rank, len(board.people)),
+            "sticker_percent": round(person.stickers * 100 / person.count, 1),
         }
+
+    def _goals(self, ctx: Ctx, count: int) -> tuple[int, int]:
+        """(已经达到的最高里程碑, 下一个里程碑)，没有时为 0。"""
+        goals = self.stats.config(ctx, "stats")["milestones"]
+        return (
+            max((x for x in goals if x <= count), default=0),
+            min((x for x in goals if x > count), default=0),
+        )
+
+    def _details(self, ctx: Ctx, data: dict[str, Any]) -> list[tuple[str, str]]:
+        """个人数据卡片下方的明细：(名称, 内容)。"""
+        person = data["person"]
+        reached, following = self._goals(ctx, person.count)
+        rows = [
+            ("活跃天数", f"{data['active_days']} 天"),
+            ("最后发言", _day(person.last_at)),
+            ("超过的群友", f"{data['surpassed_percent']}%"),
+            ("表情", f"{person.stickers} 条（{data['sticker_percent']}%）"),
+        ]
+        if reached:
+            rows.append(("已达到里程碑", f"{reached} 条"))
+        if following:
+            left = following - person.count
+            rows.append(("下一个里程碑", f"{following} 条，还差 {left} 条"))
+        return rows
 
     async def _milestone(
         self, ops: BaseOps, ctx: Ctx, uid: str, count: int
@@ -359,7 +386,6 @@ class RankingService:
         person = board.people[rank - 1]
         name = (await self._named(ops, ctx, [person]))[uid]
         avatars = await self.stats.avatars.load(ops, ctx, {uid: name}, 240)
-        behind = (len(board.people) - rank) * 100 / len(board.people)
         image = await self._draw(
             "milestone",
             MILESTONE_WIDTH,
@@ -367,7 +393,7 @@ class RankingService:
             nickname=name,
             milestone_count=count,
             rank=rank,
-            percentage=f"{behind:.1f}",
+            percentage=_behind(rank, len(board.people)),
             sticker_count=person.stickers,
             sticker_percentage=f"{person.stickers * 100 / person.count:.1f}",
             group_name=await self.stats.group_name(ops, ctx),
@@ -432,6 +458,7 @@ class RankingService:
         settings = self.stats.config(ctx, "stats")
         style = self._style(settings["theme"])
         _, _, template, width = _CARDS[style]
+        details = self._details(ctx, data)
         avatars = await self.stats.avatars.load(ops, ctx, {uid: name}, 160)
         try:
             image = await self._draw(
@@ -449,8 +476,7 @@ class RankingService:
                 yesterday=data["yesterday"],
                 weekly=data["weekly"],
                 monthly=data["monthly"],
-                active_days=data["active_days"],
-                last_date=_day(person.last_at),
+                details=details,
                 current_time=clock.now().strftime("%Y-%m-%d %H:%M:%S"),
             )
             return self.stats.picture(image)
@@ -459,58 +485,9 @@ class RankingService:
         return (
             f"{name}\n总发言 {person.count} 条，第 {data['rank']} 名\n"
             f"今日 {data['daily']}｜昨日 {data['yesterday']}｜本周 {data['weekly']}"
-            f"｜本月 {data['monthly']}\n活跃 {data['active_days']} 天，"
-            f"最近发言 {_day(person.last_at)}"
+            f"｜本月 {data['monthly']}\n"
+            + "\n".join(f"{label}：{value}" for label, value in details)
         )
-
-    async def cmd_milestone(self, call: Call) -> str | list[Any]:
-        self._enabled(call.ctx)
-        ctx = call.ctx
-        goals = self.stats.config(ctx, "stats")["milestones"]
-        if not goals:
-            return "这个群没有设置里程碑"
-        total = await self.store.total(ctx.platform_id, ctx.group_id, call.sender)
-        reached = [x for x in goals if x <= total]
-        if not reached:
-            return f"再发 {goals[0] - total} 条就能达到第一个里程碑（{goals[0]} 条）"
-        try:
-            image, _ = await self._milestone(call.ops, ctx, call.sender, reached[-1])
-        except RenderError as exc:
-            logger.warning("[社交] 里程碑图片生成失败：%s", exc)
-            return f"你在本群的发言已经达到 {reached[-1]} 条"
-        return self.stats.picture(image)
-
-    async def cmd_clear(self, call: Call) -> str | None:
-        ctx = call.ctx
-        board = await self.board(
-            ctx.platform_id, ctx.group_id, Period("total", RANK_NAME)
-        )
-        if not board.people:
-            return "这个群还没有发言记录"
-        await call.event.send(
-            call.event.plain_result(
-                f"将清空本群 {len(board.people)} 人共 {board.total} 条发言的统计，"
-                f"不能恢复。{CONFIRM_SECONDS} 秒内发送「确认清除」执行，"
-                "或「取消清除」放弃"
-            )
-        )
-
-        @session_waiter(timeout=CONFIRM_SECONDS)
-        async def confirm(controller: SessionController, event: Any) -> None:
-            text = event.message_str.strip()
-            if text == "取消清除":
-                await event.send(event.plain_result("已取消"))
-                controller.stop()
-            elif text == "确认清除":
-                controller.stop()
-                count = await self.store.clear_counts(ctx.platform_id, ctx.group_id)
-                await event.send(event.plain_result(f"已清空，共 {count} 条"))
-
-        try:
-            await confirm(call.event, SenderFilter())
-        except TimeoutError:
-            return "没有收到确认，已取消"
-        return None
 
     # ---------- 大模型工具 ----------
 
@@ -555,6 +532,7 @@ class RankingService:
         if data is None:
             raise OpError("这个人还没有发言记录")
         person = data.pop("person")
+        reached, following = self._goals(ctx, person.count)
         names = await self._named(call.ops, ctx, [person])
         return {
             "user_id": uid,
@@ -562,5 +540,7 @@ class RankingService:
             "total": person.count,
             "stickers": person.stickers,
             "last_date": _day(person.last_at),
+            "milestone_reached": reached,
+            "milestone_next": following,
             **data,
         }

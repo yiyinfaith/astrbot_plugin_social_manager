@@ -679,6 +679,34 @@ class BaseOps:
         """合并转发到 ctx 的群，to_user 不为空时发给这个人。"""
         raise Unsupported("转发聊天记录")
 
+    # ---------- 群发 ----------
+
+    async def deliver(self, ctx: Ctx, to_user: str, chain: list[Any]) -> str:
+        """发一条消息并返回编号，平台不给编号时为空；to_user 为空时发到 ctx 的群。"""
+        if not to_user:
+            await self.send(ctx, chain)
+            return ""
+        await self.inst.send_by_session(
+            MessageSesion(self.platform_id, MessageType.FRIEND_MESSAGE, to_user),
+            MessageChain(chain=chain),
+        )
+        return ""
+
+    async def relay(self, ctx: Ctx, to_user: str, quote: Quote) -> str:
+        """把引用的消息原样发到别处，返回值同 deliver。"""
+        chain = [x for x in quote.chain if not isinstance(x, Reply)]
+        if not chain and quote.text:
+            chain = [Plain(quote.text)]
+        if not chain:
+            raise OpError("读不到引用的消息")
+        return await self.deliver(ctx, to_user, chain)
+
+    async def latest(
+        self, ctx: Ctx, to_user: str, count: int
+    ) -> list[dict[str, str]] | None:
+        """会话里最近的消息 [{"message_id", "user_id"}]；None 表示平台没有接口。"""
+        return None
+
     # ---------- 发送 ----------
 
     async def send(self, ctx: Ctx, chain: list[Any]) -> None:

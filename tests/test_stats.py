@@ -359,14 +359,28 @@ async def test_milestone(bot, fake):
     assert bot.group_texts() == [f"[@{MEMBER}] 在本群的发言达到 3 条\n[图片]"]
     await chat(bot, MEMBER, "四")
     assert len(bot.qq.named("send_group_msg")) == 1
-    assert "再发 2 条" not in await bot.say(MEMBER, "/发言里程碑")
-    await fill(bot, 0, u4=1)
-    assert "再发 2 条" in await bot.say(OTHER, "/发言里程碑")
 
 
-async def test_clear_needs_permission(bot):
+async def test_member_card_shows_milestones(bot, fake):
+    await configure(bot, "stats", milestones=[3, 10])
+    await fill(bot, 0, u3=4, u4=1)
+    await bot.say(MEMBER, "/查看发言")
+    rows = re.findall(
+        r'detail-label">([^<]+)</span><span class="detail-val">([^<]+)', fake.pages[-1]
+    )
+    assert dict(rows[2:]) == {
+        "超过的群友": "50.0%",
+        "表情": "0 条（0.0%）",
+        "已达到里程碑": "3 条",
+        "下一个里程碑": "10 条，还差 6 条",
+    }
+    fake.broken = True
+    text = await bot.say(MEMBER, "/查看发言 ", at(OTHER))
+    assert "小红" in text and "还差 2 条" in text and "已达到" not in text
+
+
+async def test_clear_counts(bot):
     await fill(bot, 0, u3=2)
-    assert "权限" in await bot.say(MEMBER, "/清除发言榜")
     assert await ranking(bot) == {MEMBER: 2}
     assert await bot.app.stats.store.clear_counts("qq", GROUP) == 2
     assert await ranking(bot) == {}

@@ -77,6 +77,8 @@ async def test_bootstrap_groups_and_detail(bot):
         "persona",
         "chat",
         "chat_guard",
+        "chat_stats",
+        "chat_broadcast",
         "chat_perms",
         "chat_billing",
     }

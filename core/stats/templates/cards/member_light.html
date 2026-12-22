@@ -323,8 +323,9 @@
             </div>
 
             <div class="detail-list">
-                <div class="detail-row"><span class="detail-label">活跃天数</span><span class="detail-val">{{ active_days }} 天</span></div>
-                <div class="detail-row"><span class="detail-label">最后互动</span><span class="detail-val">{{ last_date if last_date else "暂无记录" }}</span></div>
+                {% for label, value in details %}
+                <div class="detail-row"><span class="detail-label">{{ label }}</span><span class="detail-val">{{ value }}</span></div>
+                {% endfor %}
             </div>
         </div>
         <div class="footer">

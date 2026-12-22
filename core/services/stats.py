@@ -30,6 +30,7 @@ from ..stats.options import FOLLOW_PERSONA, MONTHLY, NO_PERSONA, WEEKLY
 from ..stats.prompts import PROMPTS
 from ..stats.render import Avatars, Renderer
 from ..stats.store import Message, StatsStore
+from ..store import chat_scope
 from .billing import is_blocked
 from .ranking import RankingService
 from .report import ReportService
@@ -178,6 +179,27 @@ class StatsService:
             total = await self.store.total(pid, gid, uid)
             if total in data["milestones"]:
                 ops.spawn(self.ranking.celebrate(ops, ctx, uid, total))
+
+    async def observe_chat(
+        self, ops: BaseOps, ctx: Ctx, event: Any, command: bool
+    ) -> None:
+        """私聊只记每天说了多少条。"""
+        pid, uid = ctx.platform_id, str(event.get_sender_id() or "")
+        if not uid or uid == ctx.self_id or self._is_bot(uid):
+            return
+        scope = chat_scope(uid)
+        if not self.app.store.peek(pid, scope, "chat_stats")["enabled"]:
+            return
+        message = ops.record(event)
+        if message is None or not (
+            message.text or message.emoji or event.get_messages()
+        ):
+            return
+        text = args.plain_text(event, ops.strip_mentions)
+        if command or is_command(event, self.app.prefixes(event), text):
+            return
+        day = clock.now().strftime("%Y-%m-%d")
+        self.store.count(pid, scope, day, message, message.emoji > 0)
 
     # ---------- 定时 ----------
 

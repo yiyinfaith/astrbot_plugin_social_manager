@@ -30,6 +30,7 @@ from .base import (
     GroupEvent,
     Member,
     OpError,
+    Quote,
     Record,
     Unreachable,
     Unsupported,
@@ -1295,7 +1296,7 @@ class OneBotOps(BaseOps):
         result = await self._send_to(
             ctx, to_user, "msg", message=[{"type": "image", "data": {"file": image}}]
         )
-        return str((result if isinstance(result, dict) else {}).get("message_id") or "")
+        return self._sent_id(result)
 
     async def bots(self) -> list[dict[str, str]]:
         return list(
@@ -1367,6 +1368,54 @@ class OneBotOps(BaseOps):
     async def send(self, ctx: Ctx, chain: list[Any]) -> None:
         message = await AiocqhttpMessageEvent._parse_onebot_json(MessageChain(chain))
         await self.call(ctx, "send_group_msg", group_id=self._gid(ctx), message=message)
+
+    async def deliver(self, ctx: Ctx, to_user: str, chain: list[Any]) -> str:
+        message = await AiocqhttpMessageEvent._parse_onebot_json(MessageChain(chain))
+        return self._sent_id(await self._send_to(ctx, to_user, "msg", message=message))
+
+    @staticmethod
+    def _sent_id(result: Any) -> str:
+        return str((result if isinstance(result, dict) else {}).get("message_id") or "")
+
+    async def relay(self, ctx: Ctx, to_user: str, quote: Quote) -> str:
+        mid = to_int(quote.message_id)
+        if to_user:
+            kind, where = "friend", {"user_id": self._uid(to_user)}
+        else:
+            kind, where = "group", {"group_id": self._gid(ctx)}
+        try:
+            _, result = await self._first(
+                ctx, (f"forward_{kind}_single_msg", {**where, "message_id": mid})
+            )
+        except Unsupported:
+            # 协议端不能转发单条消息，把内容取出来重新发
+            data = await self.call(ctx, "get_msg", message_id=mid)
+            message = data.get("message") if isinstance(data, dict) else None
+            if not message:
+                raise OpError("读不到引用的消息") from None
+            if isinstance(message, list):
+                message = [x for x in message if x.get("type") != "reply"]
+            result = await self._send_to(ctx, to_user, "msg", message=message)
+        return self._sent_id(result)
+
+    async def latest(
+        self, ctx: Ctx, to_user: str, count: int
+    ) -> list[dict[str, str]] | None:
+        kind, target = ("user", to_user) if to_user else ("group", ctx.group_id)
+        try:
+            rows = await self.chat_log(ctx, kind, target, count)
+        except OpError as exc:
+            logger.debug("[社交] 读取 %s 的聊天记录失败：%s", target, exc)
+            return None
+        return [
+            {
+                "message_id": str(x.get("message_id")),
+                "user_id": str(
+                    x.get("user_id") or (x.get("sender") or {}).get("user_id") or ""
+                ),
+            }
+            for x in rows
+        ]
 
     async def send_private(self, uid: str, text: str, self_id: str = "") -> None:
         # 优先用收到事件的号，不行再换其他在线的号

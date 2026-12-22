@@ -33,6 +33,7 @@ from .stats.options import (
 from .stats.periods import TITLES, Period, PeriodError, make, parse
 from .stats.prompts import PROMPTS
 from .stats.render import data_url
+from .store import chat_scope
 
 if TYPE_CHECKING:
     from .app import App
@@ -54,9 +55,11 @@ class StatsApi:
         self,
         app: App,
         scope: Callable[[dict[str, Any]], tuple[str, str, BaseOps | None]],
+        chat_id: Callable[[dict[str, Any]], str],
     ) -> None:
         self.app = app
         self._scope = scope
+        self._chat_id = chat_id
         # (平台, 群) -> 正在做或刚做完的事情
         self._jobs: dict[tuple[str, str], dict[str, Any]] = {}
 
@@ -66,6 +69,8 @@ class StatsApi:
             ("stats/speech/image", self.speech_image, "POST", "预览发言榜图片"),
             ("stats/speech/send", self.speech_send, "POST", "把发言榜发到群里"),
             ("stats/speech/clear", self.speech_clear, "POST", "清空发言统计"),
+            ("stats/chat", self.chat, "POST", "一个私聊的发言数据"),
+            ("stats/chat/clear", self.chat_clear, "POST", "清空私聊的发言统计"),
             ("stats/reports", self.reports, "POST", "一个群的分析报告"),
             ("stats/report", self.report, "POST", "一份报告的内容"),
             ("stats/report/image", self.report_image, "POST", "报告图片"),
@@ -150,6 +155,21 @@ class StatsApi:
                 "reports": reports.get(gid, (0, 0))[0],
             }
             for gid in found.keys() | reports.keys()
+            # 私聊的发言也记在同一张表里
+            if not gid.startswith("*")
+        }
+
+    async def chat_counts(self, pid: str) -> dict[str, dict[str, int]]:
+        """私聊的范围 -> 今天、昨天和总共的发言数。"""
+        today = clock.now().date()
+        yesterday = today - timedelta(1)
+        found = await self.app.stats.store.overview(
+            pid, today.isoformat(), yesterday.isoformat()
+        )
+        return {
+            scope: {k: row[k] for k in ("today", "yesterday", "total")}
+            for scope, row in found.items()
+            if scope.startswith("*")
         }
 
     def traits(self, ops: BaseOps | None) -> dict[str, bool]:
@@ -186,21 +206,27 @@ class StatsApi:
     async def _board(self, pid: str, gid: str, body: dict[str, Any]) -> Board:
         return await self.app.stats.ranking.board(pid, gid, self._period(body))
 
-    async def speech(self, body: dict[str, Any]) -> dict[str, Any]:
-        pid, gid = self._group(body)
-        board = await self._board(pid, gid, body)
+    async def _chart(self, pid: str, gid: str) -> list[dict[str, Any]]:
+        """最近每天的发言数，没有人说话的日子也列出来。"""
         today = clock.now().date()
         first = today - timedelta(CHART_DAYS - 1)
-        store = self.app.stats.store
-        days = await store.days(pid, gid, first.isoformat(), today.isoformat())
-        total = (await store.overview(pid, today.isoformat(), "")).get(gid) or {}
+        days = await self.app.stats.store.days(
+            pid, gid, first.isoformat(), today.isoformat()
+        )
         chart = []
         for i in range(CHART_DAYS):
             day = (first + timedelta(i)).isoformat()
             count, people = days.get(day, (0, 0))
             chart.append({"day": day, "count": count, "people": people})
+        return chart
+
+    async def speech(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, gid = self._group(body)
+        board = await self._board(pid, gid, body)
+        today = clock.now().date().isoformat()
+        total = (await self.app.stats.store.overview(pid, today, "")).get(gid) or {}
         return {
-            "chart": chart,
+            "chart": await self._chart(pid, gid),
             "total": total.get("total", 0),
             "people": total.get("people", 0),
             "ranking": {
@@ -244,6 +270,23 @@ class StatsApi:
     async def speech_clear(self, body: dict[str, Any]) -> dict[str, Any]:
         count = await self.app.stats.store.clear_counts(*self._group(body))
         return {"count": count}
+
+    # ---------- 私聊的发言数据 ----------
+
+    async def chat(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        uid = self._chat_id(body)
+        scope, store = chat_scope(uid), self.app.stats.store
+        return {
+            "chart": await self._chart(pid, scope),
+            "total": await store.total(pid, scope, uid),
+            "active_days": (await store.active_days(pid, scope)).get(uid, 0),
+        }
+
+    async def chat_clear(self, body: dict[str, Any]) -> dict[str, Any]:
+        pid, _, _ = self._scope(body)
+        scope = chat_scope(self._chat_id(body))
+        return {"count": await self.app.stats.store.clear_counts(pid, scope)}
 
     # ---------- 分析报告 ----------
 

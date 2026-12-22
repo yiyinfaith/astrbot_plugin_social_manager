@@ -27,6 +27,7 @@ from .services.access import AccessService
 from .services.album import AlbumService
 from .services.billing import BillingService
 from .services.bot import BotService
+from .services.broadcast import BroadcastService
 from .services.chat import ChatService
 from .services.contact import DONE, ContactService
 from .services.curfew import CurfewService
@@ -129,6 +130,7 @@ class App:
         self.billing = BillingService(self)
         self.schedule = ScheduleService(self)
         self.stats = StatsService(self)
+        self.broadcast = BroadcastService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -143,6 +145,7 @@ class App:
             self.bot,
             self.billing,
             self.stats,
+            self.broadcast,
         ):
             self._handlers.update(service.handlers())
 
@@ -580,6 +583,7 @@ class App:
             return None
         await self.bot.watch(ops, ctx, event)
         if event.is_private_chat():
+            await self.stats.observe_chat(ops, ctx, event, bool(key))
             await self.chat.inspect(ops, ctx, event)
             return None
         if not ctx.group_id:

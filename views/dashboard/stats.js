@@ -1,6 +1,6 @@
 // 群聊管理里的数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
 
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-5";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
 
 const pad = (value) => String(value).padStart(2, "0");
 const stamp = (seconds) => {
@@ -57,7 +57,7 @@ function ticks(most) {
 }
 
 /** 每天的发言数。方向键可以逐天查看。 */
-function dayChart(days) {
+function dayChart(days, group = true) {
   const marks = ticks(Math.max(...days.map((x) => x.count)));
   const top = marks.at(-1);
   const tip = h("div", { class: "chart-tip", role: "status", hidden: true });
@@ -69,7 +69,7 @@ function dayChart(days) {
     tip.hidden = !item;
     if (!item) return;
     columns[index].classList.add("active");
-    tip.replaceChildren(h("strong", {}, `${count(item.count)} 条`), h("span", {}, `${item.day} · ${item.people} 人发言`));
+    tip.replaceChildren(h("strong", {}, `${count(item.count)} 条`), h("span", {}, group ? `${item.day} · ${item.people} 人发言` : item.day));
     // 靠近两边时不超出图表
     const middle = ((index + 0.5) / days.length) * 100;
     tip.style.left = `${middle}%`;
@@ -113,7 +113,7 @@ function dayChart(days) {
     h(
       "div",
       { class: "sr-only" },
-      h("table", {}, h("tbody", {}, days.map((x) => h("tr", {}, h("th", { scope: "row" }, x.day), h("td", {}, `${x.count} 条`), h("td", {}, `${x.people} 人`))))),
+      h("table", {}, h("tbody", {}, days.map((x) => h("tr", {}, h("th", { scope: "row" }, x.day), h("td", {}, `${x.count} 条`), group && h("td", {}, `${x.people} 人`))))),
     ),
   );
 }
@@ -227,6 +227,49 @@ export function speechCard(editor) {
   };
   load();
   return [h("div", { class: "stat-tools" }, select(options, period, pick, { label: "时间段", width: 130 }), custom, h("span", { class: "spacer" }), preview, send, clear), image, box];
+}
+
+/** 私聊的「发言数据」：只有总数和每天的图表。 */
+export function chatSpeechCard(editor) {
+  const { api, detail } = editor;
+  const scope = { platform_id: detail.platform_id, chat_id: detail.chat_id };
+  const box = h("div", { class: "stat-box" }, loading());
+  const clear = button("清空统计", {
+    iconName: "trash",
+    small: true,
+    kind: "text-danger",
+    disabled: true,
+    onclick: async () => {
+      if (!(await confirm("清空这个私聊的发言统计？", "发言数会清零，不能恢复。", "清空", true))) return;
+      if (await attempt(clear, () => api("stats/chat/clear", scope))) {
+        toast("已清空");
+        load();
+      }
+    },
+  });
+
+  async function load() {
+    let result;
+    try {
+      result = await api("stats/chat", scope);
+    } catch (error) {
+      box.replaceChildren(failed(error, load));
+      return;
+    }
+    const { chart, total } = result;
+    clear.disabled = !total;
+    if (!total) {
+      box.replaceChildren(empty(detail.sections.chat_stats.config.enabled ? "还没有发言记录，对方私聊机器人后就会出现" : "没有开启私聊的发言统计，可以在下面的「统计设置」里开启"));
+      return;
+    }
+    box.replaceChildren(
+      h("div", { class: "stat-tiles" }, tile("今日", chart.at(-1).count, "条"), tile("昨日", chart.at(-2).count, "条"), tile("总发言", total, "条"), tile("活跃天数", result.active_days, "天")),
+      dayChart(chart, false),
+    );
+  }
+
+  load();
+  return [box, h("div", { class: "stat-tools" }, h("span", { class: "spacer" }), clear)];
 }
 
 // ---------- 分析报告 ----------
@@ -629,7 +672,7 @@ export function statsBody(editor, data, set, update, redraw) {
       row("发言里程碑", "有人的总发言达到下面的数量时，在群里发一张成就卡片", toggle(data.milestone, set("milestone"), "发言里程碑")),
       row(
         "里程碑",
-        "「发言里程碑」指令也用这里的数量",
+        "「查看发言」会显示达到了哪一个、离下一个还差多少",
         tags(data.milestones.map(String), (list) => set("milestones")(list.map((x) => (/^\d{1,9}$/.test(x) ? Number(x) : null))), { label: "里程碑", placeholder: "输入数字后按回车" }),
         { stack: true },
       ),

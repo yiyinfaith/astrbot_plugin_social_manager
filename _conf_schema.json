@@ -72,6 +72,25 @@
       }
     }
   },
+  "broadcast": {
+    "description": "群发广播",
+    "type": "object",
+    "hint": "「广播」指令和页面上的群发广播都用这里的设置。",
+    "items": {
+      "delay": {
+        "description": "发送间隔（秒）",
+        "type": "float",
+        "default": 1.1,
+        "hint": "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制。范围 0～60"
+      },
+      "recent": {
+        "description": "跳过最近发过的会话（条）",
+        "type": "int",
+        "default": 10,
+        "hint": "上一次的广播还在最近这么多条消息里时，不再发给这个会话。0 为不跳过，范围 0～100"
+      }
+    }
+  },
   "stats": {
     "description": "数据统计",
     "type": "object",

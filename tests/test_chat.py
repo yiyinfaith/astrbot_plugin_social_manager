@@ -284,9 +284,32 @@ async def test_sections_stay_in_their_scope(bot, qq):
     assert set(page["sections"]) == {
         "chat",
         "chat_guard",
+        "chat_stats",
+        "chat_broadcast",
         "chat_perms",
         "chat_billing",
     }
     assert page["sections"]["chat"]["own"] and page["chat_id"] == ""
     await store.copy_defaults("qq", "other")
     assert "chat" in store.own_sections("other", "")
+
+
+async def test_private_stats(bot, qq):
+    """私聊只统计条数，不会混进群列表。"""
+    for text in ("你好", "在吗", "/社交帮助"):
+        await talk(bot, MEMBER, text)
+    rows = {x["id"]: x for x in (await post(bot, "chats", **SCOPE))["chats"]}
+    assert rows[MEMBER]["today"] == rows[MEMBER]["total"] == 2
+    assert rows["6"]["today"] == 0
+    listed = (await post(bot, "groups", **SCOPE))["groups"]
+    assert all(not x["id"].startswith("*") for x in listed)
+    result = await post(bot, "stats/chat", **SCOPE, chat_id=MEMBER)
+    assert (result["total"], result["active_days"]) == (2, 1)
+    assert result["chart"][-1]["count"] == 2
+    assert (await post(bot, "stats/chat/clear", **SCOPE, chat_id=MEMBER))["count"] == 2
+    await save(bot, "chat_stats", MEMBER, enabled=False)
+    await talk(bot, MEMBER)
+    assert (await post(bot, "stats/chat", **SCOPE, chat_id=MEMBER))["total"] == 0
+    await talk(bot, OTHER)
+    await post(bot, "chat/delete", **SCOPE, chat_id=OTHER)
+    assert (await post(bot, "stats/chat", **SCOPE, chat_id=OTHER))["total"] == 0

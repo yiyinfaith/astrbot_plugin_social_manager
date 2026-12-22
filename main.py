@@ -488,6 +488,30 @@ class SocialManagerPlugin(Star):
         async for result in self._run("bot_status", event):
             yield result
 
+    @command("broadcast")
+    async def cmd_broadcast(self, event: AstrMessageEvent):
+        """引用一条消息发到所有群或好友。用法：广播 [群聊|私聊|全部] [强制]"""
+        async for result in self._run("broadcast", event):
+            yield result
+
+    @command("broadcast_append")
+    async def cmd_broadcast_append(self, event: AstrMessageEvent):
+        """引用一条消息，发给上一次广播的收件人"""
+        async for result in self._run("broadcast_append", event):
+            yield result
+
+    @command("broadcast_recall")
+    async def cmd_broadcast_recall(self, event: AstrMessageEvent):
+        """引用广播的原消息，把发到各处的都撤回"""
+        async for result in self._run("broadcast_recall", event):
+            yield result
+
+    @command("broadcast_cancel")
+    async def cmd_broadcast_cancel(self, event: AstrMessageEvent):
+        """停止正在进行的广播"""
+        async for result in self._run("broadcast_cancel", event):
+            yield result
+
     @command("rank")
     async def cmd_rank(self, event: AstrMessageEvent):
         """看一段时间里谁发言最多，时间可写今日、本周、近7天或具体日期。用法：发言榜 [时间] [人数]"""
@@ -496,20 +520,8 @@ class SocialManagerPlugin(Star):
 
     @command("rank_me")
     async def cmd_rank_me(self, event: AstrMessageEvent):
-        """查看自己或群友的发言数和排名。用法：查看发言 [@群友]"""
+        """查看发言数、排名和里程碑，不写群友就是自己。用法：查看发言 [@群友]"""
         async for result in self._run("rank_me", event):
-            yield result
-
-    @command("milestone")
-    async def cmd_milestone(self, event: AstrMessageEvent):
-        """生成自己的发言成就卡片"""
-        async for result in self._run("milestone", event):
-            yield result
-
-    @command("rank_clear")
-    async def cmd_rank_clear(self, event: AstrMessageEvent):
-        """清空本群的发言统计，需要确认"""
-        async for result in self._run("rank_clear", event):
             yield result
 
     @command("report")
