@@ -169,7 +169,7 @@ async def test_blacklist_curfew_and_delete(bot, monkeypatch):
     assert not bot.app.store.blacklist("qq", GROUP)
 
 
-async def test_clean_left_groups(bot):
+async def test_clean_left_groups(bot, monkeypatch):
     store = bot.app.store
     await bot.say(MEMBER, "你好")
     for gid in ("901", "902", "903"):
@@ -184,6 +184,13 @@ async def test_clean_left_groups(bot):
     assert {"902", "903", GROUP} <= {
         x["id"] for x in (await post(bot, "groups", platform_id="qq"))["groups"]
     }
+    # 另一个账号的群列表没查到，不知道属于谁的群也不能当成已退出
+    ops = bot.app.ops["qq"]
+    mine = ops.own_ids()
+    monkeypatch.setattr(type(ops), "own_ids", lambda self: [*mine, "888"])
+    result = await post(bot, "group/clean", platform_id="qq", ids=["902"])
+    assert result["deleted"] == []
+    monkeypatch.undo()
     # 协议端说一个群都没有，多半是还没加载好
     bot.qq.replies["get_group_list"] = []
     result = await post(bot, "group/clean", platform_id="qq", ids=["902"])

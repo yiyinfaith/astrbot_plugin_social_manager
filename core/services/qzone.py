@@ -74,7 +74,8 @@ def _tidy(text: str) -> str:
 class QzoneService:
     def __init__(self, app: App) -> None:
         self.app = app
-        self._zones: dict[Bot, WebZone | ActionZone] = {}
+        # 账号 -> (所属的平台实例, 登录好的网页接口)
+        self._zones: dict[Bot, tuple[BaseOps, WebZone]] = {}
         # (平台, 账号, 说说作者, 编号) -> 说说
         self._known: dict[tuple[str, str, str, str], Post] = {}
         # (平台, 账号, 会话, 发指令的人) -> (时间, 列出的说说)
@@ -100,18 +101,22 @@ class QzoneService:
 
     async def _zone(self, ops: BaseOps, ctx: Ctx) -> WebZone | ActionZone:
         key = (ops.platform_id, ops.bot_id(ctx))
-        if key not in self._zones:
-            web = WebZone(lambda: ops.zone_cookies(ctx))
-            try:
-                await web.login()
-                self._zones[key] = web
-            except Unreachable:
-                raise
-            except (OpError, ZoneError) as exc:
-                logger.info("[社交] 改用协议端的说说接口：%s", exc)
-                # 不记下来，下次再试网页接口
-                return ActionZone(lambda name, **kw: ops.zone_call(ctx, name, **kw))
-        return self._zones[key]
+        owner, web = self._zones.get(key, (None, None))
+        # 平台重启后换了实例，旧实例已经取不到登录信息
+        if web is not None and owner is ops:
+            return web
+        me = Ctx(ops.platform_id, "", "", ops.bot_id(ctx))
+        web = WebZone(lambda: ops.zone_cookies(me))
+        try:
+            await web.login()
+        except Unreachable:
+            raise
+        except (OpError, ZoneError) as exc:
+            logger.info("[社交] 改用协议端的说说接口：%s", exc)
+            # 不记下来，下次再试网页接口
+            return ActionZone(lambda name, **kw: ops.zone_call(me, name, **kw))
+        self._zones[key] = (ops, web)
+        return web
 
     async def _do(self, ops: BaseOps, ctx: Ctx, method: str, *params: Any) -> Any:
         zone = await self._zone(ops, ctx)

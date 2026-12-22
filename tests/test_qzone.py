@@ -512,3 +512,16 @@ async def test_tool(bot, space):
     assert "权限" in await tool(
         await call_event(bot, MEMBER), "publish_feed", text="早"
     )
+
+
+async def test_login_follows_platform_restart(bot, space):
+    """平台重启后换了实例，说说要用新实例重新登录。"""
+    service = bot.app.qzone
+    old = bot.app.ops["qq"]
+    ctx = Ctx("qq", GROUP, GROUP, BOT)
+    first = await service._zone(old, ctx)
+    assert await service._zone(old, ctx) is first
+    new = type(old)(old.inst, old.store)
+    second = await service._zone(new, ctx)
+    assert second is not first
+    assert await service._zone(new, ctx) is second

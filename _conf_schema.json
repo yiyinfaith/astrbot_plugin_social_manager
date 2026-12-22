@@ -75,7 +75,7 @@
   "broadcast": {
     "description": "广播",
     "type": "object",
-    "hint": "群广播、私聊广播和全局广播都用这里的设置。",
+    "hint": "「广播」指令和页面上的广播都用这里的设置。",
     "items": {
       "delay": {
         "description": "发送间隔（秒）",

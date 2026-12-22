@@ -10,7 +10,6 @@ import random
 import time
 from contextlib import suppress
 from dataclasses import dataclass, field
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
@@ -23,14 +22,24 @@ if TYPE_CHECKING:
     from ..app import App, Call
 
 GROUP, FRIEND = "group", "friend"
-# 指令 -> 发给哪些会话
+# 写在指令后面的范围 -> 发给哪些会话
 SCOPES = {
-    "broadcast": (GROUP,),
-    "broadcast_chat": (FRIEND,),
-    "broadcast_all": (GROUP, FRIEND),
+    "群聊": (GROUP,),
+    "私聊": (FRIEND,),
+    "全部": (GROUP, FRIEND),
+}
+_ALIASES = {
+    "群": "群聊",
+    "group": "群聊",
+    "g": "群聊",
+    "好友": "私聊",
+    "friend": "私聊",
+    "f": "私聊",
+    "all": "全部",
+    "a": "全部",
 }
 # 加在指令后面表示不跳过最近收到过广播的会话
-FORCE = "强制"
+FORCE = ("强制", "false")
 # 每个机器人账号保留最近多少轮的记录
 KEEP = 10
 # 发出广播的那个会话的消息编号要查聊天记录才知道，刚发完可能还查不到
@@ -97,7 +106,7 @@ class BroadcastService:
 
     def handlers(self) -> dict[str, Any]:
         return {
-            **{key: partial(self._send, kinds) for key, kinds in SCOPES.items()},
+            "broadcast": self.cmd_send,
             "broadcast_append": self.cmd_append,
             "broadcast_recall": self.cmd_recall,
             "broadcast_cancel": self.cmd_cancel,
@@ -351,11 +360,17 @@ class BroadcastService:
 
     # ---------- 指令 ----------
 
-    async def _send(self, kinds: tuple[str, ...], call: Call) -> str:
-        word = call.args.strip()
-        if word not in ("", FORCE):
-            return "后面只能写「强制」，表示不跳过最近发过的会话"
-        return await self._begin(call, kinds, force=bool(word))
+    async def cmd_send(self, call: Call) -> str:
+        kinds, force = SCOPES["群聊"], False
+        for word in call.args.lower().split():
+            name = _ALIASES.get(word, word)
+            if name in SCOPES:
+                kinds = SCOPES[name]
+            elif word in FORCE:
+                force = True
+            elif word != "true":
+                return "广播范围应为：群聊、私聊或全部"
+        return await self._begin(call, kinds, force=force)
 
     async def _begin(
         self, call: Call, kinds: tuple[str, ...] = (), **options: Any

@@ -18,9 +18,9 @@ IMAGES_MAX = 9
 TARGETS_MAX = 5000
 # 页面上的收件人选项 -> 会话的种类；「上次」是追加
 KINDS = {
-    "groups": SCOPES["broadcast"],
-    "friends": SCOPES["broadcast_chat"],
-    "all": SCOPES["broadcast_all"],
+    "groups": SCOPES["群聊"],
+    "friends": SCOPES["私聊"],
+    "all": SCOPES["全部"],
     "picked_groups": (GROUP,),
     "picked_friends": (FRIEND,),
     "last": (),

@@ -284,8 +284,10 @@ class WebApi:
             row["avatar"] = row.get("avatar") or info.get("avatar") or ""
         nothing = {"today": 0, "yesterday": 0, "total": 0, "reports": 0}
         curfews = {g for p, g, c in store.curfews() if p == pid and c["start"]}
-        # 查到了群列表的账号；没有连接的账号所在的群不能算作已退出
+        # 查到了群列表的账号。群所属的账号没查到时不能算作已退出；
+        # 不知道属于哪个账号的，要全部账号都查到才算
         reached = {x for row in live or [] for x in row.get("self_ids") or []}
+        mine = ops.own_ids() if ops is not None else []
         result = []
         for gid, row in rows.items():
             result.append(
@@ -299,7 +301,9 @@ class WebApi:
                     and not row["joined"]
                     and (
                         not reached
-                        or reached.issuperset(known.get(gid, {}).get("self_ids") or [])
+                        or reached.issuperset(
+                            known.get(gid, {}).get("self_ids") or mine
+                        )
                     ),
                     "bots": row.get("self_ids") or [],
                     "own": sorted(store.own_sections(pid, gid)),

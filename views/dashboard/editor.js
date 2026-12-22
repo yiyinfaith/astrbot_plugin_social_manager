@@ -1,10 +1,10 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.8-7";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.8-7";
-import { imageBox } from "./images.js?v=1.0.8-7";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.8-7";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-7";
+import { editWallet, expiryText } from "./billing.js?v=1.0.9";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.9";
+import { imageBox } from "./images.js?v=1.0.9";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.9";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -138,10 +138,10 @@ const CARD_INFO = {
   reports: ["分析报告", "用大模型总结最近的群聊，每个群保留最近 60 份"],
   stats: ["统计设置", "「发言榜」「查看发言」指令的设置"],
   report: ["分析设置", "「群分析」指令和定时报告的设置"],
-  broadcast: ["接收广播", "发群广播或全局广播时要不要发到群里"],
+  broadcast: ["接收广播", "广播时要不要发到群里"],
   chat_speech: ["发言数据", "对方每天私聊机器人的消息数，指令不算"],
   chat_stats: ["统计设置", "按天记录私聊里的发言数"],
-  chat_broadcast: ["接收广播", "发私聊广播或全局广播时要不要发给对方"],
+  chat_broadcast: ["接收广播", "广播时要不要发给对方"],
   comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来；费用算在发指令的人的 AIGen 账户上"],
 };
 

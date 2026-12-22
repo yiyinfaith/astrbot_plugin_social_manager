@@ -557,8 +557,10 @@ async def analyze(
         texts += [quality["summary"], *(d["comment"] for d in quality["dimensions"])]
     shown |= {uid for text in texts for uid in _MENTIONED.findall(text)}
     result["names"] = {uid: names[uid] for uid in shown if uid in names}
-    # 被 @ 过但自己没发言的人，昵称要另外查
+    # 被 @ 过但自己没发言的人，和只在之前那几批里发言的人，昵称要另外查
     called = {uid for m in messages for uid in _CALLED.findall(m.text)}
+    called |= {x for t in result["topics"] for x in t["contributors"]}
+    called |= {x["sender"] for x in result["quotes"]}
     result["unnamed"] = sorted(shown & called - names.keys())
     result["stats"] = metrics(messages)
     result["tokens"] = models.tokens.data()

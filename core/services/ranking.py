@@ -502,7 +502,7 @@ class RankingService:
         if not board.people:
             raise OpError("这段时间还没有发言记录")
         if send:
-            chain = await self.reply(ops, ctx, board, limit, call.sender)
+            chain = await self.reply(ops, ctx, board, min(limit, 100), call.sender)
             await call.event.send(call.event.chain_result(chain))
         rows = board.people[: min(limit or 10, TOOL_ROWS)]
         names = await self._named(ops, ctx, rows)

@@ -210,7 +210,8 @@ class Store:
 
     async def open(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._db = await aiosqlite.connect(self.path)
+        # 每条语句单独生效：任务在中途被取消时，不会留下没提交的事务锁住账本
+        self._db = await aiosqlite.connect(self.path, isolation_level=None)
         await self.db.execute("PRAGMA journal_mode=WAL")
         await self.db.executescript(_TABLES)
         columns = {row[1] for row in await self._rows("PRAGMA table_info(curfews)")}
@@ -228,7 +229,6 @@ class Store:
         await self.db.execute(
             "DELETE FROM chats WHERE last_seen < ?", (int(time.time()) - CHAT_TTL,)
         )
-        await self.db.commit()
         await self._load()
 
     async def close(self) -> None:
@@ -309,7 +309,6 @@ class Store:
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
             [(k, json.dumps(v)) for k, v in values.items()],
         )
-        await self.db.commit()
         self._settings.update(values)
 
     # ---------- 配置分区 ----------
@@ -347,7 +346,6 @@ class Store:
                 int(time.time()),
             ),
         )
-        await self.db.commit()
         self._sections[(pid, scope, section)] = cleaned
         return copy.deepcopy(cleaned)
 
@@ -370,7 +368,6 @@ class Store:
                 "DELETE FROM sections WHERE platform_id=? AND scope=? AND section=?",
                 (pid, scope, section),
             )
-        await self.db.commit()
         for key in [
             k
             for k in self._sections
@@ -393,7 +390,6 @@ class Store:
         await self.db.executemany(
             "DELETE FROM sections WHERE platform_id=? AND scope=? AND section=?", keys
         )
-        await self.db.commit()
         for key in keys:
             self._sections.pop(key, None)
 
@@ -440,7 +436,6 @@ class Store:
             "INSERT OR REPLACE INTO blacklist VALUES (?,?,?,?,?)",
             (pid, scope, uid, reason, now),
         )
-        await self.db.commit()
         entries[uid] = {"reason": reason, "created_at": now}
         return True
 
@@ -452,7 +447,6 @@ class Store:
             "DELETE FROM blacklist WHERE platform_id=? AND scope=? AND user_id=?",
             (pid, scope, uid),
         )
-        await self.db.commit()
         entries.pop(uid, None)
         return True
 
@@ -497,7 +491,6 @@ class Store:
                 until,
             ),
         )
-        await self.db.commit()
         self._curfews[(pid, gid)] = {
             "start": start,
             "end": end,
@@ -510,7 +503,6 @@ class Store:
         await self.db.execute(
             "DELETE FROM curfews WHERE platform_id=? AND group_id=?", (pid, gid)
         )
-        await self.db.commit()
         self._curfews.pop((pid, gid), None)
 
     # ---------- 已知群 ----------
@@ -547,7 +539,6 @@ class Store:
             "INSERT OR REPLACE INTO groups VALUES (?,?,?,?)",
             (pid, gid, json.dumps(new, ensure_ascii=False), now),
         )
-        await self.db.commit()
 
     async def forget_group(self, pid: str, gid: str) -> None:
         """删除一个群的全部数据。"""
@@ -562,7 +553,6 @@ class Store:
         await self.db.execute(
             "DELETE FROM requests WHERE platform_id=? AND group_id=?", (pid, gid)
         )
-        await self.db.commit()
         self._blacklist.pop((pid, gid), None)
         self._groups.pop((pid, gid), None)
 
@@ -628,14 +618,12 @@ class Store:
             " last_seen) VALUES (?,?,?,?,?)",
             (pid, uid, new["name"], new["paused"], seen),
         )
-        await self.db.commit()
 
     async def forget_chat(self, pid: str, uid: str) -> None:
         await self.drop_section(pid, chat_scope(uid), None)
         await self.db.execute(
             "DELETE FROM chats WHERE platform_id=? AND user_id=?", (pid, uid)
         )
-        await self.db.commit()
         self._chats.pop((pid, uid), None)
 
     # ---------- 申请 ----------
@@ -659,7 +647,6 @@ class Store:
                 int(time.time()),
             ),
         )
-        await self.db.commit()
 
     async def add_filtered(
         self, pid: str, flag: str, gid: str, data: dict[str, Any], created: int
@@ -670,13 +657,11 @@ class Store:
             "INSERT OR IGNORE INTO requests VALUES (?,?,?,?,?,?)",
             (pid, flag, gid, raw, "", created),
         )
-        await self.db.commit()
 
     async def forget_request(self, pid: str, flag: str) -> None:
         await self.db.execute(
             "DELETE FROM requests WHERE platform_id=? AND flag=?", (pid, flag)
         )
-        await self.db.commit()
 
     async def mark_notified(self, pid: str, flag: str) -> None:
         await self.db.execute(
@@ -684,7 +669,6 @@ class Store:
             " WHERE platform_id=? AND flag=?",
             (pid, flag),
         )
-        await self.db.commit()
 
     async def pending_requests(
         self, pid: str, gid: str | None = None
@@ -715,7 +699,6 @@ class Store:
             "UPDATE requests SET status=? WHERE platform_id=? AND flag=?",
             (status, pid, flag),
         )
-        await self.db.commit()
 
     # ---------- 广播 ----------
 
@@ -732,7 +715,6 @@ class Store:
             " ORDER BY id DESC LIMIT ?)",
             (*key, *key, keep),
         )
-        await self.db.commit()
         return int(cursor.lastrowid or 0)
 
     async def save_broadcast(self, record: dict[str, Any]) -> None:
@@ -740,7 +722,6 @@ class Store:
             "UPDATE broadcasts SET data=? WHERE id=?",
             (json.dumps(record), record["id"]),
         )
-        await self.db.commit()
 
     async def broadcasts(self, pid: str, bot_id: str = "") -> list[dict[str, Any]]:
         """保留的广播记录，新的在前；不写账号时是这个平台的全部。"""
@@ -765,7 +746,6 @@ class Store:
             "INSERT OR REPLACE INTO usernames VALUES (?,?,?,?)",
             (pid, username.lower(), uid, nickname),
         )
-        await self.db.commit()
 
     def find_user(self, pid: str, username: str) -> tuple[str, str] | None:
         return self._users.get((pid, username.lstrip("@").lower()))

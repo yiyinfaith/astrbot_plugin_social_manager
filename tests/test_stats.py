@@ -929,3 +929,32 @@ def test_config_page_matches_settings():
     assert set(listed) == set(store.SETTING_PATHS.values())
     for key, where in store.SETTING_PATHS.items():
         assert listed[where]["default"] == store.SETTING_DEFAULTS[key], key
+
+
+async def test_gap_and_checked_survive_reload(bot, fake):
+    """停用后的缺口要写进数据库；重载后不重复推送。"""
+    stats = bot.app.stats
+    await stats.store.add_history("qq", GROUP, 1000, [])
+    await stats.store.restart_log()
+    assert stats.store.logged_since("qq", GROUP) > 1000
+    rows = await stats.store._rows("SELECT log_since FROM stat_groups")
+    assert rows[0][0] == stats.store.logged_since("qq", GROUP)
+    stats._checked = clock.now()
+    await stats.stop()
+    await stats.store.open()
+    saved = float(await stats.store.meta("checked"))
+    assert saved == pytest.approx(stats._checked.timestamp())
+
+
+async def test_history_never_shrinks(bot, fake, monkeypatch):
+    """读到的历史太多、没读到头时，本机已经完整的部分不能算少。"""
+    await configure(bot, "report", min_messages=2, auto=True)
+    await talk(bot, *CHAT)
+    ops, store = bot.app.ops["qq"], bot.app.stats.store
+    now = int(time.time())
+    await store.add_history("qq", GROUP, now - 7200, [])
+    monkeypatch.setitem(
+        type(bot.app.stats.report).collect.__globals__, "HISTORY_MAX", 1
+    )
+    await bot.app.stats.report.collect(ops, ops.stored_context(GROUP), now - 86400, now)
+    assert store.logged_since("qq", GROUP) == now - 7200

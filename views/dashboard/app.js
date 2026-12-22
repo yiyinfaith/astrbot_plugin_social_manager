@@ -1,11 +1,11 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.8-7";
-import { broadcastView } from "./broadcast.js?v=1.0.8-7";
-import { Editor } from "./editor.js?v=1.0.8-7";
-import { LOGOS } from "./logos.js?v=1.0.8-7";
-import { statsSettings } from "./stats.js?v=1.0.8-7";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-7";
+import { renderBilling } from "./billing.js?v=1.0.9";
+import { broadcastView } from "./broadcast.js?v=1.0.9";
+import { Editor } from "./editor.js?v=1.0.9";
+import { LOGOS } from "./logos.js?v=1.0.9";
+import { statsSettings } from "./stats.js?v=1.0.9";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -468,7 +468,7 @@ const groupBench = () => ({
     async run(button) {
       const gone = state.items.filter((g) => g.gone);
       const kept = state.items.filter((g) => !g.joined).length - gone.length;
-      const note = kept ? `另有 ${kept} 个群所属的机器人账号没有连接，不能确定是否已退出，这次不会删除。` : "";
+      const note = kept ? `另有 ${kept} 个群可能属于没有连接的机器人账号，不能确定是否已退出，这次不会删除。` : "";
       if (!gone.length) {
         toast(note || "没有已退出的群", "error");
         return false;
@@ -869,7 +869,7 @@ function renderSettings() {
       ),
       section(
         "广播",
-        "群广播、私聊广播和全局广播都用这里的设置",
+        "「广播」指令和页面上的广播都用这里的设置",
         row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
         row("跳过最近发过的会话", "上一次的广播还在最近这么多条消息里时，不再发给这个会话；0 为不跳过", number(draft.broadcast_recent, set("broadcast_recent"), { max: 100, label: "跳过最近发过的会话", suffix: "条" })),
       ),

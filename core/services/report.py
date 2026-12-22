@@ -96,6 +96,7 @@ class ReportService:
         if self.stats.logging(ops, pid, gid):
             # 没读到头的，只从读到的最早一条算起
             whole = start if len(found) < HISTORY_MAX else found[0].at
+            whole = min(whole, since or whole)
             await self.store.add_history(pid, gid, whole, found)
             return await self.store.messages(pid, gid, start, end)
         ids = {x.message_id for x in found if x.message_id}

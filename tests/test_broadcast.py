@@ -86,9 +86,9 @@ async def test_forward_skip_append_and_recall(bot, chats):
     # 300 群之后聊了很多，200 群还停在上一次广播
     chats.talk(300, 12)
     other = bot.remember(OTHER, "再次通知")
-    await send(bot, "/群广播", reply(other))
+    await send(bot, "/广播 群聊", reply(other))
     assert [x["id"] for x in (await records(bot))[0]["skipped"]] == ["200"]
-    await send(bot, "/群广播 强制", reply(other))
+    await send(bot, "/广播 群聊 强制", reply(other))
     assert (await records(bot))[0]["sent"] == 2
 
     # 追加发给上一次的收件人，不看最近有没有发过
@@ -109,14 +109,14 @@ async def test_friends_and_opt_out(bot, chats):
     await store.save_section(
         "qq", f"*chat:{OTHER}", "chat_broadcast", {"enabled": False}
     )
-    await send(bot, "/全局广播", reply(bot.remember(OTHER, "通知")))
+    await send(bot, "/广播 全部", reply(bot.remember(OTHER, "通知")))
     assert [x["group_id"] for x in bot.qq.named("forward_group_single_msg")] == [300]
     friends = bot.qq.named("forward_friend_single_msg")
     assert [x["user_id"] for x in friends] == [int(MEMBER)]
 
 
 async def test_private_broadcast(bot, chats):
-    await send(bot, "/私聊广播", reply(bot.remember(OTHER, "通知")))
+    await send(bot, "/广播 私聊", reply(bot.remember(OTHER, "通知")))
     assert not bot.qq.named("forward_group_single_msg")
     friends = bot.qq.named("forward_friend_single_msg")
     assert [x["user_id"] for x in friends] == [int(MEMBER), int(OTHER)]
@@ -139,9 +139,7 @@ async def test_only_admins(bot, chats):
     source = bot.remember(OTHER, "通知")
     assert "权限" in (await send(bot, "/广播", reply(source), uid=MEMBER))[0]
     assert "引用" in (await send(bot, "/广播"))[0]
-    assert "强制" in (await send(bot, "/广播 所有人", reply(source)))[0]
-    for name in ("私聊广播", "全局广播"):
-        assert "权限" in (await send(bot, f"/{name}", reply(source), uid=MEMBER))[0]
+    assert "范围" in (await send(bot, "/广播 所有人", reply(source)))[0]
     assert "没有正在进行" in (await send(bot, "/取消广播"))[0]
     assert "还没有可以追加" in (await send(bot, "/追加广播", reply(source)))[0]
     assert not bot.app.broadcast._jobs

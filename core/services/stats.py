@@ -107,11 +107,14 @@ class StatsService:
         await self.store.open()
         alive = await self.store.meta("alive")
         if not alive or time.time() - float(alive) > GAP_SECONDS:
-            self.store.restart_log()
+            await self.store.restart_log()
 
     async def stop(self) -> None:
         if self.store.is_open:
             await self.store.set_meta("alive", str(time.time()))
+            if self._checked is not None:
+                # 重载后从这里接着检查，已经推送过的不再推送
+                await self.store.set_meta("checked", str(self._checked.timestamp()))
         await self.store.close()
 
     def config(self, ctx: Ctx, section: str) -> dict[str, Any]:

@@ -530,20 +530,8 @@ class SocialManagerPlugin(Star):
 
     @command("broadcast")
     async def cmd_broadcast(self, event: AstrMessageEvent):
-        """引用一条消息发到所有群。用法：群广播 [强制]"""
+        """引用一条消息发到所有群或好友，不写范围就是群聊。用法：广播 [群聊|私聊|全部] [强制]"""
         async for result in self._run("broadcast", event):
-            yield result
-
-    @command("broadcast_chat")
-    async def cmd_broadcast_chat(self, event: AstrMessageEvent):
-        """引用一条消息发给所有好友。用法：私聊广播 [强制]"""
-        async for result in self._run("broadcast_chat", event):
-            yield result
-
-    @command("broadcast_all")
-    async def cmd_broadcast_all(self, event: AstrMessageEvent):
-        """引用一条消息，群和好友一起发。用法：全局广播 [强制]"""
-        async for result in self._run("broadcast_all", event):
             yield result
 
     @command("broadcast_append")

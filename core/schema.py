@@ -452,10 +452,7 @@ PERMS: dict[str, tuple[str, str]] = {
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
     "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
-    "broadcast": (
-        "群广播 / 私聊广播 / 全局广播 / 追加广播 / 撤回广播 / 取消广播",
-        "超管",
-    ),
+    "broadcast": ("广播 / 追加广播 / 撤回广播 / 取消广播", "超管"),
     "zone_view": ("看说说", "成员"),
     "zone_interact": ("赞说说 / 评说说 / 回评", "成员"),
     "zone_manage": ("发说说 / 删说说 / 查看访客", "超管"),

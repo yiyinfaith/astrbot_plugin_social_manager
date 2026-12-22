@@ -492,9 +492,12 @@ class StatsStore:
         """从什么时候开始有完整的聊天文字；0 表示还没有。"""
         return self._since.get((pid, gid), 0)
 
-    def restart_log(self) -> None:
+    async def restart_log(self) -> None:
         """停用过一阵子，这期间的聊天没有记下来，之前的都不能算完整。"""
         now = int(time.time())
+        await self._write(
+            ("UPDATE stat_groups SET log_since=? WHERE log_since > 0", [(now,)])
+        )
         self._since = dict.fromkeys(self._since, now)
 
     async def messages(self, pid: str, gid: str, start: int, end: int) -> list[Message]:

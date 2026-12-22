@@ -1,7 +1,7 @@
 // 群聊管理和私聊管理里的广播：填写内容、选收件人、看进度和以前的记录
 
-import { imageBox } from "./images.js?v=1.0.8-7";
-import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast, toggle } from "./ui.js?v=1.0.8-7";
+import { imageBox } from "./images.js?v=1.0.9";
+import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast, toggle } from "./ui.js?v=1.0.9";
 
 const POLL_SECONDS = 2;
 const RECORDS_SHOWN = 5;
@@ -60,7 +60,7 @@ function picker(items, word, chosen, onchange) {
   return h("div", { class: "picker" }, h("div", { class: "stat-tools" }, search, h("span", { class: "spacer" }), tally, all), list);
 }
 
-const KINDS = { group: "群广播", friend: "私聊广播", "friend,group": "全局广播" };
+const KINDS = { group: "群广播", friend: "私聊广播", "friend,group": "群和私聊广播" };
 
 /** @param tools { api, upload, platform, items, chat } items 是能选的群或人；chat 为 true 时是私聊管理里的 */
 export function broadcastView({ api, upload, platform, items, chat }) {
@@ -144,7 +144,7 @@ export function broadcastView({ api, upload, platform, items, chat }) {
     compose.replaceChildren(
       card(
         name,
-        `把一段内容发给多个${chat ? "好友" : "群"}，也可以群和好友一起发；在聊天里引用消息发「${name}」或「全局广播」，能原样转发任何类型的消息`,
+        `把一段内容发给多个${chat ? "好友" : "群"}，也可以群和好友一起发；在聊天里引用消息发「广播${chat ? " 私聊" : ""}」或「广播 全部」，能原样转发任何类型的消息`,
         info.bots.length > 1 &&
           row(
             "用哪个机器人发",
