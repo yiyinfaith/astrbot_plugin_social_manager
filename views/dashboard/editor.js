@@ -1,10 +1,10 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.9-2";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.9-2";
-import { imageBox } from "./images.js?v=1.0.9-2";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.9-2";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-2";
+import { editWallet, expiryText } from "./billing.js?v=1.0.9-3";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.9-3";
+import { imageBox } from "./images.js?v=1.0.9-3";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.9-3";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-3";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -26,7 +26,7 @@ const GROUP_TABS = [
 ];
 
 const CHAT_TABS = [
-  { key: "chat", label: "私聊回应", cards: ["chat", "chat_guard", "chat_broadcast"] },
+  { key: "chat", label: "私聊管理", cards: ["chat", "chat_guard", "chat_broadcast"] },
   { key: "stats", label: "数据统计", cards: ["chat_speech", "chat_stats"] },
   { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "chat_billing"] },

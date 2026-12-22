@@ -1,7 +1,7 @@
 // 群聊管理和私聊管理里的广播：填写内容、选收件人、看进度和以前的记录
 
-import { imageBox } from "./images.js?v=1.0.9-2";
-import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast } from "./ui.js?v=1.0.9-2";
+import { imageBox } from "./images.js?v=1.0.9-3";
+import { busy, button, confirm, empty, failed, h, icon, loading, row, select, toast } from "./ui.js?v=1.0.9-3";
 
 const POLL_SECONDS = 2;
 const RECORDS_SHOWN = 5;
