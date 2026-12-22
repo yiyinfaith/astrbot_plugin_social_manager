@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from astrbot.api.message_components import Plain
+from astrbot.api.provider import ProviderRequest
 from astrbot.core.platform.agent_wakeup_event import AgentWakeupEvent
 from astrbot.core.platform.message_session import MessageSession
 from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, OWNER, SUPER
@@ -108,7 +109,7 @@ class Jobs:
 
 async def whole_ban(bot, event, auth=True):
     bot.qq.calls.clear()
-    text = await bot.plugin.manage_group_member(event, "ban_all", need_auth=auth)
+    text = await bot.plugin.manage_group(event, "ban_all", need_auth=auth)
     return text, bool(bot.qq.named("set_group_whole_ban"))
 
 
@@ -127,11 +128,11 @@ async def test_tools_in_scheduled_tasks_follow_the_creator(bot):
     assert (await whole_ban(bot, wakeup(bot, group), auth=False))[1]
     # 踢人始终检查创建者的权限，也管不了比机器人大的人
     event = wakeup(bot, group, source_id="m")
-    await bot.plugin.manage_group_member(event, "kick", OTHER)
+    await bot.plugin.manage_group(event, "kick", OTHER)
     event = wakeup(bot, group, source_id="a")
-    await bot.plugin.manage_group_member(event, "kick", OWNER)
+    await bot.plugin.manage_group(event, "kick", OWNER)
     assert not bot.qq.named("set_group_kick")
-    await bot.plugin.manage_group_member(event, "kick", OTHER)
+    await bot.plugin.manage_group(event, "kick", OTHER)
     assert bot.qq.named("set_group_kick")[0]["group_id"] == int(GROUP)
 
 
@@ -159,14 +160,16 @@ async def test_which_tools_a_task_can_see(bot):
 
     async def visible(umo):
         tools = Tools()
-        await bot.plugin.filter_unavailable_tools(wakeup(bot, umo), NS(func_tool=tools))
+        await bot.plugin.prepare_request(
+            wakeup(bot, umo), ProviderRequest(func_tool=tools)
+        )
         return tools.left
 
     await bot.say(MEMBER, "你好")
     assert "manage_group" in await visible(f"qq:GroupMessage:{GROUP}")
-    assert await visible(f"qq:FriendMessage:{MEMBER}") == {"get_qq_profile"}
+    assert await visible(f"qq:FriendMessage:{MEMBER}") == {"manage_contact"}
     event = wakeup(bot, f"qq:GroupMessage:{GROUP}")
-    assert "QQ 号" in await bot.plugin.get_qq_profile(event)
+    assert "QQ 号" in await bot.plugin.manage_contact(event, "view_profile")
 
 
 async def test_isolated_session_finds_the_group(bot):
@@ -194,9 +197,7 @@ async def test_creator_may_at_everyone(bot):
 
 async def test_new_tasks_are_recorded(bot):
     bot.context.cron_manager = Jobs(x=ADMIN)
-    await bot.plugin.remember_task_creator(None, NS(name="other"), None, None)
-    assert not bot.app.schedule._creators
-    await bot.plugin.remember_task_creator(None, NS(name="future_task"), None, None)
+    await bot.plugin.finish_agent(await event_of(bot, MEMBER, "你好"), None, None)
     assert bot.app.schedule._creators["x"][1] == ADMIN
 
 

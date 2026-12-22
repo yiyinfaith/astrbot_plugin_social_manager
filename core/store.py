@@ -717,7 +717,7 @@ class Store:
         )
         await self.db.commit()
 
-    # ---------- 群发广播 ----------
+    # ---------- 广播 ----------
 
     async def add_broadcast(self, record: dict[str, Any], keep: int) -> int:
         """记一轮新的广播并返回编号，每个机器人账号只留最近 keep 轮。"""

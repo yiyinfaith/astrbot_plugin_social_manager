@@ -732,7 +732,9 @@ async def test_tool(bot, fake):
     await fill(bot, 0, u3=3, u4=1)
     event = await bot.event(bot._payload(ADMIN, ["看看"], GROUP, 1))
     bot.sent.clear()
-    data = json.loads(await bot.plugin.group_statistics(event, "ranking", "今日"))
+    data = json.loads(
+        await bot.plugin.get_group_information(event, "ranking", period="今日")
+    )
     assert data["ranking"][0] == {
         "rank": 1,
         "user_id": MEMBER,
@@ -740,21 +742,23 @@ async def test_tool(bot, fake):
         "count": 3,
     }
     assert not bot.sent
-    await bot.plugin.group_statistics(event, "ranking", send_image="true")
+    await bot.plugin.get_group_information(event, "ranking", send_image="true")
     assert len(bot.sent) == 1
-    data = json.loads(await bot.plugin.group_statistics(event, "member", user_id="4"))
+    data = json.loads(
+        await bot.plugin.get_group_information(event, "speech", user_id="4")
+    )
     assert (data["rank"], data["total"], data["daily"]) == (2, 1, 1)
     await configure(bot, "report", min_messages=2)
     await talk(bot, *CHAT)
-    data = json.loads(await bot.plugin.group_statistics(event, "analyze", days=2))
+    data = json.loads(await bot.plugin.get_group_information(event, "analyze", days=2))
     assert "周末爬山" in data["report"]
     fake.prompts.clear()
-    await bot.plugin.group_statistics(event, "report")
+    await bot.plugin.get_group_information(event, "report")
     assert not fake.prompts
-    assert "action 只能是" in await bot.plugin.group_statistics(event, "x")
-    assert "请先安装" in await bot.plugin.group_statistics(event, "comic")
+    assert "kind 只能是" in await bot.plugin.get_group_information(event, "x")
+    assert "请先安装" in await bot.plugin.get_group_information(event, "comic")
     event = await bot.event(bot._payload(MEMBER, ["看看"], GROUP, 1))
-    assert "权限" in await bot.plugin.group_statistics(event, "analyze")
+    assert "权限" in await bot.plugin.get_group_information(event, "analyze")
 
 
 # ---------- 页面接口 ----------
@@ -911,7 +915,7 @@ async def test_bad_sections(bot, section, values, message):
 
 async def test_other_messages_do_not_break(bot):
     """统计出错不影响别的功能。"""
-    assert main.TOOL_COMMANDS["group_statistics"]
+    assert main.TOOL_COMMANDS["get_group_information"]
     await chat(bot, MEMBER, "")
     assert await ranking(bot) == {}
 

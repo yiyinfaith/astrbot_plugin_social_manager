@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from . import clock, cron
 from .platforms.base import BaseOps, Ctx, OpError, is_id, read_image
 from .qzone import Post
 from .schema import ConfigError, clean_image
@@ -34,6 +35,7 @@ class QzoneApi:
             ("feed", self.feed, "POST", "说说列表"),
             ("feed/detail", self.detail, "POST", "一条说说和它的评论"),
             ("feed/visitors", self.visitors, "POST", "空间的访客"),
+            ("feed/times", self.times, "POST", "Cron 表达式接下来的时间"),
             ("feed/write", self.write, "POST", "用大模型写说说、评论或回复"),
             ("feed/publish", self.publish, "POST", "发表说说"),
             ("feed/like", self.like, "POST", "点赞"),
@@ -48,6 +50,20 @@ class QzoneApi:
         if not ops.is_connected(ctx.self_id):
             raise OpError("这个机器人账号没有连接")
         return ops, ctx
+
+    async def times(self, body: dict[str, Any]) -> dict[str, Any]:
+        """填写时预览；写法不对时返回原因。"""
+        lines = body.get("times")
+        lines = [str(x) for x in lines[:50]] if isinstance(lines, list) else []
+        try:
+            found = cron.upcoming([x for x in lines if x.strip()], clock.now())
+        except cron.CronError as exc:
+            return {"error": str(exc), "next": []}
+        week = "一二三四五六日"
+        return {
+            "error": "",
+            "next": [f"{x:%m-%d} 周{week[x.weekday()]} {x:%H:%M}" for x in found],
+        }
 
     @staticmethod
     def _post(post: Post, me: str, ops: BaseOps) -> dict[str, Any]:

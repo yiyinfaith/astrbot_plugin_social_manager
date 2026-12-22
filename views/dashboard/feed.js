@@ -1,8 +1,7 @@
 // bot管理里的说说：发表、查看好友和自己的说说、点赞、评论和回复
 
-import { imageBox } from "./images.js?v=1.0.8-6";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
-import { parseClock } from "./stats.js?v=1.0.8-6";
+import { imageBox } from "./images.js?v=1.0.8-7";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-7";
 
 const TEXT_MAX = 5000;
 const when = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false, dateStyle: "short", timeStyle: "short" }) : "");
@@ -275,30 +274,67 @@ async function showVisitors(api, scope) {
   });
 }
 
+const CRON_HELP = "Cron 表达式，每行一个，依次是分、时、日、月、星期（0 和 7 都是周日）。例如 30 23 * * * 是每天 23:30，0 9 * * 1-5 是周一到周五 9:00，0 */6 * * * 是每 6 小时";
+
+/** 填写 Cron 表达式，下面显示接下来的时间或写错的地方。 */
+function cronRow(label, values, onchange, api) {
+  const next = h("p", { class: "cron-next", role: "status" });
+  let timer = 0;
+  let asked = 0;
+  const lines = () => box.value.split("\n").map((x) => x.trim()).filter(Boolean);
+  const preview = async () => {
+    const mine = ++asked;
+    const times = lines();
+    let text = "";
+    let wrong = false;
+    try {
+      const result = times.length ? await api("feed/times", { times }) : { error: "请至少填写一个时间", next: [] };
+      wrong = Boolean(result.error);
+      text = result.error || `接下来：${result.next.join("、")}`;
+    } catch {
+      // 预览失败不影响填写，保存时还会检查
+    }
+    if (mine !== asked) return;
+    next.textContent = text;
+    next.classList.toggle("wrong", wrong);
+  };
+  const box = h("textarea", {
+    class: "input cron",
+    rows: 2,
+    spellcheck: "false",
+    placeholder: "30 23 * * *",
+    "aria-label": label,
+    oninput: () => {
+      onchange(lines());
+      clearTimeout(timer);
+      timer = setTimeout(preview, 400);
+    },
+  });
+  box.value = values.join("\n");
+  preview();
+  return row(label, CRON_HELP, h("div", {}, box, next), { stack: true });
+}
+
 /** 「自动发说说和评论」。 */
-export function qzoneBody(data, set, redraw) {
+export function qzoneBody(data, set, redraw, api) {
   const again = (key) => (value) => {
     set(key)(value);
     redraw();
   };
-  const clocks = (key, label) => row(label, "可以填多个", tags(data[key].filter(Boolean), (list) => set(key)(list.map(parseClock)), { label, placeholder: "输入 23:00 后按回车" }), { stack: true });
+  const times = (key, label) => cronRow(label, data[key], set(key), api);
   return [
     row("看说说的条数", "「看说说」不写序号时列出几条", number(data.count, set("count"), { min: 1, max: 20, label: "看说说的条数", suffix: "条" })),
     row("评论时点赞", null, toggle(data.like, set("like"), "评论时点赞")),
     row("定时发说说", "到时间后随机挑一个最近有人聊天的群，根据聊天内容写一条发表", toggle(data.post_auto, again("post_auto"), "定时发说说")),
-    data.post_auto && clocks("post_times", "发说说的时间"),
+    data.post_auto && times("post_times", "发说说的时间"),
     row("取材范围", "写说说时读取的聊天记录，「发说说」指令也用这里的设置", h("span", { class: "feed-range" }, number(data.post_days, set("post_days"), { min: 1, max: 7, label: "聊天记录的天数", suffix: "天" }), number(data.post_messages, set("post_messages"), { min: 50, max: 2000, step: 50, label: "聊天记录的条数", suffix: "条" }))),
     row("不取材的群", "不读取这些群的聊天记录", tags(data.ignore_groups, set("ignore_groups"), { label: "不取材的群", placeholder: "输入群号后按回车" }), { stack: true }),
     row("定时评论好友的说说", "到时间后评论好友动态里还没有评论过的说说", toggle(data.comment_auto, again("comment_auto"), "定时评论好友的说说")),
-    data.comment_auto && clocks("comment_times", "评论的时间"),
+    data.comment_auto && times("comment_times", "评论的时间"),
     data.comment_auto && row("每次最多查看", null, number(data.comment_max, set("comment_max"), { min: 1, max: 50, label: "每次最多查看", suffix: "条" })),
     row("随机评论", "有人在群里说话时，按这个概率去评论他最新的一条说说；0 为关闭", number(data.chance, set("chance"), { max: 100, step: 0.1, label: "随机评论的概率", suffix: "%" })),
     row("随机评论后通知", null, select(["当前群", "审批员", "不通知"].map((x) => ({ value: x, label: x })), data.chance_notify, set("chance_notify"), { label: "随机评论后通知", width: 130 })),
     row("不自动评论的人", "定时和随机评论都会跳过这些人", tags(data.ignore_users, set("ignore_users"), { label: "不自动评论的人", placeholder: "输入 QQ 号后按回车" }), { stack: true }),
     row("发送定时任务的结果", "把定时发表和评论的内容发给审批员，审批员在「默认配置 → 机器人账号」里设置", toggle(data.notify, set("notify"), "发送定时任务的结果")),
   ];
-}
-
-export function checkQzone(config) {
-  if ([...config.post_times, ...config.comment_times].includes(null)) throw new Error("时间应为 24 小时制，如 23:00");
 }

@@ -1,4 +1,4 @@
-"""「群聊管理 → 群发广播」的页面接口。"""
+"""「群聊管理」和「私聊管理」里广播的页面接口。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from .platforms.base import BaseOps, Ctx, OpError
 from .schema import ConfigError, clean_image
-from .services.broadcast import GROUP, SCOPES, Target, text_content
+from .services.broadcast import FRIEND, GROUP, SCOPES, Target, text_content
 
 if TYPE_CHECKING:
     from .app import App
@@ -16,12 +16,13 @@ Handler = Callable[[dict[str, Any]], Awaitable[Any]]
 TEXT_MAX = 5000
 IMAGES_MAX = 9
 TARGETS_MAX = 5000
-# 页面上的收件人选项 -> 会话的种类；「上次」是追加，「指定」只发给选中的群
+# 页面上的收件人选项 -> 会话的种类；「上次」是追加
 KINDS = {
-    "groups": SCOPES["群聊"],
-    "friends": SCOPES["私聊"],
-    "all": SCOPES["全部"],
-    "picked": (GROUP,),
+    "groups": SCOPES["broadcast"],
+    "friends": SCOPES["broadcast_chat"],
+    "all": SCOPES["broadcast_all"],
+    "picked_groups": (GROUP,),
+    "picked_friends": (FRIEND,),
     "last": (),
 }
 
@@ -63,12 +64,18 @@ class BroadcastApi:
             job = service.job(pid, record["bot_id"])
             running = job is not None and job.record["id"] == record["id"]
             sent = record["sent"]
+            reached = [*sent, *record["skipped"], *record["failed"]]
             rows.append(
                 {
                     "id": record["id"],
                     "bot_id": record["bot_id"],
                     "text": record["text"],
                     "append": record["append"],
+                    # 发给了群、私聊还是都有；刚开始还没有结果时看收件人
+                    "kinds": sorted(
+                        {x["kind"] for x in reached}
+                        | {x.kind for x in (job.targets if job and running else ())}
+                    ),
                     "created_at": record["created_at"],
                     "cancelled": record["cancelled"],
                     "sent": len(sent),
@@ -123,11 +130,12 @@ class BroadcastApi:
         if not text and not images:
             raise ConfigError("请填写内容或添加图片")
         only = None
-        if to == "picked":
-            groups = body.get("groups")
-            if not isinstance(groups, list) or not groups or len(groups) > TARGETS_MAX:
-                raise ConfigError("请选择要发送的群")
-            only = {Target(GROUP, str(x)).key for x in groups}
+        picked = str(to).startswith("picked")
+        if picked:
+            (kind,), ids = KINDS[to], body.get("ids")
+            if not isinstance(ids, list) or not 0 < len(ids) <= TARGETS_MAX:
+                raise ConfigError(f"请选择要发送的{'群' if kind == GROUP else '人'}")
+            only = {Target(kind, str(x)).key for x in ids}
         ctx = Ctx(ops.platform_id, "", "", bot_id)
         content = text_content(text, images)
         service = self.app.broadcast
@@ -138,8 +146,8 @@ class BroadcastApi:
             KINDS[to],
             only,
             append=to == "last",
-            # 指定了群就是要发，不看最近有没有发过
-            force=to == "picked" or body.get("skip_recent") is False,
+            # 指定了收件人就是要发，不看最近有没有发过
+            force=picked or body.get("skip_recent") is False,
         )
         service.launch(ops, ctx, content, job)
         return {"total": job.total}

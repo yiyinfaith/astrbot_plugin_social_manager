@@ -830,6 +830,7 @@ class OneBotOps(BaseOps):
             return await self._contacts(ctx)
         # 页面查询时没有指定是哪个号，把所有在线号的好友合在一起
         merged: dict[str, dict[str, Any]] = {}
+        owners: dict[str, list[str]] = {}
         error: OpError | None = Unreachable("没有在线的 QQ 号")
         for self_id in self.connected_ids():
             try:
@@ -839,13 +840,15 @@ class OneBotOps(BaseOps):
                 break
             error = None
             for row in rows:
+                if not row["device"]:
+                    owners.setdefault(row["id"], []).append(self_id)
                 # 同一个编号，在这个号里是设备，在另一个号里可能真是好友
                 if merged.get(row["id"], {"device": True})["device"]:
                     merged[row["id"]] = row
         if error:
             # 只拿到一部分时也算失败，否则另一个号的好友会被当成非好友
             raise error
-        return list(merged.values())
+        return [{**x, "self_ids": owners.get(x["id"], [])} for x in merged.values()]
 
     async def _contacts(self, ctx: Ctx) -> list[dict[str, Any]]:
         return [

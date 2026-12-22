@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from . import cron
 from .commands import COMMANDS
 from .stats.options import (
     AUTO,
@@ -344,12 +345,12 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "count": _i(3, 1, 20, "看说说的条数"),
         "like": _b(True, "评论时点赞"),
         "post_auto": _b(False, "定时发说说"),
-        "post_times": Field("clocks", ["23:30"], "发说说的时间", limit=12),
+        "post_times": Field("crons", ["30 23 * * *"], "发说说的时间", limit=12),
         "post_days": _i(1, 1, 7, "聊天记录的天数"),
         "post_messages": _i(500, 50, 2000, "聊天记录的条数"),
         "ignore_groups": _w("不取材的群"),
         "comment_auto": _b(False, "定时评论好友的说说"),
-        "comment_times": Field("clocks", ["08:00"], "评论的时间", limit=12),
+        "comment_times": Field("crons", ["0 8 * * *"], "评论的时间", limit=12),
         "comment_max": _i(20, 1, 50, "每次最多查看的说说"),
         "chance": _f(0, 0, 100, "随机评论的概率"),
         "chance_notify": Field(
@@ -451,7 +452,10 @@ PERMS: dict[str, tuple[str, str]] = {
     "send_contact": ("推荐", "管理员"),
     "get_msg_history": ("抽查", "超管"),
     "set_bot_profile": ("设置bot头像 / 昵称 / 签名 / 状态", "超管"),
-    "broadcast": ("广播 / 追加广播 / 撤回广播 / 取消广播", "超管"),
+    "broadcast": (
+        "群广播 / 私聊广播 / 全局广播 / 追加广播 / 撤回广播 / 取消广播",
+        "超管",
+    ),
     "zone_view": ("看说说", "成员"),
     "zone_interact": ("赞说说 / 评说说 / 回评", "成员"),
     "zone_manage": ("发说说 / 删说说 / 查看访客", "超管"),
@@ -586,6 +590,16 @@ def clean_value(field: Field, value: Any) -> Any:
         if len(times) > field.limit:
             raise ConfigError(f"{field.label}最多 {field.limit} 个")
         return times
+    if kind == "crons":
+        if not isinstance(value, (list, tuple)):
+            raise ConfigError(f"{field.label}应为列表")
+        try:
+            rules = [cron.parse(str(x)).text for x in value if str(x).strip()]
+        except cron.CronError as exc:
+            raise ConfigError(f"{field.label}：{exc}") from None
+        if len(rules) > field.limit:
+            raise ConfigError(f"{field.label}最多 {field.limit} 个")
+        return list(dict.fromkeys(rules))
     if kind == "numbers":
         if not isinstance(value, (list, tuple)):
             raise ConfigError(f"{field.label}应为列表")

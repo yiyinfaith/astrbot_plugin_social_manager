@@ -86,6 +86,7 @@ class WebApi:
             ("group/section", self.save_section, "POST", "保存或重置一个分区"),
             ("group/reset", self.reset, "POST", "恢复跟随默认"),
             ("group/delete", self.delete, "POST", "删除群数据"),
+            ("group/clean", self.clean, "POST", "删除所有已退出的群的数据"),
             ("default/copy", self.copy, "POST", "从其他平台复制默认配置"),
             ("default/reset", self.reset_all, "POST", "所有群或私聊恢复跟随默认"),
             ("blacklist", self.blacklist, "POST", "保存黑名单"),
@@ -283,6 +284,8 @@ class WebApi:
             row["avatar"] = row.get("avatar") or info.get("avatar") or ""
         nothing = {"today": 0, "yesterday": 0, "total": 0, "reports": 0}
         curfews = {g for p, g, c in store.curfews() if p == pid and c["start"]}
+        # 查到了群列表的账号；没有连接的账号所在的群不能算作已退出
+        reached = {x for row in live or [] for x in row.get("self_ids") or []}
         result = []
         for gid, row in rows.items():
             result.append(
@@ -292,6 +295,12 @@ class WebApi:
                     "avatar": row.get("avatar") or "",
                     "member_count": row.get("member_count"),
                     "joined": row["joined"],
+                    "gone": bool(live)
+                    and not row["joined"]
+                    and (
+                        not reached
+                        or reached.issuperset(known.get(gid, {}).get("self_ids") or [])
+                    ),
                     "bots": row.get("self_ids") or [],
                     "own": sorted(store.own_sections(pid, gid)),
                     "curfew": gid in curfews,
@@ -377,6 +386,21 @@ class WebApi:
         pid, gid, ops = self._scope(body)
         if not gid:
             raise ConfigError("请先选择一个群")
+        await self._forget(pid, gid, ops)
+        return {"ok": True}
+
+    async def clean(self, body: dict[str, Any]) -> dict[str, Any]:
+        """只删页面上列出来的、现在确认已经退出的群。"""
+        pid, _, ops = self._scope(body)
+        ids = body.get("ids")
+        wanted = {str(x) for x in ids} if isinstance(ids, list) else set()
+        rows = (await self.groups({"platform_id": pid}))["groups"]
+        done = [x["id"] for x in rows if x["gone"] and x["id"] in wanted]
+        for gid in done:
+            await self._forget(pid, gid, ops)
+        return {"deleted": done}
+
+    async def _forget(self, pid: str, gid: str, ops: BaseOps | None) -> None:
         curfew = self.app.store.curfew(pid, gid)
         if curfew and curfew["active"] and ops is not None:
             try:
@@ -386,7 +410,6 @@ class WebApi:
                 logger.info("[社交] 删除群 %s 时解除宵禁失败：%s", gid, exc)
         await self.app.store.forget_group(pid, gid)
         await self.app.stats.store.forget_group(pid, gid)
-        return {"ok": True}
 
     async def reset_all(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
@@ -468,6 +491,7 @@ class WebApi:
                     "device": device,
                     # 平台给不出好友列表时为空，表示不知道；设备不算好友
                     "friend": None if friends is None or device else uid in rows,
+                    "bots": row.get("self_ids") or [],
                     "own": sorted(store.own_sections(pid, chat_scope(uid))),
                     "paused": store.paused_until(pid, uid),
                     "last_seen": info.get("last_seen", 0),

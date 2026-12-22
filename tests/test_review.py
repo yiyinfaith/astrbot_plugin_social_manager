@@ -216,7 +216,7 @@ async def test_model_links_are_checked_on_every_redirect(bot, monkeypatch):
 
     monkeypatch.setattr(base, "ensure_public", public)
     monkeypatch.setattr(base.aiohttp, "ClientSession", Client)
-    for action in ("edit", "upload_file"):
+    for action in ("edit_group", "upload_file"):
         seen.clear()
         event = await bot.event(bot._payload(ADMIN, ["x"], GROUP, 1))
         assert "内网" in await bot.plugin.manage_group(
@@ -227,11 +227,11 @@ async def test_model_links_are_checked_on_every_redirect(bot, monkeypatch):
 
 async def test_model_string_arguments(bot):
     event = await bot.event(bot._payload(ADMIN, ["x"], GROUP, 1))
-    await bot.plugin.manage_group_member(event, "unban_all")
+    await bot.plugin.manage_group(event, "unban_all")
     assert bot.qq.named("set_group_whole_ban")[0]["enable"] is False
-    await bot.plugin.manage_group_member(event, " BAN ", OTHER, "10分钟")
+    await bot.plugin.manage_group(event, " BAN ", OTHER, "10分钟")
     assert bot.qq.named("set_group_ban")[0]["duration"] == 600
-    await bot.plugin.manage_group_member(event, "unban", OTHER)
+    await bot.plugin.manage_group(event, "unban", OTHER)
     assert bot.qq.named("set_group_ban")[1]["duration"] == 0
 
 

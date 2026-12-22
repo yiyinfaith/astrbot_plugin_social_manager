@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import random
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +19,8 @@ base = importlib.import_module(f"{PACKAGE}.core.platforms.base")
 models = importlib.import_module(f"{PACKAGE}.core.qzone")
 web = importlib.import_module(f"{PACKAGE}.core.qzone.web")
 qzone = importlib.import_module(f"{PACKAGE}.core.services.qzone")
+cron = importlib.import_module(f"{PACKAGE}.core.cron")
+schema = importlib.import_module(f"{PACKAGE}.core.schema")
 Ctx, OpError, Post, clean = base.Ctx, base.OpError, models.Post, models.clean
 
 COOKIES = "uin=o010001; skey=@abc; p_skey=xyz*-_"
@@ -358,7 +362,7 @@ async def test_schedule(bot, space, monkeypatch):
 
     service = bot.app.qzone
     service.auto_publish = publish
-    await configure(bot, post_auto=True, post_times=["12:00"])
+    await configure(bot, post_auto=True, post_times=["0 12 * * *"])
     now = qzone.clock.now()
     for hour in (11, 12, 12, 13):
         at = now.replace(hour=hour, minute=0, second=hour, microsecond=0)
@@ -366,6 +370,87 @@ async def test_schedule(bot, space, monkeypatch):
         service.tick()
     await bot.settle()
     assert done == [BOT]
+
+
+async def test_schedule_waits_for_the_last_round(bot, space, monkeypatch):
+    gate, runs = asyncio.Event(), []
+
+    async def comment(ops, ctx):
+        runs.append(1)
+        await gate.wait()
+
+    service = bot.app.qzone
+    service.auto_comment = comment
+    await configure(bot, comment_auto=True, comment_times=["* * * * *"])
+    now = qzone.clock.now().replace(hour=9, second=0, microsecond=0)
+    for minute in (1, 2, 3, 4):
+        at = now.replace(minute=minute)
+        monkeypatch.setattr(qzone.clock, "now", lambda at=at: at)
+        if minute == 4:
+            gate.set()
+            await bot.settle()
+        service.tick()
+        await asyncio.sleep(0)
+    await bot.settle()
+    assert len(runs) == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("30 23 * * *", ["01-01 23:30", "01-02 23:30"]),
+        ("*/20 8-9 * * *", ["01-01 08:00", "01-01 08:20"]),
+        # 2024-01-01 是周一；0 和 7 都是周日
+        ("0 9 * * 0", ["01-07 09:00", "01-14 09:00"]),
+        ("0 9 * * 7", ["01-07 09:00", "01-14 09:00"]),
+        ("0 9 * * sat-7", ["01-06 09:00", "01-07 09:00"]),
+        ("0 9 * * 6-7", ["01-06 09:00", "01-07 09:00"]),
+        ("5 0 1,15 feb *", ["02-01 00:05", "02-15 00:05"]),
+        # 日期和星期都写了，符合一个就算
+        ("0 0 3 * fri", ["01-03 00:00", "01-05 00:00"]),
+        ("10/25 7 * * *", ["01-01 07:10", "01-01 07:35"]),
+        ("0 0 29 2 *", ["02-29 00:00", "02-29 00:00"]),
+        # 以前保存的时间
+        ("8:05", ["01-01 08:05", "01-02 08:05"]),
+        ("0 0 31 2 *", None),
+        ("60 0 * * *", None),
+        ("0 0 * *", None),
+        ("0 5-2 * * *", None),
+        ("*/0 * * * *", None),
+        ("a b c d e", None),
+        ("1,, * * * *", None),
+    ],
+)
+def test_cron(text, expected):
+    if expected is None:
+        with pytest.raises(cron.CronError):
+            cron.parse(text)
+        return
+    found = cron.upcoming([text], datetime(2024, 1, 1), 2)
+    assert [f"{x:%m-%d %H:%M}" for x in found] == expected
+
+
+def test_cron_due():
+    at = datetime(2024, 1, 1, 12)
+    rule = ["0 12 * * *"]
+    assert cron.due(rule, at - timedelta(seconds=5), at)
+    assert not cron.due(rule, at, at + timedelta(seconds=20))
+    assert cron.due(rule, at - timedelta(hours=3), at + timedelta(hours=3))
+    assert not cron.due([], at - timedelta(hours=3), at)
+
+
+async def test_old_times_become_cron(bot):
+    old = {"post_times": ["23:30", "08:00"]}
+    config = schema.clean_section("qzone", old, strict=False)
+    assert config["post_times"] == ["30 23 * * *", "0 8 * * *"]
+    seen = await post(bot, "feed/times", times=["0 9 * * 1", ""])
+    assert (
+        not seen["error"] and len(seen["next"]) == 3 and "周一 09:00" in seen["next"][0]
+    )
+    assert "五段" in (await post(bot, "feed/times", times=["9"]))["error"]
+    body = {"platform_id": "qq", "group_id": "", "section": "qzone"}
+    result = await post(bot, "group/section", **body, config={"post_times": ["x"]})
+    assert "五段" in result["message"]
 
 
 # ---------- 页面和工具 ----------
@@ -411,15 +496,19 @@ async def test_only_own_posts_can_be_deleted(bot, space):
 
 async def test_tool(bot, space):
     event = await call_event(bot, SUPER)
-    tool = bot.plugin.manage_social_feed
-    seen = json.loads(await tool(event, "view"))
+    tool = bot.plugin.manage_bot
+    seen = json.loads(await tool(event, "view_feed"))
     assert seen["posts"][0]["comments"][1].startswith("1.2 ")
-    done = json.loads(await tool(event, "reply", index="1.2", text="来了"))
+    done = json.loads(await tool(event, "reply_feed", index="1.2", text="来了"))
     assert done["text"] == "来了"
-    assert "view" in await tool(event, "reply", index="9.1")
-    assert "写成" in await tool(event, "reply", index="1")
-    assert json.loads(await tool(event, "comment", index="2"))["text"] == "写得真好"
-    assert json.loads(await tool(event, "publish", text="早"))["published"] == "早"
-    assert "已删除" in await tool(event, "delete")
-    assert "QQ 号" in await tool(event, "view", user_id="abc")
-    assert "权限" in await tool(await call_event(bot, MEMBER), "publish", text="早")
+    assert "view_feed" in await tool(event, "reply_feed", index="9.1")
+    assert "写成" in await tool(event, "reply_feed", index="1")
+    assert (
+        json.loads(await tool(event, "comment_feed", index="2"))["text"] == "写得真好"
+    )
+    assert json.loads(await tool(event, "publish_feed", text="早"))["published"] == "早"
+    assert "已删除" in await tool(event, "delete_feed")
+    assert "QQ 号" in await tool(event, "view_feed", user_id="abc")
+    assert "权限" in await tool(
+        await call_event(bot, MEMBER), "publish_feed", text="早"
+    )

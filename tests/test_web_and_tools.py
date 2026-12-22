@@ -6,6 +6,7 @@ import io
 import json
 
 import pytest
+from astrbot.api.provider import ProviderRequest
 from astrbot.api.web import PluginRequest, bind_request_context
 from conftest import ADMIN, GROUP, MEMBER, OTHER
 from PIL import Image
@@ -168,6 +169,27 @@ async def test_blacklist_curfew_and_delete(bot, monkeypatch):
     assert not bot.app.store.blacklist("qq", GROUP)
 
 
+async def test_clean_left_groups(bot):
+    store = bot.app.store
+    await bot.say(MEMBER, "你好")
+    for gid in ("901", "902", "903"):
+        await store.save_section("qq", gid, "guard", {"word_ban_time": 5})
+    # 903 所属的账号没有连接，不能当成已退出
+    store._groups["qq", "903"] = {"self_ids": ["777"]}
+    rows = (await post(bot, "groups", platform_id="qq"))["groups"]
+    left = {x["id"]: x["gone"] for x in rows if not x["joined"]}
+    assert left == {"901": True, "902": True, "903": False}
+    result = await post(bot, "group/clean", platform_id="qq", ids=["901", "903", GROUP])
+    assert result["deleted"] == ["901"]
+    assert {"902", "903", GROUP} <= {
+        x["id"] for x in (await post(bot, "groups", platform_id="qq"))["groups"]
+    }
+    # 协议端说一个群都没有，多半是还没加载好
+    bot.qq.replies["get_group_list"] = []
+    result = await post(bot, "group/clean", platform_id="qq", ids=["902"])
+    assert result["deleted"] == []
+
+
 async def test_default_blacklist_covers_groups(bot):
     await post(bot, "blacklist", platform_id="qq", group_id="", users=["55"])
     await bot.request("55")
@@ -210,7 +232,7 @@ async def member_event(bot, uid):
 
 
 async def test_llm_tools_respect_permission(bot):
-    tool = bot.plugin.manage_group_member
+    tool = bot.plugin.manage_group
     text = await tool(await member_event(bot, MEMBER), "ban", OTHER, 60, need_auth=True)
     assert "权限" in text
     assert not bot.qq.named("set_group_ban")
@@ -240,9 +262,9 @@ async def test_llm_tools_kept_in_group(bot):
         def remove_tool(self, name):
             removed.append(name)
 
-    request = type("Req", (), {"func_tool": Tools()})()
+    request = ProviderRequest(func_tool=Tools())
     event = await member_event(bot, MEMBER)
-    await bot.plugin.filter_unavailable_tools(event, request)
+    await bot.plugin.prepare_request(event, request)
     assert removed == []
 
 
@@ -258,30 +280,30 @@ async def test_llm_upload_rejects_private_address(bot):
 async def test_merged_tools(bot):
     event = await member_event(bot, ADMIN)
     tools = bot.plugin
-    member, group = tools.manage_group_member, tools.manage_group
+    group = tools.manage_group
     assert "action" in await group(event, "rename")
-    assert "action" in await member(event, None, OTHER)
-    assert "card" in await member(event, "edit", OTHER)
-    text = await member(event, "edit", OTHER, card="新名", title="头衔")
+    assert "action" in await group(event, None, OTHER)
+    assert "card" in await group(event, "edit_member", OTHER)
+    text = await group(event, "edit_member", OTHER, card="新名", title="头衔")
     assert len(text.splitlines()) == 2 and "群昵称" in text
     assert bot.qq.named("set_group_card")[0]["card"] == "新名"
     # 只改一项时不碰另一项
-    assert len((await member(event, "edit", OTHER, card="")).splitlines()) == 1
+    assert len((await group(event, "edit_member", OTHER, card="")).splitlines()) == 1
     assert bot.qq.named("set_group_card")[1]["card"] == ""
     assert "message_id" in await group(event, "set_essence")
-    assert "name" in await group(event, "edit")
+    assert "name" in await group(event, "edit_group")
     assert "url" in await group(event, "upload_file")
     await group(event, "set_essence", message_id="7")
     await group(event, "unset_essence", message_id="7")
     assert bot.qq.named("set_essence_msg") and bot.qq.named("delete_essence_msg")
-    await group(event, "edit", name="新群名")
+    await group(event, "edit_group", name="新群名")
     assert bot.qq.named("set_group_name")[0]["group_name"] == "新群名"
 
 
 async def test_whole_ban_needs_explicit_action(bot):
     """漏写 user_id 只能报错，不能变成全体禁言。"""
-    tool, event = bot.plugin.manage_group_member, await member_event(bot, ADMIN)
-    for action in ("ban", "unban", "kick", "block", "edit"):
+    tool, event = bot.plugin.manage_group, await member_event(bot, ADMIN)
+    for action in ("ban", "unban", "kick", "block", "edit_member"):
         assert "user_id" in await tool(event, action)
     assert "全体成员" in await tool(event, "ban_all", OTHER)
     assert not bot.qq.named("set_group_whole_ban")
@@ -291,7 +313,7 @@ async def test_whole_ban_needs_explicit_action(bot):
 
 
 async def test_kick_tools_always_check_permission(bot):
-    tool = bot.plugin.manage_group_member
+    tool = bot.plugin.manage_group
     for action in ("kick", "block"):
         event = await member_event(bot, MEMBER)
         assert "权限" in await tool(event, action, OTHER, need_auth=False)
@@ -301,7 +323,7 @@ async def test_kick_tools_always_check_permission(bot):
 
 
 async def test_empty_need_auth_still_checks_permission(bot):
-    tool = bot.plugin.manage_group_member
+    tool = bot.plugin.manage_group
     for value in (None, "", "null"):
         event = await member_event(bot, MEMBER)
         assert "权限" in await tool(event, "ban", OTHER, 60, need_auth=value)
@@ -338,7 +360,7 @@ async def test_filter_keeps_tool_with_any_command(bot, monkeypatch):
 
     # 只让「取消禁言」可用：禁言工具应保留，其他全部移除
     monkeypatch.setattr(main, "available", lambda cmd, caps: cmd.key == "unban")
-    request = type("Req", (), {"func_tool": Tools()})()
-    await bot.plugin.filter_unavailable_tools(await member_event(bot, MEMBER), request)
-    assert "manage_group_member" not in removed
-    assert set(removed) == set(main.TOOL_COMMANDS) - {"manage_group_member"}
+    request = ProviderRequest(func_tool=Tools())
+    await bot.plugin.prepare_request(await member_event(bot, MEMBER), request)
+    assert "manage_group" not in removed
+    assert set(removed) == set(main.TOOL_COMMANDS) - {"manage_group"}

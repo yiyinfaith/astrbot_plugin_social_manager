@@ -1,11 +1,11 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.8-6";
-import { broadcastView } from "./broadcast.js?v=1.0.8-6";
-import { Editor } from "./editor.js?v=1.0.8-6";
-import { LOGOS } from "./logos.js?v=1.0.8-6";
-import { statsSettings } from "./stats.js?v=1.0.8-6";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-6";
+import { renderBilling } from "./billing.js?v=1.0.8-7";
+import { broadcastView } from "./broadcast.js?v=1.0.8-7";
+import { Editor } from "./editor.js?v=1.0.8-7";
+import { LOGOS } from "./logos.js?v=1.0.8-7";
+import { statsSettings } from "./stats.js?v=1.0.8-7";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.8-7";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -41,7 +41,7 @@ let editor = null;
 let unsaved = () => "";
 
 // 只读取内容的接口，断线时可以放心重试
-const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "feed/times", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
 const RETRY_AFTER = [300, 1200];
 const BROKEN = /status code (502|503|504)\b|network error/i;
 
@@ -159,7 +159,7 @@ const matches = (item, query) => !query || item.name.toLowerCase().includes(quer
  *   kind 设置的种类；noun 称呼；key 接口里的编号字段；list / detail 接口，list 也是列表在返回结果里的名字
  *   metrics(items) 顶部数字，每项是 [名称, 数字, 单位, 补充说明]；filters(items) 筛选；sub(item) 列表小字；marks(item) 列表图标；faded(item) 是否变淡
  *   compact 为 true 时是没有搜索和数字的窄列表，打开页面就选中第一项
- *   extra 右上角多一个按钮，打开和具体条目无关的内容
+ *   extra 右上角多一个按钮，打开和具体条目无关的内容；bulk 某个筛选下多一个按钮，处理筛选出来的所有条目
  *   about(item) 详情小字；actions(item, tools) 详情按钮；note(result) 详情上方的提示
  */
 function renderBench(spec) {
@@ -178,11 +178,22 @@ function renderBench(spec) {
   search.value = state.query;
   const filters = h("div", { class: "filters" });
   const note = h("p", { class: "muted list-note" });
+  // 处理筛选出来的所有条目，做完重新加载
+  const bulk = spec.bulk
+    ? button(spec.bulk.label, {
+        iconName: "trash",
+        small: true,
+        kind: "text-danger",
+        onclick: async (event) => {
+          if ((await canLeave()) && (await spec.bulk.run(event.target.closest("button")))) await load(true);
+        },
+      })
+    : h("span", {});
   const detail = h("div", { class: "detail" });
   const bench = h(
     "div",
     { class: `workbench${spec.compact ? " narrow" : ""}` },
-    h("aside", { class: `card list-panel${spec.compact ? " panel-nav" : ""}` }, !spec.compact && h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters), note, list),
+    h("aside", { class: `card list-panel${spec.compact ? " panel-nav" : ""}` }, !spec.compact && h("div", { class: "list-head" }, h("label", { class: "search" }, icon("search", 16), search), filters, bulk), note, list),
     detail,
   );
   // 重画当前详情的标题和按钮，不动正在编辑的内容
@@ -227,6 +238,7 @@ function renderBench(spec) {
     );
     note.textContent = spec.unlisted;
     note.hidden = state.listed;
+    bulk.hidden = state.filter !== spec.bulk?.filter;
     const query = state.query.trim().toLowerCase();
     const picked = options.find(([key]) => key === state.filter)[2];
     const rows = state.items.filter((item) => picked(item) && matches(item, query));
@@ -251,7 +263,7 @@ function renderBench(spec) {
     );
   }
 
-  // 群发广播占用右边的位置，不属于列表里的任何一项
+  // 广播占用右边的位置，不属于列表里的任何一项
   async function openExtra() {
     if (state.current === EXTRA || !(await canLeave())) return;
     ticket += 1;
@@ -431,6 +443,14 @@ function avatar(item, size = 34) {
 
 const sum = (items, key) => items.reduce((total, item) => total + item[key], 0).toLocaleString("zh-CN");
 
+/** 右上角的广播。 */
+const broadcastExtra = (label, chat, picked) => ({
+  label,
+  icon: "megaphone",
+  about: () => `${platform().label}（${state.platform}）`,
+  view: () => broadcastView({ api, upload: (path, file) => bridge.upload(path, file), platform: platform(), items: state.items.filter(picked), chat }),
+});
+
 const groupBench = () => ({
   kind: "group",
   noun: "群",
@@ -441,11 +461,30 @@ const groupBench = () => ({
   none: "还没有群",
   unlisted: "这个平台不提供群列表，这里只显示机器人收到过消息的群",
   resetText: "这个群单独设置的内容会被清除，黑名单、宵禁、发言数据和分析报告保留。",
-  extra: {
-    label: "群发广播",
-    icon: "megaphone",
-    about: () => `${platform().label}（${state.platform}）`,
-    view: () => broadcastView({ api, upload: (path, file) => bridge.upload(path, file), platform: platform(), groups: state.items.filter((g) => g.joined) }),
+  extra: broadcastExtra("群广播", false, (g) => g.joined),
+  bulk: {
+    filter: "left",
+    label: "删除全部已退出群的数据",
+    async run(button) {
+      const gone = state.items.filter((g) => g.gone);
+      const kept = state.items.filter((g) => !g.joined).length - gone.length;
+      const note = kept ? `另有 ${kept} 个群所属的机器人账号没有连接，不能确定是否已退出，这次不会删除。` : "";
+      if (!gone.length) {
+        toast(note || "没有已退出的群", "error");
+        return false;
+      }
+      if (!(await confirm(`删除 ${gone.length} 个已退出群的数据？`, `这些群的设置、黑名单、宵禁、发言统计和分析报告都会删除，不能恢复；余额和有效期会保留。${note}`, "全部删除", true))) return false;
+      return busy(button, async () => {
+        try {
+          const { deleted } = await api("group/clean", { platform_id: state.platform, ids: gone.map((g) => g.id) });
+          toast(`已删除 ${deleted.length} 个群的数据`);
+          return true;
+        } catch (error) {
+          toast(error.message, "error");
+          return false;
+        }
+      });
+    },
   },
   metrics: (items) => [
     ["群聊", items.filter((g) => g.joined).length, "个", `今天 ${items.filter((g) => g.today).length} 个群有人发言`],
@@ -511,6 +550,7 @@ const chatBench = () => ({
   none: "还没有好友，也没有人私聊过机器人",
   unlisted: "没有获取到好友列表，这里只显示私聊过机器人的人",
   resetText: "这个私聊单独设置的内容会被清除，发言数据保留。",
+  extra: broadcastExtra("私聊广播", true, (c) => c.friend !== false && !c.device),
   metrics: (items) => [
     state.listed ? ["好友", items.filter((c) => c.friend).length, "个"] : ["私聊", items.length, "个"],
     ["单独设置", items.filter((c) => c.own.length).length, "个私聊", `${items.filter((c) => c.paused).length} 个暂停回应`],
@@ -828,8 +868,8 @@ function renderSettings() {
         row("消息间隔", "相邻两条消息的间隔小于这个值时计入刷屏", number(draft.spam_interval, set("spam_interval"), { min: 0.1, max: 60, step: 0.1, label: "消息间隔", suffix: "秒" })),
       ),
       section(
-        "群发广播",
-        "「广播」指令和「群聊管理」里的群发广播都用这里的设置",
+        "广播",
+        "群广播、私聊广播和全局广播都用这里的设置",
         row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
         row("跳过最近发过的会话", "上一次的广播还在最近这么多条消息里时，不再发给这个会话；0 为不跳过", number(draft.broadcast_recent, set("broadcast_recent"), { max: 100, label: "跳过最近发过的会话", suffix: "条" })),
       ),

@@ -16,8 +16,6 @@ from ..store import CHAT_PREFIX
 if TYPE_CHECKING:
     from ..app import App
 
-# AstrBot 自带的定时任务工具
-CRON_TOOL = "future_task"
 # 一次性任务在执行的同时就被删除，查不到后再留一会儿
 KEEP_SECONDS = 3600
 # 后台唤醒的事件里，机器人账号填的是这个

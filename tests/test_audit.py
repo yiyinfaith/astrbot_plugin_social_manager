@@ -46,15 +46,13 @@ async def test_huge_arguments_get_a_reply(bot):
 
 async def test_autonomous_tool_cannot_touch_superuser(bot):
     event = await bot.event(bot._payload(MEMBER, ["x"], GROUP, 1))
-    text = await bot.plugin.manage_group_member(
-        event, "ban", SUPER, 60, need_auth=False
-    )
+    text = await bot.plugin.manage_group(event, "ban", SUPER, 60, need_auth=False)
     assert "已将" not in text
     assert not bot.qq.named("set_group_ban")
     # 超管自己让机器人动手，照常按超管权限
     event = await bot.event(bot._payload(SUPER, ["x"], GROUP, 2))
     event.role = "admin"
-    assert "已将" in await bot.plugin.manage_group_member(event, "ban", OTHER, 60)
+    assert "已将" in await bot.plugin.manage_group(event, "ban", OTHER, 60)
 
 
 async def test_new_schedule_drops_old_skip(bot, monkeypatch):
@@ -163,9 +161,7 @@ def test_is_ref_blocks_path_tricks():
 
 async def test_tools_reject_path_like_ids(bot):
     event = await bot.event(bot._payload(ADMIN, ["x"], GROUP, 1))
-    assert "格式" in await bot.plugin.manage_group_member(
-        event, "kick", "4/../../users/1"
-    )
+    assert "格式" in await bot.plugin.manage_group(event, "kick", "4/../../users/1")
     assert not bot.qq.named("set_group_kick")
     text = await bot.plugin.manage_group(event, "set_essence", message_id="1/../x")
     assert "格式" in text

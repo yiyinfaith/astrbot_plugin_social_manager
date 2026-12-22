@@ -2356,10 +2356,15 @@ textarea.input {
   }
 }
 
-/* ---------- 群发广播 ---------- */
+/* ---------- 广播 ---------- */
 
 .picker {
   margin: 4px 8px 12px;
+}
+
+/* 名字很长时省略，不撑开页面 */
+.cards > :has(.picker) {
+  min-width: 0;
 }
 
 .pick-list {
@@ -2399,6 +2404,23 @@ textarea.input {
 .pick-row .group-name {
   flex: 1;
   min-width: 0;
+}
+
+/* ---------- Cron ---------- */
+
+.input.cron {
+  min-height: 64px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.cron-next {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cron-next.wrong {
+  color: var(--error);
 }
 
 /* ---------- 说说 ---------- */

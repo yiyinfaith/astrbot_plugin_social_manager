@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import sys
+from functools import partial
 
 import pytest
 from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, OWNER, PACKAGE, SUPER, at, reply
@@ -190,7 +191,11 @@ def test_profile_lines_survive_odd_values(stranger):
 
 
 async def test_profile_tool(bot):
-    tool = bot.plugin.get_qq_profile
+    async def tool(event, uid, send_image=True):
+        return await bot.plugin.manage_contact(
+            event, "view_profile", uid, send_image=send_image
+        )
+
     event = await member_event(bot, MEMBER)
     text = await tool(event, OTHER, False)
     assert "昵称：小红" in text and not sent_images(bot)
@@ -438,17 +443,17 @@ async def test_persona_commands_are_left_to_astrbot(bot):
 
 
 async def test_bot_tools(bot):
-    tools = bot.plugin
+    tool = partial(bot.plugin.manage_bot, action="edit_profile")
     event = await member_event(bot, MEMBER)
-    assert "超管" in await tools.set_bot_profile(event, nickname="x")
+    assert "超管" in await tool(event, nickname="x")
     event = await member_event(bot, SUPER)
     event.role = "admin"
-    assert "至少" in await tools.set_bot_profile(event)
-    text = await tools.set_bot_profile(event, "新名", "新签名", "忙碌")
+    assert "至少" in await tool(event)
+    text = await tool(event, nickname="新名", signature="新签名", status="忙碌")
     assert len(text.splitlines()) == 3 and "失败" not in text
     assert bot.qq.named("set_self_longnick") and bot.qq.named("set_online_status")
-    assert "没有图片" in await tools.set_bot_profile(event, avatar="message")
-    text = await tools.set_bot_profile(event, avatar="http://127.0.0.1/a.png")
+    assert "没有图片" in await tool(event, avatar="message")
+    text = await tool(event, avatar="http://127.0.0.1/a.png")
     assert "失败" in text and not bot.qq.named("set_qq_avatar")
 
 

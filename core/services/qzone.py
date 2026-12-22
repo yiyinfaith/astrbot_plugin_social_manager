@@ -14,6 +14,7 @@ from astrbot.api import logger
 from astrbot.api.message_components import Image, Plain
 
 from .. import clock
+from ..cron import due
 from ..platforms.base import (
     BaseOps,
     Ctx,
@@ -32,7 +33,6 @@ from ..stats.options import FOLLOW_PERSONA
 from ..stats.prompts import fill
 from ..stats.render import RenderError, shrink
 from ..stats.report_page import cards
-from .stats import due
 
 if TYPE_CHECKING:
     from ..app import App, Call
@@ -81,6 +81,8 @@ class QzoneService:
         self._lists: dict[tuple[str, str, str, str], tuple[float, list[Post]]] = {}
         # 正在评论的说说，避免指令和自动评论撞在一起
         self._busy: set[tuple[str, str, str, str]] = set()
+        # 正在进行的定时任务：(种类, 平台, 账号)
+        self._running: set[tuple[str, str, str]] = set()
         self._checked: datetime | None = None
 
     def handlers(self) -> dict[str, Any]:
@@ -318,14 +320,25 @@ class QzoneService:
             data = self.config(pid)
             for bot_id in ops.own_ids():
                 ctx = Ctx(pid, "", "", bot_id)
-                if data["post_auto"] and any(
-                    due(start, now, x) for x in data["post_times"]
+                for kind, task in (
+                    ("post", self.auto_publish),
+                    ("comment", self.auto_comment),
                 ):
-                    ops.spawn(self.auto_publish(ops, ctx), fresh=True)
-                if data["comment_auto"] and any(
-                    due(start, now, x) for x in data["comment_times"]
-                ):
-                    ops.spawn(self.auto_comment(ops, ctx), fresh=True)
+                    key = (kind, pid, bot_id)
+                    if (
+                        data[f"{kind}_auto"]
+                        and key not in self._running
+                        and due(data[f"{kind}_times"], start, now)
+                    ):
+                        self._running.add(key)
+                        ops.spawn(self._once(key, task(ops, ctx)), fresh=True)
+
+    async def _once(self, key: tuple[str, str, str], task: Any) -> None:
+        """时间写得很密时，上一轮没做完就不开始下一轮。"""
+        try:
+            await task
+        finally:
+            self._running.discard(key)
 
     async def _report(self, ops: BaseOps, ctx: Ctx, text: str) -> None:
         if self.config(ops.platform_id)["notify"]:
@@ -692,7 +705,7 @@ class QzoneService:
             if not second or not first.isdecimal() or not second.isdecimal():
                 raise OpError("index 应写成「说说序号.评论序号」，如 1.2")
             if not 1 <= int(first) <= len(listed):
-                raise OpError("请先用 view 查看说说")
+                raise OpError("请先用 view_feed 查看说说")
             post = listed[int(first) - 1]
             if not 1 <= int(second) <= len(post.comments):
                 raise OpError("没有这条评论")

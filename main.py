@@ -19,7 +19,6 @@ from .core.commands import COMMANDS, available
 from .core.platforms.base import OpError, is_id, is_ref
 from .core.schema import PLUGIN_NAME
 from .core.services.billing import is_blocked
-from .core.services.schedule import CRON_TOOL
 from .core.web import WebApi
 
 # 拉黑、欠费和违禁的消息要赶在所有插件之前拦下
@@ -34,8 +33,12 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
         "essence_list",
         "notice_list",
         "file_view",
+        "rank",
+        "rank_me",
+        "report",
+        "comic",
     ),
-    "manage_group_member": (
+    "manage_group": (
         "ban",
         "unban",
         "whole_ban",
@@ -43,8 +46,6 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
         "title",
         "kick",
         "block",
-    ),
-    "manage_group": (
         "group_name",
         "portrait",
         "notice_send",
@@ -54,6 +55,7 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
         "file_delete",
     ),
     "manage_contact": (
+        "profile",
         "group_list",
         "friend_list",
         "share",
@@ -62,10 +64,11 @@ TOOL_COMMANDS: dict[str, tuple[str, ...]] = {
         "friend_delete",
         "leave",
     ),
-    "get_qq_profile": ("profile",),
-    "set_bot_profile": ("bot_name", "bot_signature", "bot_status", "bot_avatar"),
-    "group_statistics": ("rank", "rank_me", "report", "comic"),
-    "manage_social_feed": (
+    "manage_bot": (
+        "bot_name",
+        "bot_signature",
+        "bot_status",
+        "bot_avatar",
         "zone_view",
         "zone_like",
         "zone_comment",
@@ -159,15 +162,20 @@ class SocialManagerPlugin(Star):
         await self.app.billing.before_chat(event)
 
     @filter.on_llm_request(priority=LISTENER_PRIORITY)
-    async def check_agent_allowed(self, event: AstrMessageEvent, _req: Any) -> None:
-        """主对话由 Dify、Coze 等执行器回答时，在发出请求前检查会话能不能用"""
+    async def prepare_request(self, event: AstrMessageEvent, req: Any) -> None:
+        """检查由 Dify、Coze 等执行器回答的会话能不能用，移除当前会话不可用的工具，写上 @ 群友的方法"""
         await self.app.billing.before_agent(event)
+        if event.is_stopped():
+            return
+        self._filter_tools(event, req)
+        await self.app.mention.inject(event, req)
 
     @filter.on_agent_done()
-    async def charge_agent(
+    async def finish_agent(
         self, event: AstrMessageEvent, _context: Any, response: Any
     ) -> None:
-        """Dify、Coze 等执行器回答完后按次收费"""
+        """记下刚才新建的定时任务是谁创建的；Dify、Coze 等执行器回答完后按次收费"""
+        await self.app.schedule.sync()
         await self.app.billing.after_agent(event, response)
 
     @filter.on_plugin_error(priority=LISTENER_PRIORITY)
@@ -178,14 +186,14 @@ class SocialManagerPlugin(Star):
         if is_blocked(error):
             event.stop_event()
 
-    @filter.on_decorating_result(priority=LISTENER_PRIORITY)
-    async def mute_blocked_result(self, event: AstrMessageEvent) -> None:
-        """插件自己发起的调用被拦下时保持安静"""
+    # 要排在把 <md> 块渲染成图片的插件前面
+    @filter.on_decorating_result(priority=2)
+    async def finish_reply(self, event: AstrMessageEvent) -> None:
+        """插件自己发起的调用被拦下时保持安静；把回复里的 [at:QQ号] 转成真实的 @"""
         self.app.billing.mute(event)
+        await self.app.mention.convert(event)
 
-    @filter.on_llm_request()
-    async def filter_unavailable_tools(self, event: AstrMessageEvent, req: Any) -> None:
-        """移除当前会话不可用的社交工具"""
+    def _filter_tools(self, event: AstrMessageEvent, req: Any) -> None:
         tools = getattr(req, "func_tool", None)
         if tools is None:
             return
@@ -205,25 +213,6 @@ class SocialManagerPlugin(Star):
             ]
             if caps is None or not any(available(c, caps) for c in usable):
                 tools.remove_tool(name)
-
-    @filter.on_llm_request()
-    async def inject_mention_rules(self, event: AstrMessageEvent, req: Any) -> None:
-        """告诉大模型怎么在 QQ 群聊里 @ 群友"""
-        await self.app.mention.inject(event, req)
-
-    @filter.on_llm_tool_respond()
-    async def remember_task_creator(
-        self, _event: AstrMessageEvent, tool: Any, _args: Any, _result: Any
-    ) -> None:
-        """大模型新建定时任务后，记下是谁创建的"""
-        if getattr(tool, "name", "") == CRON_TOOL:
-            await self.app.schedule.sync()
-
-    # 要排在把 <md> 块渲染成图片的插件前面
-    @filter.on_decorating_result(priority=2)
-    async def convert_mentions(self, event: AstrMessageEvent) -> None:
-        """把回复里的 [at:QQ号] 转成真实的 @"""
-        await self.app.mention.convert(event)
 
     # ---------- 指令 ----------
 
@@ -541,8 +530,20 @@ class SocialManagerPlugin(Star):
 
     @command("broadcast")
     async def cmd_broadcast(self, event: AstrMessageEvent):
-        """引用一条消息发到所有群或好友。用法：广播 [群聊|私聊|全部] [强制]"""
+        """引用一条消息发到所有群。用法：群广播 [强制]"""
         async for result in self._run("broadcast", event):
+            yield result
+
+    @command("broadcast_chat")
+    async def cmd_broadcast_chat(self, event: AstrMessageEvent):
+        """引用一条消息发给所有好友。用法：私聊广播 [强制]"""
+        async for result in self._run("broadcast_chat", event):
+            yield result
+
+    @command("broadcast_all")
+    async def cmd_broadcast_all(self, event: AstrMessageEvent):
+        """引用一条消息，群和好友一起发。用法：全局广播 [强制]"""
+        async for result in self._run("broadcast_all", event):
             yield result
 
     @command("broadcast_append")
@@ -645,17 +646,46 @@ class SocialManagerPlugin(Star):
         kind: str = "info",
         keyword: str = "",
         path: str = "",
+        user_id: str = "",
+        period: str = "",
+        days: int = 0,
+        style: str = "",
+        send_image: bool = False,
         need_auth: bool = True,
     ):
-        """查询当前群的信息：群资料、成员、正在禁言的人、群相册、精华消息、群公告或群文件。需要 @ 某人或对某人操作时，先用它确认用户 ID。
+        """查询当前群的信息：群资料、成员、正在禁言的人、群相册、精华消息、群公告、群文件、发言统计；也能总结最近的群聊或画成漫画。需要 @ 某人或对某人操作时，先用它确认用户 ID。
 
         Args:
-            kind(string): info 群资料（群名、人数、简介、群主、管理员、机器人的身份），members 成员（昵称、群名片、用户 ID、身份，人少时还有头衔、等级、进群和最后发言时间），muted 正在禁言的人，albums 群相册，essence 精华消息，notices 群公告（带序号），files 群文件
+            kind(string): info 群资料（群名、人数、简介、群主、管理员、机器人的身份），members 成员（昵称、群名片、用户 ID、身份，人少时还有头衔、等级、进群和最后发言时间），muted 正在禁言的人，albums 群相册，essence 精华消息，notices 群公告（带序号），files 群文件，ranking 发言榜，speech 某个人的发言数和排名，report 最近一份群聊分析报告（没有时会分析一次），analyze 重新分析最近的群聊（需要几分钟），comic 把最近的话题画成漫画并发出（需要几分钟）
             keyword(string): 只用于 members，匹配昵称、群名片、头衔或用户 ID，留空返回全部成员
             path(string): 只用于 files，文件名、文件夹名或 文件夹/文件名，留空查看根目录
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
+            user_id(string): 只用于 speech，对方的用户 ID，留空则查当前用户
+            period(string): 只用于 ranking：今日、昨日、本周、上周、本月、上月、本年、去年、近7天，或 2026-06-01 至 2026-06-07；留空为全部时间
+            days(number): 只用于 analyze，分析最近几天，1～7，不填则使用群里的设置
+            style(string): 只用于 comic，画风名称，留空则使用群里的设置
+            send_image(boolean): 只用于 ranking、report 和 analyze，True 把图片发到当前会话，False 只把内容返回给你
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；ranking、speech、report、analyze 和 comic 始终检查
         """
         members, moderation = self.app.members, self.app.moderation
+        ranking, report = self.app.stats.ranking, self.app.stats.report
+        uid, send = str(user_id or "").strip(), flag(send_image, False)
+        length = 0
+        statistics: dict[str, tuple[str, Any]] = {
+            "ranking": (
+                "rank",
+                lambda call: ranking.tool_board(call, str(period or "").strip(), send),
+            ),
+            "speech": ("rank_me", lambda call: ranking.tool_member(call, uid)),
+            "report": ("report", lambda call: report.tool_report(call, 0, False, send)),
+            "analyze": (
+                "report",
+                lambda call: report.tool_report(call, length, True, send),
+            ),
+            "comic": (
+                "comic",
+                lambda call: report.tool_comic(call, str(style or "").strip()),
+            ),
+        }
         kinds: dict[str, tuple[str, Any]] = {
             "info": ("members", members.tool_group),
             "members": (
@@ -670,16 +700,24 @@ class SocialManagerPlugin(Star):
                 "file_view",
                 lambda call: self.app.files.view(call, str(path or "")),
             ),
+            **statistics,
         }
         try:
             kind = self._choice(kind, "info", kinds, "kind")
+            if kind == "analyze":
+                length = int(float(days or 0))
         except OpError as exc:
             return f"失败：{exc}"
+        except (TypeError, ValueError, OverflowError):
+            return "失败：days 应为数字"
+        if kind == "speech" and uid and not is_ref(uid):
+            return "失败：用户 ID 格式错误"
         key, action = kinds[kind]
-        return await self._tool(key, event, action, auth=need_auth)
+        auth = True if kind in statistics else need_auth
+        return await self._tool(key, event, action, auth=auth)
 
-    @filter.llm_tool(name="manage_group_member")
-    async def manage_group_member(
+    @filter.llm_tool(name="manage_group")
+    async def manage_group(
         self,
         event: AstrMessageEvent,
         action: str,
@@ -687,71 +725,6 @@ class SocialManagerPlugin(Star):
         duration: int | None = None,
         card: str | None = None,
         title: str | None = None,
-        need_auth: bool = True,
-    ):
-        """管理当前群的成员：禁言、解除禁言、全体禁言、改群昵称或头衔、移出群聊、拉黑。
-
-        Args:
-            action(string): ban 禁言，unban 解除禁言，ban_all 开启全体禁言，unban_all 关闭全体禁言，edit 修改群昵称或专属头衔，kick 移出群聊，block 移出群聊并加入进群黑名单（之后申请进群会被自动拒绝）
-            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID），除 ban_all 和 unban_all 外必填
-            duration(number): 只用于 ban，禁言秒数；不填则使用群配置的随机时长
-            card(string): 只用于 edit，新的群昵称，空字符串表示清除；不改就不填
-            title(string): 只用于 edit，新的专属头衔，空字符串表示清除；不改就不填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；kick 和 block 始终检查
-        """
-        moderation, uid = self.app.moderation, str(user_id or "").strip()
-        try:
-            action = self._choice(
-                action,
-                "",
-                ("ban", "unban", "ban_all", "unban_all", "edit", "kick", "block"),
-            )
-            length = seconds(duration) if action == "ban" else None
-        except OpError as exc:
-            return f"失败：{exc}"
-        if action in ("ban_all", "unban_all"):
-            # 给了具体的人就不是全体禁言，别把整个群都禁了
-            if uid:
-                return f"失败：{action} 针对全体成员，对单个成员请用 ban 或 unban"
-            return await self._tool(
-                "whole_ban",
-                event,
-                lambda call: moderation.whole_ban(call, action == "ban_all"),
-                auth=need_auth,
-            )
-        if not uid:
-            return "失败：请填写 user_id"
-        if action == "edit":
-            edits: list[tuple[str, Any]] = []
-            if card is not None:
-                edits.append(("card", lambda call: moderation.card(call, str(card))))
-            if title is not None:
-                edits.append(("title", lambda call: moderation.title(call, str(title))))
-            if not edits:
-                return "失败：请至少填写 card 或 title"
-            return "\n".join(
-                [
-                    await self._tool(key, event, edit, uid=uid, auth=need_auth)
-                    for key, edit in edits
-                ]
-            )
-        if action in ("kick", "block"):
-            return await self._tool(action, event, getattr(moderation, action), uid=uid)
-        return await self._tool(
-            action,
-            event,
-            moderation.unban
-            if action == "unban"
-            else lambda call: moderation.ban(call, length),
-            uid=uid,
-            auth=need_auth,
-        )
-
-    @filter.llm_tool(name="manage_group")
-    async def manage_group(
-        self,
-        event: AstrMessageEvent,
-        action: str,
         name: str = "",
         content: str = "",
         url: str = "",
@@ -760,41 +733,70 @@ class SocialManagerPlugin(Star):
         message_id: str = "",
         need_auth: bool = True,
     ):
-        """管理当前群：改群名或群头像，发布或删除群公告，设置或取消精华消息（其他平台为置顶），上传或删除群文件。
+        """管理当前群和群成员：禁言、解除禁言、全体禁言、改群昵称或头衔、移出群聊、拉黑，改群名或群头像，发布或删除群公告，设置或取消精华消息（其他平台为置顶），上传或删除群文件。
 
         Args:
-            action(string): edit 修改群名或群头像，send_notice 发布公告，delete_notice 删除公告，set_essence 设为精华，unset_essence 取消精华，upload_file 上传群文件，delete_file 删除群文件或文件夹
-            name(string): 只用于 edit，新的群名，不改就不填
+            action(string): 针对成员：ban 禁言，unban 解除禁言，edit_member 修改群昵称或专属头衔，kick 移出群聊，block 移出群聊并加入进群黑名单（之后申请进群会被自动拒绝）。针对全群：ban_all 开启全体禁言，unban_all 关闭全体禁言，edit_group 修改群名或群头像，send_notice 发布公告，delete_notice 删除公告，set_essence 设为精华，unset_essence 取消精华，upload_file 上传群文件，delete_file 删除群文件或文件夹
+            user_id(string): 要操作的用户 ID（QQ 号或平台用户 ID），针对成员的操作必填，其他操作不填
+            duration(number): 只用于 ban，禁言秒数；不填则使用群配置的随机时长
+            card(string): 只用于 edit_member，新的群昵称，空字符串表示清除；不改就不填
+            title(string): 只用于 edit_member，新的专属头衔，空字符串表示清除；不改就不填
+            name(string): 只用于 edit_group，新的群名，不改就不填
             content(string): 公告正文，send_notice 必填
-            url(string): http(s) 链接：edit 时为新的群头像图片（不改就不填），send_notice 时为公告图片（可不填），upload_file 时为要上传的文件（必填）
+            url(string): http(s) 链接：edit_group 时为新的群头像图片（不改就不填），send_notice 时为公告图片（可不填），upload_file 时为要上传的文件（必填）
             path(string): 文件名、文件夹名或 文件夹/文件名；delete_file 必填，upload_file 留空则用链接里的文件名
             index(number): 公告序号，delete_notice 必填，先用 get_group_information 的 notices 查看
             message_id(string): 消息 ID，set_essence 和 unset_essence 必填
-            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；delete_notice 始终检查
+            need_auth(boolean): 是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False；kick、block 和 delete_notice 始终检查
         """
         moderation, files = self.app.moderation, self.app.files
-        name, content, url, path, message_id = (
-            str(x or "").strip() for x in (name, content, url, path, message_id)
+        uid, name, content, url, path, message_id = (
+            str(x or "").strip()
+            for x in (user_id, name, content, url, path, message_id)
         )
-        auth = need_auth
-        tasks: list[tuple[str, Any]] = []
+        member = ("ban", "unban", "edit_member", "kick", "block")
+        whole = (
+            "ban_all",
+            "unban_all",
+            "edit_group",
+            "send_notice",
+            "delete_notice",
+            "set_essence",
+            "unset_essence",
+            "upload_file",
+            "delete_file",
+        )
         try:
-            action = self._choice(
-                action,
-                "",
-                (
-                    "edit",
-                    "send_notice",
-                    "delete_notice",
-                    "set_essence",
-                    "unset_essence",
-                    "upload_file",
-                    "delete_file",
-                ),
-            )
+            action = self._choice(action, "", (*member, *whole))
+            length = seconds(duration) if action == "ban" else None
         except OpError as exc:
             return f"失败：{exc}"
-        if action == "edit":
+        if action in member and not uid:
+            return "失败：请填写 user_id"
+        auth = need_auth
+        # (权限和能力按哪条指令检查, 要做的事)
+        tasks: list[tuple[str, Any]] = []
+        if action in ("ban_all", "unban_all"):
+            # 给了具体的人就不是全体禁言，别把整个群都禁了
+            if uid:
+                return f"失败：{action} 针对全体成员，对单个成员请用 ban 或 unban"
+            on = action == "ban_all"
+            tasks.append(("whole_ban", lambda call: moderation.whole_ban(call, on)))
+        elif action == "ban":
+            tasks.append(("ban", lambda call: moderation.ban(call, length)))
+        elif action == "unban":
+            tasks.append(("unban", moderation.unban))
+        elif action in ("kick", "block"):
+            auth = True
+            tasks.append((action, getattr(moderation, action)))
+        elif action == "edit_member":
+            if card is not None:
+                tasks.append(("card", lambda call: moderation.card(call, str(card))))
+            if title is not None:
+                tasks.append(("title", lambda call: moderation.title(call, str(title))))
+            if not tasks:
+                return "失败：请至少填写 card 或 title"
+        elif action == "edit_group":
             if name:
                 tasks.append(
                     ("group_name", lambda call: moderation.group_name(call, name))
@@ -831,8 +833,12 @@ class SocialManagerPlugin(Star):
             tasks.append(
                 ("essence_on", lambda call: moderation.essence(call, message_id, on))
             )
+        who = uid if action in member else ""
         return "\n".join(
-            [await self._tool(key, event, task, auth=auth) for key, task in tasks]
+            [
+                await self._tool(key, event, task, uid=who, auth=auth)
+                for key, task in tasks
+            ]
         )
 
     @filter.llm_tool(name="manage_contact")
@@ -845,17 +851,19 @@ class SocialManagerPlugin(Star):
         message: str = "",
         remark: str = "",
         count: int | None = None,
+        send_image: bool = True,
         need_auth: bool = True,
     ):
-        """管理机器人的好友和群：查看列表、加好友、删好友、退群，把好友或群的名片发到当前会话，或把最近的聊天记录合并转发到当前会话。除 share_card 外始终检查当前用户的权限。
+        """查询 QQ 用户的公开资料，管理机器人的好友和群：查看列表、加好友、删好友、退群，把好友或群的名片发到当前会话，或把最近的聊天记录合并转发到当前会话。除 share_card 外始终检查当前用户的权限。
 
         Args:
-            action(string): list_groups 查看机器人加入的群，list_friends 查看机器人的好友，share_card 发送名片，chat_history 转发指定群或好友最近的聊天记录，add_friend 申请加好友，delete_friend 删除好友，leave_group 退出群聊
-            target_id(string): 对方的 QQ 号或群号；leave_group 留空为当前群，share_card 留空为随机推荐，chat_history 留空为随机抽一个群
+            action(string): view_profile 查看 QQ 用户的资料（昵称、群名片、等级、生日、加群时间、签名等），list_groups 查看机器人加入的群，list_friends 查看机器人的好友，share_card 发送名片，chat_history 转发指定群或好友最近的聊天记录，add_friend 申请加好友，delete_friend 删除好友，leave_group 退出群聊
+            target_id(string): 对方的 QQ 号或群号；view_profile 留空为当前用户，leave_group 留空为当前群，share_card 留空为随机推荐，chat_history 留空为随机抽一个群
             target_type(string): user 为好友，group 为群聊；share_card 默认 user，chat_history 默认 group，其他操作不用填
             message(string): 只用于 add_friend，验证消息；对方设了问题时填答案
             remark(string): 只用于 add_friend，好友备注
             count(number): 只用于 chat_history，消息条数，不填则使用配置的条数
+            send_image(boolean): 只用于 view_profile，True 把资料卡片图片发到当前会话，False 只把文字资料返回给你
             need_auth(boolean): 只用于 share_card，是否检查当前用户的权限。当前用户要求执行时填 True，机器人自行决定时填 False
         """
         relation, target = self.app.relation, str(target_id or "").strip()
@@ -868,6 +876,7 @@ class SocialManagerPlugin(Star):
                 action,
                 "",
                 (
+                    "view_profile",
                     "list_groups",
                     "list_friends",
                     "share_card",
@@ -894,6 +903,10 @@ class SocialManagerPlugin(Star):
         if action == "share_card":
             auth = need_auth
         key, task = {
+            "view_profile": (
+                "profile",
+                lambda call: self.app.profile.tool(call, target, flag(send_image)),
+            ),
             "list_groups": ("group_list", lambda call: relation.listing(call, "group")),
             "list_friends": (
                 "friend_list",
@@ -921,44 +934,59 @@ class SocialManagerPlugin(Star):
         }[action]
         return await self._tool(key, event, task, auth=auth)
 
-    @filter.llm_tool(name="get_qq_profile")
-    async def get_qq_profile(
-        self, event: AstrMessageEvent, user_id: str = "", send_image: bool = True
-    ):
-        """查询 QQ 用户的公开资料（昵称、群名片、等级、生日、加群时间、签名等）。
-
-        Args:
-            user_id(string): 对方的 QQ 号，留空则查当前用户
-            send_image(boolean): True 把资料卡片图片发到当前会话，False 只把文字资料返回给你
-        """
-        uid = str(user_id or "").strip()
-        return await self._tool(
-            "profile",
-            event,
-            lambda call: self.app.profile.tool(call, uid, flag(send_image)),
-        )
-
-    @filter.llm_tool(name="set_bot_profile")
-    async def set_bot_profile(
+    @filter.llm_tool(name="manage_bot")
+    async def manage_bot(
         self,
         event: AstrMessageEvent,
+        action: str,
         nickname: str = "",
         signature: str = "",
         status: str = "",
         avatar: str = "",
+        user_id: str = "",
+        index: str = "",
+        text: str = "",
     ):
-        """修改机器人自己的昵称、签名、在线状态或头像，可以同时改几项（始终检查当前用户的权限）。
+        """管理机器人自己的账号：修改昵称、签名、在线状态或头像；查看好友在 QQ 空间发的说说，用机器人的账号发说说、点赞、评论和回复（始终检查当前用户的权限）。
 
         Args:
-            nickname(string): 新昵称，不改就不填
-            signature(string): 新签名，不改就不填
-            status(string): 在线状态，不改就不填。只能是：在线、Q我吧、离开、忙碌、请勿打扰、隐身、听歌中、春日限定、一起元梦、求星搭子、被掏空、今日天气、我crush了、爱你、恋爱中、好运锦鲤、水逆退散、嗨到飞起、元气满满、宝宝认证、一言难尽、难得糊涂、emo中、我太难了、我想开了、我没事、想静静、悠哉哉、去旅行、信号弱、出去浪、肝作业、学习中、搬砖中、摸鱼中、无聊中、timi中、睡觉中、熬夜中、追剧中、有亿点冷、一月你好、我的电量
-            avatar(string): 新头像图片的 http(s) 链接，填 message 则用当前消息里附带或引用的图片；不改就不填
+            action(string): edit_profile 修改机器人的资料（可以同时改几项），view_feed 查看说说和评论，like_feed 点赞，comment_feed 评论，reply_feed 回复一条评论，publish_feed 发表说说（当前消息里附带或引用的图片会一起发），delete_feed 删除机器人自己的说说，feed_visitors 查看空间的访客
+            nickname(string): 只用于 edit_profile，新昵称，不改就不填
+            signature(string): 只用于 edit_profile，新签名，不改就不填
+            status(string): 只用于 edit_profile，在线状态，不改就不填。只能是：在线、Q我吧、离开、忙碌、请勿打扰、隐身、听歌中、春日限定、一起元梦、求星搭子、被掏空、今日天气、我crush了、爱你、恋爱中、好运锦鲤、水逆退散、嗨到飞起、元气满满、宝宝认证、一言难尽、难得糊涂、emo中、我太难了、我想开了、我没事、想静静、悠哉哉、去旅行、信号弱、出去浪、肝作业、学习中、搬砖中、摸鱼中、无聊中、timi中、睡觉中、熬夜中、追剧中、有亿点冷、一月你好、我的电量
+            avatar(string): 只用于 edit_profile，新头像图片的 http(s) 链接，填 message 则用当前消息里附带或引用的图片；不改就不填
+            user_id(string): 只用于 view_feed、like_feed 和 comment_feed，对方的 QQ 号，留空为全部好友的动态
+            index(string): 说说的序号，如 2；view_feed 还可以写范围，如 1~3。like_feed、comment_feed 和 delete_feed 不填则为第一条。reply_feed 必填，写成「说说序号.评论序号」，如 1.2，序号以最近一次 view_feed 的结果为准
+            text(string): comment_feed 和 reply_feed 要发的内容，publish_feed 的正文；留空则自动生成
         """
-        bot = self.app.bot
-        nickname, signature, status, avatar = (
-            str(x or "").strip() for x in (nickname, signature, status, avatar)
+        # 工具的 action -> (指令, 说说服务里的名称)
+        feed = {
+            "view_feed": ("zone_view", "view"),
+            "like_feed": ("zone_like", "like"),
+            "comment_feed": ("zone_comment", "comment"),
+            "reply_feed": ("zone_reply", "reply"),
+            "publish_feed": ("zone_publish", "publish"),
+            "delete_feed": ("zone_delete", "delete"),
+            "feed_visitors": ("zone_visitors", "visitors"),
+        }
+        try:
+            action = self._choice(action, "", ("edit_profile", *feed))
+        except OpError as exc:
+            return f"失败：{exc}"
+        nickname, signature, status, avatar, uid, number, words = (
+            str(x or "").strip()
+            for x in (nickname, signature, status, avatar, user_id, index, text)
         )
+        if action in feed:
+            if uid and not is_id(uid):
+                return "失败：user_id 应为 QQ 号"
+            key, name = feed[action]
+            return await self._tool(
+                key,
+                event,
+                lambda call: self.app.qzone.tool(call, name, uid, number, words),
+            )
+        bot = self.app.bot
         tasks: list[tuple[str, Any]] = []
         if nickname:
             tasks.append(
@@ -978,99 +1006,5 @@ class SocialManagerPlugin(Star):
         if avatar:
             tasks.append(("bot_avatar", lambda call: bot.tool_avatar(call, avatar)))
         if not tasks:
-            return "请至少填写 nickname、signature、status 或 avatar"
+            return "失败：请至少填写 nickname、signature、status 或 avatar"
         return "\n".join([await self._tool(key, event, task) for key, task in tasks])
-
-    @filter.llm_tool(name="group_statistics")
-    async def group_statistics(
-        self,
-        event: AstrMessageEvent,
-        action: str = "ranking",
-        period: str = "",
-        user_id: str = "",
-        days: int = 0,
-        style: str = "",
-        send_image: bool = False,
-    ):
-        """查询当前群的发言统计，或总结最近的群聊、画成漫画（始终检查当前用户的权限）。
-
-        Args:
-            action(string): ranking 发言榜，member 某个人的发言数和排名，report 最近一份群聊分析报告（没有时会分析一次），analyze 重新分析最近的群聊（需要几分钟），comic 把最近的话题画成漫画并发出（需要几分钟）
-            period(string): 只用于 ranking：今日、昨日、本周、上周、本月、上月、本年、去年、近7天，或 2026-06-01 至 2026-06-07；留空为全部时间
-            user_id(string): 只用于 member，对方的用户 ID，留空则查当前用户
-            days(number): 只用于 analyze，分析最近几天，1～7，不填则使用群里的设置
-            style(string): 只用于 comic，画风名称，留空则使用群里的设置
-            send_image(boolean): 只用于 ranking、report 和 analyze，True 把图片发到当前会话，False 只把内容返回给你
-        """
-        ranking, report = self.app.stats.ranking, self.app.stats.report
-        uid, send = str(user_id or "").strip(), flag(send_image, False)
-        if uid and not is_ref(uid):
-            return "失败：用户 ID 格式错误"
-        try:
-            action = self._choice(
-                action,
-                "ranking",
-                ("ranking", "member", "report", "analyze", "comic"),
-            )
-            length = int(float(days or 0))
-        except OpError as exc:
-            return f"失败：{exc}"
-        except (TypeError, ValueError, OverflowError):
-            return "失败：days 应为数字"
-        key, task = {
-            "ranking": (
-                "rank",
-                lambda call: ranking.tool_board(call, str(period or "").strip(), send),
-            ),
-            "member": ("rank_me", lambda call: ranking.tool_member(call, uid)),
-            "report": ("report", lambda call: report.tool_report(call, 0, False, send)),
-            "analyze": (
-                "report",
-                lambda call: report.tool_report(call, length, True, send),
-            ),
-            "comic": (
-                "comic",
-                lambda call: report.tool_comic(call, str(style or "").strip()),
-            ),
-        }[action]
-        return await self._tool(key, event, task)
-
-    @filter.llm_tool(name="manage_social_feed")
-    async def manage_social_feed(
-        self,
-        event: AstrMessageEvent,
-        action: str = "view",
-        user_id: str = "",
-        index: str = "",
-        text: str = "",
-    ):
-        """查看好友在 QQ 空间发的说说，或用机器人的账号发说说、点赞、评论和回复（始终检查当前用户的权限）。
-
-        Args:
-            action(string): view 查看说说和评论，like 点赞，comment 评论，reply 回复一条评论，publish 发表说说（当前消息里附带或引用的图片会一起发），delete 删除机器人自己的说说，visitors 查看空间的访客
-            user_id(string): 只用于 view、like 和 comment，对方的 QQ 号，留空为全部好友的动态
-            index(string): 说说的序号，如 2；view 还可以写范围，如 1~3。like、comment 和 delete 不填则为第一条。reply 必填，写成「说说序号.评论序号」，如 1.2，序号以最近一次 view 的结果为准
-            text(string): comment 和 reply 要发的内容，publish 的正文；留空则自动生成
-        """
-        uid = str(user_id or "").strip()
-        number, words = str(index or "").strip(), str(text or "").strip()
-        if uid and not is_id(uid):
-            return "失败：user_id 应为 QQ 号"
-        keys = {
-            "view": "zone_view",
-            "like": "zone_like",
-            "comment": "zone_comment",
-            "reply": "zone_reply",
-            "publish": "zone_publish",
-            "delete": "zone_delete",
-            "visitors": "zone_visitors",
-        }
-        try:
-            action = self._choice(action, "view", keys)
-        except OpError as exc:
-            return f"失败：{exc}"
-        return await self._tool(
-            keys[action],
-            event,
-            lambda call: self.app.qzone.tool(call, action, uid, number, words),
-        )

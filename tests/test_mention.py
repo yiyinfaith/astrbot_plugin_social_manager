@@ -23,14 +23,14 @@ async def make(bot, uid=MEMBER, group=GROUP):
 
 async def ask(bot, event, system="人设"):
     req = ProviderRequest(prompt="hi", system_prompt=system)
-    await bot.plugin.inject_mention_rules(event, req)
+    await bot.plugin.prepare_request(event, req)
     return req
 
 
 async def send(bot, event, *chain):
     """返回发送前处理好的内容，@ 写成 <账号>。"""
     event.set_result(MessageEventResult(chain=list(chain)))
-    await bot.plugin.convert_mentions(event)
+    await bot.plugin.finish_reply(event)
     return "".join(
         f"<{x.qq}>" if isinstance(x, At) else x.text if isinstance(x, Plain) else "[图]"
         for x in event.get_result().chain
@@ -52,7 +52,7 @@ async def test_prompt_only_in_qq_groups(bot):
     assert "不具备@全体权限" in note.text and note._no_save
     # 重复处理同一个请求不会写两遍
     before = req.system_prompt
-    await bot.plugin.inject_mention_rules(event, req)
+    await bot.plugin.prepare_request(event, req)
     assert req.system_prompt == before and len(req.extra_user_content_parts) == 1
     await save(bot, at_enabled=False)
     assert (await ask(bot, event)).system_prompt == "人设"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from astrbot.api.provider import ProviderRequest
 from conftest import BOT, GROUP, MEMBER, OTHER, SUPER, main
 from test_web_and_tools import post
 
@@ -157,7 +158,7 @@ async def test_tools_follow_command_permission(bot, qq):
     removed = []
     tools = SimpleNamespace(remove_tool=removed.append)
     event = await bot.event(bot._payload(MEMBER, ["好友有谁"], "", 1))
-    await bot.plugin.filter_unavailable_tools(event, SimpleNamespace(func_tool=tools))
+    await bot.plugin.prepare_request(event, ProviderRequest(func_tool=tools))
     assert set(main.TOOL_COMMANDS) - set(removed) == {"manage_contact"}
     assert "老乙" in await bot.plugin.manage_contact(event, "list_friends")
     assert "权限" in await bot.plugin.manage_contact(event, "list_groups")

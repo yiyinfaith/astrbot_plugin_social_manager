@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
+from astrbot.api.provider import ProviderRequest
 from astrbot.core.platform.astr_message_event import current_message_event
 from astrbot.core.provider.entities import (
     LLMResponse,
@@ -782,10 +783,10 @@ def test_listener_runs_first():
 async def agent_turn(bot, event, role="assistant"):
     """主对话交给 Dify：没有等待阶段，直接到请求钩子，返回有没有放行。"""
     bot.sent = []
-    await bot.plugin.check_agent_allowed(event, None)
+    await bot.plugin.prepare_request(event, ProviderRequest())
     if event.is_stopped():
         return False
-    await bot.plugin.charge_agent(event, None, LLMResponse(role))
+    await bot.plugin.finish_agent(event, None, LLMResponse(role))
     return True
 
 
@@ -805,7 +806,7 @@ async def test_external_agents_are_blocked_and_charged(shop):
     event = await event_of(shop, MEMBER, *hello)
     assert await agent_turn(shop, event) and balance(shop) == "2"
     # 一轮只收一次，失败的不收
-    await shop.plugin.charge_agent(event, None, LLMResponse("assistant"))
+    await shop.plugin.finish_agent(event, None, LLMResponse("assistant"))
     event = await event_of(shop, MEMBER, *hello)
     assert await agent_turn(shop, event, "err") and balance(shop) == "2"
     rows = (await shop.post("billing/usage"))["rows"]
@@ -849,7 +850,7 @@ async def test_errors_of_other_plugins_do_not_spam(shop):
 
     async def shown(event, text):
         event.set_result(event.plain_result(text))
-        await shop.plugin.mute_blocked_result(event)
+        await shop.plugin.finish_reply(event)
         return event.get_result().get_plain_text()
 
     # 群友发的指令：提示过一次，插件抛出来的报错不再发

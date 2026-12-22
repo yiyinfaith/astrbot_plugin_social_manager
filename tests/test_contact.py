@@ -6,6 +6,7 @@ import importlib
 from types import SimpleNamespace
 
 import pytest
+from astrbot.api.provider import ProviderRequest
 from conftest import ADMIN, BOT, GROUP, MEMBER, OTHER, SUPER, at, main, reply
 from test_web_and_tools import post
 
@@ -549,13 +550,11 @@ async def test_contact_tools(bot, qq):
 
 
 async def test_tools_offered_in_private(bot, qq):
-    for uid, kept in ((SUPER, 4), (MEMBER, 1)):
+    for uid, kept in ((SUPER, 2), (MEMBER, 1)):
         removed = []
         tools = SimpleNamespace(remove_tool=removed.append)
         event = await call_event(bot, uid, "")
-        await bot.plugin.filter_unavailable_tools(
-            event, SimpleNamespace(func_tool=tools)
-        )
+        await bot.plugin.prepare_request(event, ProviderRequest(func_tool=tools))
         assert len(main.TOOL_COMMANDS) - len(removed) == kept
 
 
