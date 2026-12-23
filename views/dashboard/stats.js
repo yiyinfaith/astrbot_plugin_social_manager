@@ -1,6 +1,6 @@
 // 群聊管理里的数据统计：发言图表和排行、分析报告、群漫画，以及统计、分析、漫画的设置
 
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-3";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10";
 
 const pad = (value) => String(value).padStart(2, "0");
 const stamp = (seconds) => {

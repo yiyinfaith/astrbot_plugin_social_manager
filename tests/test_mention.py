@@ -46,22 +46,24 @@ async def test_prompt_only_in_qq_groups(bot):
     assert req.system_prompt == "人设" and not req.extra_user_content_parts
     event = await make(bot)
     req = await ask(bot, event)
-    assert req.system_prompt.startswith("人设\n\n")
-    assert "get_group_information" in req.system_prompt
-    note = req.extra_user_content_parts[0]
+    # 用法只随本轮消息临时发送，系统提示词保持原样
+    assert req.system_prompt == "人设"
+    [note] = req.extra_user_content_parts
+    assert "get_group_information" in note.text
     assert "不具备@全体权限" in note.text and note._no_save
     # 重复处理同一个请求不会写两遍
-    before = req.system_prompt
     await bot.plugin.prepare_request(event, req)
-    assert req.system_prompt == before and len(req.extra_user_content_parts) == 1
+    assert req.system_prompt == "人设" and len(req.extra_user_content_parts) == 1
     await save(bot, at_enabled=False)
-    assert (await ask(bot, event)).system_prompt == "人设"
+    assert not (await ask(bot, event)).extra_user_content_parts
 
 
 async def test_prompt_options(bot):
     await save(bot, at_all_auth=False, at_prompt="自己写的")
     req = await ask(bot, await make(bot), None)
-    assert req.system_prompt == "自己写的" and not req.extra_user_content_parts
+    [note] = req.extra_user_content_parts
+    assert not req.system_prompt and note._no_save
+    assert "自己写的" in note.text and "全体" not in note.text
     body = {**bot.app.store.settings(), "at_prompt": "  "}
     saved = (await post(bot, "settings", **body))["settings"]
     assert "[at:用户ID]" in saved["at_prompt"]

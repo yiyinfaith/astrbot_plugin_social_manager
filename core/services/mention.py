@@ -29,10 +29,11 @@ AFTER_AT = "​ ​"
 
 ALLOWED_KEY = "_social_at_all_allowed"
 NOTE_TAG = "<at_all_permission>"
+USAGE_TAG = "<at_usage>"
 RULE = (
     "\n【@全体权限规则】\n"
     "只有群主、群管理员或 Bot 超级管理员才能艾特全体成员。"
-    "\n本轮操作者是否具备该权限，以本轮用户消息后附带的权限说明为准。"
+    "\n本轮操作者是否具备该权限，以下面的权限说明为准。"
 )
 ALLOWED_NOTE = (
     f"\n{NOTE_TAG}"
@@ -147,19 +148,15 @@ class MentionService:
         if not settings["at_enabled"] or not supports_at(event):
             return
         prompt = settings["at_prompt"].strip() or AT_PROMPT
-        system = req.system_prompt or ""
-        if prompt not in system:
-            system = f"{system}\n\n{prompt}" if system else prompt
+        parts = req.extra_user_content_parts
+        if any(USAGE_TAG in (getattr(x, "text", "") or "") for x in parts):
+            return
         if settings["at_all_auth"]:
-            if RULE not in system:
-                system += RULE
-            # 结论随发言人变化，放在本轮用户消息后面，不进系统提示词和历史
-            parts = req.extra_user_content_parts
-            if not any(NOTE_TAG in (getattr(x, "text", "") or "") for x in parts):
-                allowed = await self._may_at_all(event)
-                note = ALLOWED_NOTE if allowed else DENIED_NOTE
-                parts.append(TextPart(text=note).mark_as_temp())
-        req.system_prompt = system
+            allowed = await self._may_at_all(event)
+            prompt += RULE + (ALLOWED_NOTE if allowed else DENIED_NOTE)
+        # 只随本轮消息临时发送，不改系统提示词（会影响前缀缓存），也不进历史
+        text = f"{USAGE_TAG}\n{prompt}\n</at_usage>"
+        parts.append(TextPart(text=text).mark_as_temp())
 
     async def convert(self, event: Any) -> None:
         """发送前处理标签。"""

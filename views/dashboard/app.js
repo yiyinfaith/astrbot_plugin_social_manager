@@ -1,11 +1,11 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.9-3";
-import { broadcastView } from "./broadcast.js?v=1.0.9-3";
-import { Editor } from "./editor.js?v=1.0.9-3";
-import { LOGOS } from "./logos.js?v=1.0.9-3";
-import { statsSettings } from "./stats.js?v=1.0.9-3";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.9-3";
+import { renderBilling } from "./billing.js?v=1.0.10";
+import { broadcastView } from "./broadcast.js?v=1.0.10";
+import { Editor } from "./editor.js?v=1.0.10";
+import { LOGOS } from "./logos.js?v=1.0.10";
+import { statsSettings } from "./stats.js?v=1.0.10";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -859,7 +859,7 @@ function renderSettings() {
         "只在 QQ 群聊生效：大模型查到群友的 QQ 号后，可以在回复里真正 @ 对方；流式回复不支持",
         row("允许大模型 @ 群友", null, toggle(draft.at_enabled, set("at_enabled"), "允许大模型 @ 群友")),
         row("@全体权限验证", "开启后只有群主、管理员或机器人管理员的消息才能让大模型 @全体", toggle(draft.at_all_auth, set("at_all_auth"), "@全体权限验证")),
-        row("@ 说明", "加在 QQ 群聊每次请求的系统提示词里，清空则用默认内容", prompt, { stack: true }),
+        row("@ 说明", "在 QQ 群聊里随每条消息临时发给大模型，不写进对话历史，清空则用默认内容", prompt, { stack: true }),
       ),
       section(
         "刷屏判定",

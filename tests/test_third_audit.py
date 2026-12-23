@@ -92,7 +92,7 @@ async def test_at_in_scheduled_tasks(shop):  # noqa: F811
     assert "<3>" in await send(shop, event, Plain("开会了[at:3]"))
     assert "@全体成员" in await send(shop, event, Plain("[at:all]开会"))
     event = wakeup(shop, f"qq:FriendMessage:{MEMBER}")
-    assert (await ask(shop, event)).system_prompt == "人设"
+    assert not (await ask(shop, event)).extra_user_content_parts
 
 
 class Jobs:
