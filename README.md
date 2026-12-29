@@ -630,21 +630,26 @@ Docker 只有同时满足下面几点时，容量限制才有效；缺少任何�
 
 以 Debian / Ubuntu 为例，没有空闲分区时可以用一个文件当作分区：
 
-1. 停止 Docker，新建一个 100 GB 的 XFS 分区文件，大小按需要改：
+1. 停止 Docker，新建一个 100 GB 的 XFS 分区文件，这也是全部镜像和容器合计能用的上限，大小按需要改：
 
    ```bash
    apt install -y xfsprogs
    systemctl stop docker docker.socket
-   fallocate -l 100G /var/docker.img
+   truncate -s 100G /var/docker.img
    mkfs.xfs -n ftype=1 /var/docker.img
    ```
 
-2. 保留原来的数据目录，再挂载新的：
+   文件用多少占多少硬盘，不会一下占满 100 GB。删除镜像后，空出来的部分由系统每周的 `fstrim` 还给硬盘，也可以手动运行 `fstrim /var/lib/docker`。
+
+2. 保留原来的数据目录，再挂载新的，并让 Docker 在挂载完成后才启动：
 
    ```bash
    mv /var/lib/docker /var/lib/docker.old
    mkdir /var/lib/docker
-   echo '/var/docker.img /var/lib/docker xfs loop,pquota 0 0' >> /etc/fstab
+   echo '/var/docker.img /var/lib/docker xfs loop,pquota,nofail 0 0' >> /etc/fstab
+   mkdir -p /etc/systemd/system/docker.service.d
+   printf '[Unit]\nRequiresMountsFor=/var/lib/docker\n' > /etc/systemd/system/docker.service.d/data-root.conf
+   systemctl daemon-reload
    mount /var/lib/docker
    ```
 
@@ -666,6 +671,8 @@ Docker 只有同时满足下面几点时，容量限制才有效；缺少任何�
    ```
 
 5. 恢复镜像、数据卷和容器，确认一切正常后，再删除 `/var/lib/docker.old`。
+
+服务器硬盘要留出至少 5 GB 可用空间，否则 CUA 会拒绝创建沙盒，Docker 也可能写入失败。
 
 这个限制对所有容器生效，不只是沙盒；个别容器需要更大时，创建时加上 `--storage-opt size=50G`。数据卷和挂载的目录不受限制，所以 Shipyard Neo 的 `/workspace` 和 Shipyard 的 `workspace` 限制不了，可以把它们的数据目录单独放在一个大小固定的分区里。
 

@@ -1,11 +1,11 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.10-4";
-import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-4";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-4";
-import { imageBox } from "./images.js?v=1.0.10-4";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-4";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-4";
+import { editWallet, expiryText } from "./billing.js?v=1.0.10-5";
+import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-5";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-5";
+import { imageBox } from "./images.js?v=1.0.10-5";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-5";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-5";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -184,8 +184,8 @@ const LIST_MODES = {
 
 const BILLING_HINTS = {
   免费: "不收费，也不限制使用",
-  按用量: "按「价格管理」里每个模型的价格乘以倍率，从余额里扣；有效期内不扣",
-  按天: "有效期内不限用量；到期后有人使用时，从余额扣除一天的费用",
+  按用量: "按「价格管理」里的模型价格和沙盒价格乘以倍率，从余额中扣除；有效期内不扣",
+  按天: "有效期内不限用量，模型价格和沙盒价格都不生效；到期后有人使用时，从余额扣除一天的费用",
 };
 
 const clone = (value) => structuredClone(value);
@@ -790,7 +790,7 @@ export class Editor {
     const paid = data.mode !== "免费";
     return [
       row("收费方式", BILLING_HINTS[data.mode], h("div", { class: "segmented", role: "group", "aria-label": "收费方式" }, modes)),
-      data.mode === "按用量" && row("倍率", "模型价格乘以倍率就是实际收费；1 为原价，0.5 为半价，0 为免费", number(data.rate, set("rate"), { max: 1000, step: 0.1, label: "倍率", suffix: "倍" })),
+      data.mode === "按用量" && row("倍率", "模型价格和沙盒价格乘以倍率就是实际收费；1 为原价，0.5 为半价，0 为免费", number(data.rate, set("rate"), { max: 1000, step: 0.1, label: "倍率", suffix: "倍" })),
       data.mode === "按天" && row("每天的价格", "到期后从余额扣除的金额，每次延长 24 小时；填 0 则不能用余额续期，只能充值天数卡", number(data.day_price, set("day_price"), { max: 1000000, step: 0.01, label: "每天的价格", suffix: "/天" })),
       paid && row("停用机器人的全部功能", "没余额或到期后，指令、欢迎、进群审核和其他插件也停用；关闭时只停大模型，充值和查余额始终能用", toggle(data.stop_all, set("stop_all"), "停用机器人的全部功能")),
       paid && row("没余额或到期时提示", "有人私聊、@ 机器人或发指令时，每次都提示；关闭时不回复", toggle(data.notice, set("notice"), "没余额或到期时提示")),

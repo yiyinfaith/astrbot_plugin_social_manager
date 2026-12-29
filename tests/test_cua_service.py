@@ -942,6 +942,45 @@ async def test_run_and_create_prices(lab, machine):
     assert today == [0, 0, 900_000]
 
 
+async def test_prices_only_apply_to_usage_mode(lab, tmp_path):
+    """按天和免费的会话不收沙盒费用；改成按用量后才开始收，之前的不补收。"""
+    await lab.on(
+        cua_run_price=1,
+        cua_create_price=1,
+        cua_store_price=1440 * 1024,
+        cua_upload_price=1024,
+        cua_download_price=1024,
+    )
+    await lab.rich()
+    path = tmp_path / "a.bin"
+    path.write_bytes(os.urandom(options.MIB))
+
+    async def everything():
+        await lab.use()
+        booter = host.session_booter[UMO]
+        await booter.upload_file(str(path), "a.bin")
+        await booter.download_file("a.bin", str(tmp_path / "b.bin"))
+        lab.cua.live[UMO].ticked -= 20
+        await lab.cua.act(UMO, "recycle")
+        await lab.later(601)
+        await lab.later(601)
+        spent = await lab.app.ledger.spent("umo", UMO, "2000-01-01")
+        assert set(spent) == {"run", "create", "store", "upload", "download"}
+        return sum(cost for _, cost in spent.values())
+
+    for mode in ("免费", "按天"):
+        await lab.app.store.save_section(
+            "qq", "", "billing", {"mode": mode, "day_price": 5}
+        )
+        until = int(time.time()) + 86400 if mode == "按天" else None
+        await lab.app.ledger.set_wallet(ACCOUNT, 100 * MONEY, until, "")
+        assert await everything() == 0
+        assert lab.balance() == 100 * MONEY
+    await lab.app.ledger.set_wallet(ACCOUNT, 100 * MONEY, 0, "")
+    await lab.app.store.save_section("qq", "", "billing", {"mode": "按用量"})
+    assert 5 * MONEY <= await everything() < 100 * MONEY
+
+
 async def test_idle_time(lab):
     """默认只收使用中的时间；开启后收整个运行期间的。"""
     await lab.on(cua_run_price=1)

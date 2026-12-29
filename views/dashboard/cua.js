@@ -1,8 +1,8 @@
 // 沙盒：群和私聊里的状态与文件，价格，全局设置里的运行、存储和记录
 
-import { stamp } from "./billing.js?v=1.0.10-4";
-import { openConsole } from "./console.js?v=1.0.10-4";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-4";
+import { stamp } from "./billing.js?v=1.0.10-5";
+import { openConsole } from "./console.js?v=1.0.10-5";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-5";
 
 const POLL = 2000;
 
@@ -519,7 +519,7 @@ export function sandboxPrices(root, { saved, save, watch }) {
       h(
         "section",
         { class: "card" },
-        h("header", { class: "card-head" }, h("div", {}, h("h3", {}, "沙盒价格"), h("p", {}, "从会话余额中扣除，并乘以会话的倍率；0 为不收费。收费方式为「按天」的会话已包含沙盒，有效期内不另外收费"))),
+        h("header", { class: "card-head" }, h("div", {}, h("h3", {}, "沙盒价格"), h("p", {}, "仅对收费方式为「按用量」的会话生效，从余额中扣除并乘以倍率，0 为不收费；「按天」和「免费」的会话不收取沙盒费用"))),
         body,
         foot,
       ),
