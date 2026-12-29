@@ -1,7 +1,7 @@
-// 沙盒：群和私聊里的状态与文件，全局设置里的运行、收费、存储和记录
+// 沙盒：群和私聊里的状态与文件，价格，全局设置里的运行、存储和记录
 
-import { stamp } from "./billing.js?v=1.0.10-2";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-2";
+import { stamp } from "./billing.js?v=1.0.10-3";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-3";
 
 const POLL = 2000;
 
@@ -404,14 +404,13 @@ export function sandboxBody(data, set, update, redraw) {
 
 /** 全局设置里的几张卡片；ctx：api、upload、download、saved（已保存的设置）。 */
 export function sandboxSettings(ctx, draft, set, section, redraw) {
-  const price = (key, title, hint, suffix) => row(title, hint, number(draft[key], set(key), { max: 1000000, step: 0.01, label: title, suffix }));
   const whole = (key, title, hint, min, max, suffix, step = 1) => row(title, hint, number(draft[key], set(key), { min, max, step, label: title, suffix }));
   const basic = section(
     "沙盒",
-    "接管 AstrBot 自带的 CUA 沙盒：每个会话的文件单独保存，沙盒回收后仍然保留，下次使用时恢复",
+    "接管 AstrBot 自带的沙盒（CUA、Shipyard Neo、Shipyard）：每个会话的文件单独保存，沙盒回收后仍然保留，下次使用时恢复",
     row(
       "启用沙盒管理",
-      "只管理 AstrBot 配置里使用 CUA 沙盒的会话；关闭后恢复 AstrBot 原来的行为，已保存的文件不会删除",
+      "只管理 AstrBot 配置里使用沙盒的会话；关闭后恢复 AstrBot 原来的行为，已保存的文件不会删除",
       toggle(
         draft.cua_enabled,
         (value) => {
@@ -423,12 +422,12 @@ export function sandboxSettings(ctx, draft, set, section, redraw) {
     ),
     ...(draft.cua_enabled
       ? [
-          whole("cua_idle_minutes", "空闲回收", "这么久没有使用后，保存文件并删除沙盒；代替 AstrBot 里 CUA 的空闲时间", 5, 10080, "分钟"),
+          whole("cua_idle_minutes", "空闲回收", "这么久没有使用后，保存文件并删除沙盒；代替 AstrBot 里的空闲时间", 5, 10080, "分钟"),
           whole("cua_sync_minutes", "保存间隔", "运行中的沙盒每隔这么久保存一次，只传改动的部分", 1, 1440, "分钟"),
           whole("cua_budget_gib", "全部会话的总容量", "已保存文件压缩去重后的总占用；用满后不再保存新内容", 0.1, 100000, "GiB", 0.1),
           whole("cua_hold_hours", "超出容量时保留", "有文件没保存的沙盒到时间后先保留这么久再回收，方便清理或调大容量；0 为一直保留", 0, 720, "小时"),
-          whole("cua_cpu", "CPU 上限", "每个新建的沙盒最多用几个核；0 为 CUA 的默认值", 0, 256, "核"),
-          whole("cua_memory_mb", "内存上限", "每个新建的沙盒最多用多少内存；0 为 CUA 的默认值", 0, 1048576, "MB", 256),
+          whole("cua_cpu", "CPU 上限", "每个新建的沙盒最多用几个核；0 为默认值；Shipyard Neo 由它的 Profile 决定，不受这里影响", 0, 256, "核"),
+          whole("cua_memory_mb", "内存上限", "每个新建的沙盒最多用多少内存；0 为默认值；Shipyard Neo 同样由 Profile 决定", 0, 1048576, "MB", 256),
           row("不保存的内容", "以 / 开头的从主目录算起，可以用 * 代替一级；其余的匹配任意位置的名称", exclude(draft, set), { stack: true }),
         ]
       : []),
@@ -436,21 +435,79 @@ export function sandboxSettings(ctx, draft, set, section, redraw) {
   if (!draft.cua_enabled) return [basic];
   return [
     basic,
-    section(
-      "沙盒收费",
-      "从会话已有的余额里扣，只对「收费方式」为按用量、且不在有效期内的会话生效；价格会乘以会话的倍率，填 0 不收这一项",
-      price("cua_run_price", "运行时长", "停止、回收和创建失败时不收", "/小时"),
-      whole("cua_run_step", "时长的计费单位", "不足一个单位的按一个算", 1, 1440, "分钟"),
-      price("cua_create_price", "创建沙盒", "创建并恢复文件成功后收一次", "/次"),
-      price("cua_store_price", "文件存储", "按已保存的文件大小和时间收，最多扣到余额为 0", "/GiB·天"),
-      row("存储的计算方式", null, select([{ value: "0", label: "文件大小" }, { value: "1", label: "压缩去重后的大小" }], draft.cua_store_physical ? "1" : "0", (value) => set("cua_store_physical")(value === "1"), { label: "存储的计算方式", width: 190 })),
-      whole("cua_store_step", "存储的计费单位", "不足一个单位的按一个算", 1, 1024, "MiB"),
-      price("cua_upload_price", "上传文件", "用上传工具或在页面上放进沙盒的文件", "/GiB"),
-      price("cua_download_price", "下载文件", "用下载工具或在页面上取出的文件；沙盒自己上网的流量不计", "/GiB"),
-      whole("cua_traffic_step", "上传下载的计费单位", "按每天的总量算，不足一个单位的按一个算", 1, 1024, "MiB"),
-    ),
     ...(ctx.saved.cua_enabled ? [storageCard(ctx), overviewCard(ctx)] : []),
   ];
+}
+
+// ---------- 沙盒价格 ----------
+
+const PRICES = [
+  ["cua_run_price", "运行沙盒", "元/小时", "按运行时间收，不足 1 分钟按 1 分钟算；停止和回收后不收"],
+  ["cua_create_price", "创建沙盒", "元/次", "创建成功后收一次，创建失败不收"],
+  ["cua_store_price", "保存文件", "元/GiB·天", "1 GiB 文件存一天的价格，最多扣到余额为 0"],
+  ["cua_upload_price", "上传文件", "元/GiB", "放进沙盒的文件"],
+  ["cua_download_price", "下载文件", "元/GiB", "从沙盒取出的文件；沙盒自己上网的流量不收"],
+];
+
+/** 价格管理里的「沙盒价格」；saved 是已保存的全局设置，save 收到改过的几项。 */
+export function sandboxPrices(root, { saved, save, watch }) {
+  let settings = saved;
+  let draft = {};
+  const keys = [...PRICES.map(([key]) => key), "cua_store_physical"];
+  const reset = () => (draft = Object.fromEntries(keys.map((key) => [key, settings[key]])));
+  const dirty = () => keys.some((key) => draft[key] !== settings[key]);
+  const foot = h("div", { class: "card-foot" });
+  const update = () => {
+    foot.classList.toggle("dirty", dirty());
+    for (const btn of foot.querySelectorAll("button")) btn.disabled = !dirty();
+  };
+  const set = (key) => (value) => {
+    draft[key] = value;
+    update();
+  };
+  const body = h("div", { class: "card-body" });
+  const draw = () => {
+    body.replaceChildren(
+      ...PRICES.map(([key, title, suffix, hint]) => row(title, hint, number(draft[key], set(key), { max: 1000000, step: 0.01, label: `${title}的价格`, suffix }))),
+      row("保存文件按什么算", null, select([{ value: "0", label: "文件大小" }, { value: "1", label: "压缩去重后的大小" }], draft.cua_store_physical ? "1" : "0", (value) => set("cua_store_physical")(value === "1"), { label: "保存文件按什么算", width: 190 })),
+    );
+    update();
+  };
+  const submit = button("保存", {
+    kind: "primary",
+    onclick: async () => {
+      if (Object.values(draft).includes(null)) return toast("有价格没有填写或超出范围，请检查标红的输入框", "error");
+      await attempt(submit, async () => {
+        settings = await save(draft);
+        toast("已保存");
+        reset();
+        draw();
+      });
+      return update();
+    },
+  });
+  const cancel = button("撤销", {
+    onclick: () => {
+      reset();
+      draw();
+    },
+  });
+  foot.append(h("span", { class: "spacer" }), cancel, submit);
+  watch(() => (dirty() ? "沙盒价格" : ""));
+  reset();
+  draw();
+  root.replaceChildren(
+    ...[
+      !settings.cua_enabled && h("div", { class: "notice" }, "沙盒管理没有开启，这里的价格要在「全局设置 → 沙盒」里开启后才生效"),
+      h(
+        "section",
+        { class: "card" },
+        h("header", { class: "card-head" }, h("div", {}, h("h3", {}, "沙盒价格"), h("p", {}, "从会话的余额里扣，会乘以会话的倍率；填 0 不收这一项。收费方式为「按天」的会话已经包含沙盒，有效期内不另外收"))),
+        body,
+        foot,
+      ),
+    ].filter(Boolean),
+  );
 }
 
 /** 名称里可能有空格，所以一行一个，不用标签输入。 */
@@ -585,7 +642,7 @@ function overviewCard(ctx) {
     const versions = Object.entries(info.versions).map(([name, value]) => `${name} ${value}`).join("，");
     top.replaceChildren(
       ...[
-        info.problem && h("div", { class: "notice" }, info.problem),
+        ...[info.problem, ...info.notes].filter(Boolean).map((x) => h("div", { class: "notice" }, x)),
         h("div", { class: "stat-tiles" }, tile("运行中", info.running, info.paused ? `另有 ${info.paused} 个停止` : "个"), tile("有文件的会话", info.spaces, "个"), tile("文件大小", sizeText(info.logical), `${info.files} 个`), tile("本月收费", info.spent)),
         h("p", { class: "muted sandbox-facts" }, [`最近 7 天：创建 ${info.week.created} 次，回收 ${info.week.recycled} 次，出错 ${info.week.errors} 次`, versions].filter(Boolean).join("　")),
       ].filter(Boolean),

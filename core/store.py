@@ -70,14 +70,11 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "cua_budget_gib": 5.0,
     "cua_exclude": EXCLUDES,
     "cua_run_price": 0.0,
-    "cua_run_step": 1,
     "cua_create_price": 0.0,
     "cua_store_price": 0.0,
-    "cua_store_step": 1,
     "cua_store_physical": False,
     "cua_upload_price": 0.0,
     "cua_download_price": 0.0,
-    "cua_traffic_step": 1,
 }
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
@@ -111,13 +108,10 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "cua_memory_mb": (0, 1_048_576),
     "cua_budget_gib": (0.1, 100_000),
     "cua_run_price": (0, 1_000_000),
-    "cua_run_step": (1, 1440),
     "cua_create_price": (0, 1_000_000),
     "cua_store_price": (0, 1_000_000),
-    "cua_store_step": (1, 1024),
     "cua_upload_price": (0, 1_000_000),
     "cua_download_price": (0, 1_000_000),
-    "cua_traffic_step": (1, 1024),
 }
 
 

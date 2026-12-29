@@ -23,6 +23,8 @@ from conftest import GROUP, MEMBER, PACKAGE, SUPER, Harness
 from test_cua_storage import HostChannel
 
 adapter = importlib.import_module(f"{PACKAGE}.core.cua.adapter")
+drivers = importlib.import_module(f"{PACKAGE}.core.cua.drivers.base")
+cua_driver = importlib.import_module(f"{PACKAGE}.core.cua.drivers.cua")
 options = importlib.import_module(f"{PACKAGE}.core.cua.options")
 sandboxes = importlib.import_module(f"{PACKAGE}.core.cua.sandbox")
 service_module = importlib.import_module(f"{PACKAGE}.core.cua.service")
@@ -290,7 +292,7 @@ async def machine(tmp_path, monkeypatch):
     module.Image = SimpleNamespace(linux=lambda: "linux")
     monkeypatch.setitem(sys.modules, "cua", module)
     monkeypatch.setattr(
-        adapter, "version_of", lambda name: {"cua": (0, 31, 28)}.get(name, (0, 10, 2))
+        drivers, "version_of", lambda name: {"cua": (0, 31, 28)}.get(name, (0, 10, 2))
     )
 
     # AstrBot 的技能同步和这里无关，只留一条命令证明它照常执行
@@ -336,16 +338,11 @@ async def test_off_by_default_and_restored(lab):
     host.session_booter.clear()
     await lab.on()
     assert lab.cua.active and host.create_session_booter is not create
-    # 其他种类的沙盒仍然走官方的
-    other = host.create_session_booter(
-        {
-            "booter": "shipyard",
-            "shipyard_access_token": "x",
-            "shipyard_endpoint": "http://x",
-        },
-        UMO,
-    )
-    assert "Shipyard" in type(other).__name__
+    # 没有验证过的种类仍然走官方的
+    other = {"shipyard_access_token": "x", "shipyard_endpoint": "http://x"}
+    other = host.create_session_booter({"booter": "shipyard", **other}, UMO)
+    assert type(other).__name__ == "ShipyardBooter"
+    assert "没有验证过" in lab.cua.adapter.problems["shipyard"]
     await lab.use("write a.txt 1")
     assert isinstance(host.session_booter[UMO], official.CuaBooter)
     await lab.app.store.save_settings({"cua_enabled": False})
@@ -374,7 +371,7 @@ async def test_wrapped_by_someone_else(lab, monkeypatch):
 @pytest.mark.parametrize(
     ("change", "expected"),
     [
-        (lambda m: m.setattr(adapter, "version_of", lambda n: (9, 9)), "没有验证过"),
+        (lambda m: m.setattr(drivers, "version_of", lambda n: (9, 9)), "没有验证过"),
         (
             lambda m: m.setattr(adapter, "_astrbot_version", lambda: "5.0.0"),
             "AstrBot 5",
@@ -384,7 +381,7 @@ async def test_wrapped_by_someone_else(lab, monkeypatch):
             lambda m: m.setattr(host, "create_session_booter", lambda a, b: 1),
             "参数不同",
         ),
-        (lambda m: m.delattr(official.CuaBooter, "_build_image"), "CuaBooter 缺少"),
+        (lambda m: m.delattr(official.CuaBooter, "_build_image"), "缺少 _build"),
         (lambda m: m.delattr(sys.modules["cua"].Sandbox, "suspend"), "suspend"),
         (lambda m: m.setitem(sys.modules, "cua", None), "pip install cua"),
     ],
@@ -402,7 +399,7 @@ async def test_unknown_versions_are_refused(lab, monkeypatch, change, expected):
 def test_real_sdk_signature():
     """假的 SDK 要和适配器要求的参数一致，否则上面的测试没有意义。"""
     sdk = make_sdk(None)
-    for name, params in adapter.SDK_METHODS.items():
+    for name, params in cua_driver.SDK_METHODS.items():
         assert set(params) <= set(inspect.signature(getattr(sdk, name)).parameters)
 
 
@@ -679,7 +676,8 @@ async def test_official_sandbox_in_use_is_taken_over(lab, machine):
     assert UMO in lab.cua.live
     tree = machine.box().tree()
     assert (tree["old.txt"], tree["same.txt"]) == ("旧".encode(), "新".encode())
-    assert host.session_booter[UMO] is not booter
+    # 对象还是原来那个，AstrBot 正在用的不受影响
+    assert host.session_booter[UMO] is booter and hasattr(booter, "service")
 
 
 async def test_delete_failure_is_retried(lab, machine):
@@ -940,19 +938,20 @@ async def test_run_and_create_prices(lab, machine):
     assert today == [0, 0, 900_000]
 
 
-async def test_hourly_step_and_free_accounts(lab):
-    await lab.on(cua_run_price=6, cua_run_step=60)
+async def test_free_accounts_are_not_charged_later(lab):
+    await lab.on(cua_run_price=6)
     await lab.use()
     lab.cua.live[UMO].ticked -= 30
     await lab.tick()
     # 免费的会话只记用量；之后开启收费不会补收
-    assert (await lab.app.ledger.spent("umo", UMO, "2000-01-01"))["run"] == [3600, 0]
+    assert (await lab.app.ledger.spent("umo", UMO, "2000-01-01"))["run"] == [60, 0]
     await lab.rich()
-    lab.cua.live[UMO].ticked -= 30
+    lab.cua.live[UMO].ticked -= 20
     await lab.tick()
     assert lab.balance() == 100 * MONEY
     lab.cua.live[UMO].item.seconds = 3601
     await lab.tick()
+    # 之前的 1 分钟不收，后面的 60 分钟按 1 小时收
     assert lab.balance() == 94 * MONEY
 
 
@@ -1005,7 +1004,7 @@ async def test_settling_twice_charges_once(lab):
     await lab.on(cua_run_price=60, cua_create_price=1)
     await lab.rich()
     await lab.use()
-    lab.cua.live[UMO].ticked -= 60
+    lab.cua.live[UMO].ticked -= 50
     await lab.tick()
     paid = lab.balance()
     for _ in range(3):
@@ -1180,8 +1179,8 @@ async def test_forget_group(lab, machine):
 
 async def test_wrong_runtime_is_explained(lab):
     await lab.on()
-    lab.settings["provider_settings"]["sandbox"]["booter"] = "shipyard_neo"
-    with pytest.raises(CuaError, match="不是 CUA"):
+    lab.settings["provider_settings"]["sandbox"]["booter"] = "boxlite"
+    with pytest.raises(CuaError, match="boxlite，沙盒管理不支持"):
         await lab.cua.act(UMO, "start")
     lab.settings["provider_settings"]["computer_use_runtime"] = "none"
     with pytest.raises(CuaError, match="没有使用沙盒"):

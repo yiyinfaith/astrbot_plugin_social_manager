@@ -1,11 +1,11 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.10-2";
-import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-2";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-2";
-import { imageBox } from "./images.js?v=1.0.10-2";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-2";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-2";
+import { editWallet, expiryText } from "./billing.js?v=1.0.10-3";
+import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-3";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-3";
+import { imageBox } from "./images.js?v=1.0.10-3";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-3";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-3";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -291,8 +291,8 @@ export class Editor {
 
   supported(name) {
     if (name === "curfew" && !this.isGroup) return false;
-    // 没有启用沙盒管理时不显示
-    if (["sandbox", "cua", "chat_cua"].includes(name) && !this.meta.settings.cua_enabled) return false;
+    // 没有启用沙盒管理时没有状态可看，设置显示成灰色
+    if (name === "sandbox" && !this.meta.settings.cua_enabled) return false;
     if (["wallet", "chat_speech", "sandbox"].includes(name) && !this.isSingle) return false;
     if (["speech", "reports"].includes(name) && !this.isGroup) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
@@ -370,7 +370,9 @@ export class Editor {
       };
       const shown = following ? this.detail.sections[name].default : draft.config;
       const body = h("div", { class: "card-body" }, this.body(name, shown, update, draw));
-      if (following) body.inert = true;
+      const off = ["cua", "chat_cua"].includes(name) && !this.meta.settings.cua_enabled;
+      if (following || off) body.inert = true;
+      el.classList.toggle("off", off);
       el.classList.toggle("following", following);
       el.replaceChildren(
         h(
@@ -380,7 +382,7 @@ export class Editor {
           inherits &&
             h(
               "div",
-              { class: "segmented", role: "group", "aria-label": `${title}的配置来源` },
+              { class: "segmented", role: "group", "aria-label": `${title}的配置来源`, inert: off },
               [
                 [false, "跟随默认"],
                 [true, "单独设置"],
@@ -404,8 +406,9 @@ export class Editor {
               ),
             ),
         ),
+        off ? h("div", { class: "notice" }, "沙盒管理没有开启，在「全局设置 → 沙盒」里开启后才能修改") : "",
         body,
-        PLAIN.includes(name) ? "" : footer,
+        PLAIN.includes(name) || off ? "" : footer,
       );
       footer.append(...this.footer(name, draft, draw).filter(Boolean));
       update();

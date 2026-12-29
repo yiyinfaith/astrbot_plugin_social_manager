@@ -363,6 +363,8 @@ class CuaApi:
         return {
             "active": cua.active,
             "problem": self._problem(),
+            # 配置里用到、但版本不支持的几种沙盒
+            "notes": list(cua.adapter.problems.values()) if cua.active else [],
             "versions": cua.adapter.versions,
             "running": states.count("running"),
             "paused": states.count("paused"),

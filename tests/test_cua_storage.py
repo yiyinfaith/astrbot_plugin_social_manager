@@ -21,6 +21,7 @@ from conftest import PACKAGE
 
 blobs = importlib.import_module(f"{PACKAGE}.core.cua.blobs")
 database = importlib.import_module(f"{PACKAGE}.core.cua.database")
+guests = importlib.import_module(f"{PACKAGE}.core.cua.guest")
 options = importlib.import_module(f"{PACKAGE}.core.cua.options")
 persistence = importlib.import_module(f"{PACKAGE}.core.cua.persistence")
 s3 = importlib.import_module(f"{PACKAGE}.core.cua.storage.s3")
@@ -32,7 +33,7 @@ GIB, CHUNK = options.GIB, options.CHUNK
 CuaError = options.CuaError
 
 
-class HostChannel:
+class HostChannel(guests.Channel):
     """把本机的一个目录当成沙盒，用本机的 Python 跑沙盒里的小工具。"""
 
     def __init__(self, root: Path) -> None:

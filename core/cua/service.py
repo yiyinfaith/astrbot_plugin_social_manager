@@ -6,35 +6,39 @@
 from __future__ import annotations
 
 import asyncio
-import shlex
 import shutil
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 
-from .adapter import Adapter
+from .adapter import DEFAULT_KIND, Adapter
 from .billing import CuaBilling
 from .blobs import BlobStore
 from .database import Database, Sandbox, Workspace
+from .drivers import DRIVERS, Driver
+from .drivers.base import brief
 from .options import (
     CREATING,
     FIXED_EXCLUDES,
     GIB,
     PAUSED,
+    REMOVING,
     RUNNING,
     TOOLS,
     CuaDenied,
     CuaError,
+    Elsewhere,
+    Gone,
     size_text,
 )
 from .permissions import Permissions
 from .persistence import Persistence, clean_path
-from .sandbox import Owned, managed, new_name
+from .sandbox import adopt, new_name, release
 from .vault import Vault
 
 if TYPE_CHECKING:
@@ -76,6 +80,12 @@ class Live:
     closing: bool = False
     # 有超出容量的文件也继续回收
     force: bool = False
+    # 重新接上时用
+    joining: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    @property
+    def driver(self) -> Driver:
+        return self.booter.driver
 
 
 class CuaService:
@@ -144,12 +154,15 @@ class CuaService:
         if not self.settings["cua_enabled"]:
             self.problem, self._check_at = "", 0
             return
-        if self.active or time.monotonic() < self._check_at:
+        if time.monotonic() < self._check_at:
             return
         self._check_at = time.monotonic() + CHECK_SECONDS
+        # 第一次导入 SDK 要一两秒，不占着事件循环
+        if self.active:
+            await asyncio.to_thread(self.adapter.recheck, self._kinds())
+            return
         try:
-            # 第一次导入 CUA SDK 要一两秒，不占着事件循环
-            await asyncio.to_thread(self.adapter.check)
+            await asyncio.to_thread(self.adapter.check, self._kinds())
         except CuaError as exc:
             if self.problem != str(exc):
                 logger.warning("[社交] 沙盒管理没有启用：%s", exc)
@@ -158,6 +171,25 @@ class CuaService:
         self.problem = ""
         self.adapter.install(self._make)
         logger.info("[社交] 沙盒管理已启用：%s", self.adapter.versions)
+
+    def _kinds(self) -> list[str]:
+        """AstrBot 的各份配置里用到的沙盒，加上还有记录的。"""
+        context = self.app.context
+        try:
+            configs = list(context.astrbot_config_mgr.confs.values())
+        except AttributeError:
+            configs = [context.get_config()]
+        found = [kind for x in configs if (kind := self._kind(x))]
+        found += [x.kind for x in self.db.sandboxes.values()]
+        return list(dict.fromkeys(found))
+
+    @staticmethod
+    def _kind(config: dict[str, Any]) -> str:
+        """这份 AstrBot 配置用哪种沙盒；没有使用沙盒时为空。"""
+        settings = config.get("provider_settings") or {}
+        if settings.get("computer_use_runtime") != "sandbox":
+            return ""
+        return str((settings.get("sandbox") or {}).get("booter") or DEFAULT_KIND)
 
     def poke(self) -> None:
         """设置改过了，后台马上看一遍，不用等到下一次。"""
@@ -209,43 +241,34 @@ class CuaService:
         self.live.clear()
 
     def _hand_back(self, live: Live) -> None:
-        booters, umo, mine = self.adapter.booters(), live.item.umo, live.booter
-        if booters.get(umo) is not mine:
-            return
-        plain = self.adapter.cua.CuaBooter(
-            image=mine.image,
-            os_type=mine.os_type,
-            ttl=mine.ttl,
-            telemetry_enabled=mine.telemetry_enabled,
-            local=mine.local,
-            api_key=mine.api_key,
-        )
-        plain._runtime = mine._runtime
-        # 重新启用时靠它认出来
-        plain.social_name = live.item.name
-        booters[umo] = plain
-        timeout = self.adapter.host._get_cua_idle_timeout(self._config(umo))
-        timeout = timeout or self.settings["cua_idle_minutes"] * 60
-        self.adapter.host._schedule_cua_idle_cleanup(umo, timeout)
+        booters, umo, booter = self.adapter.booters(), live.item.umo, live.booter
+        kind = live.driver.kind
+        release(booter)
+        if booters.get(umo) is booter and kind == "cua":
+            timeout = self.adapter.host._get_cua_idle_timeout(self._config(umo))
+            timeout = timeout or self.settings["cua_idle_minutes"] * 60
+            self.adapter.host._schedule_cua_idle_cleanup(umo, timeout)
 
     # ---------- 创建 ----------
 
     def _config(self, umo: str) -> dict[str, Any]:
         return self.app.context.get_config(umo=umo) or {}
 
-    def _make(self, sandbox_cfg: dict[str, Any], umo: str) -> Any:
-        cua = self.adapter.cua
-        options = cua.build_cua_booter_kwargs(sandbox_cfg)
-        return managed(cua.CuaBooter)(self, umo, **options)
+    def _sandbox_cfg(self, umo: str) -> dict[str, Any]:
+        settings = self._config(umo).get("provider_settings") or {}
+        return settings.get("sandbox") or {}
 
-    def create_options(self, booter: Any) -> dict[str, Any]:
-        """创建沙盒时额外传给 CUA 的参数。"""
-        settings, options = self.settings, {"name": booter.sandbox_name}
-        if settings["cua_cpu"]:
-            options["cpu"] = settings["cua_cpu"]
-        if settings["cua_memory_mb"]:
-            options["memory_mb"] = settings["cua_memory_mb"]
-        return options
+    def _make(self, kind: str, sandbox_cfg: dict[str, Any], umo: str) -> Any:
+        driver = self.adapter.driver(kind)
+        return adopt(self, driver, self.adapter.create(kind, sandbox_cfg, umo), umo)
+
+    def official(self, kind: str, umo: str) -> Any:
+        """按现在的配置新建一个官方的沙盒对象。"""
+        return self.adapter.create(kind, self._sandbox_cfg(umo), umo)
+
+    def _booter_for(self, item: Sandbox) -> Any:
+        """给有记录、还没有接上的沙盒用。"""
+        return self._make(item.kind, self._sandbox_cfg(item.umo), item.umo)
 
     def _check(self, umo: str) -> bool:
         event = self.app.billing.current_event()
@@ -265,32 +288,46 @@ class CuaService:
         if not self.active:
             raise CuaError(RESTARTING)
         admin = self._check(umo)
-        if (booter.os_type or "linux").lower() != "linux":
-            raise CuaError("沙盒管理只支持 Linux 沙盒，请修改 CUA 的系统类型")
+        booter.driver.usable(booter)
         self.booting.add(umo)
         try:
             if item := self.db.sandboxes.get(umo):
-                if await self._attach(booter, item):
+                if item.kind != booter.driver.kind:
+                    await self._retire(item)
+                elif await self._attach(booter, item):
                     self._register(booter, item, admin)
                     return
             await self._create(booter, session_id, admin)
         finally:
             self.booting.discard(umo)
 
+    async def _retire(self, item: Sandbox) -> None:
+        """配置换成了另一种沙盒：保存上次的，然后删掉。"""
+        try:
+            booter = self._booter_for(item)
+        except CuaError as exc:
+            await self._unreachable(item, exc)
+            return
+        if await self._attach(booter, item):
+            self._register(booter, item, False)
+            await self.shutdown(booter)
+
     async def _create(self, booter: Any, session_id: str, admin: bool) -> None:
-        umo, now = booter.umo, int(time.time())
+        umo, now, driver = booter.umo, int(time.time()), booter.driver
         space = self.workspace(umo)
-        booter.sandbox_name = new_name()
-        item = Sandbox(booter.sandbox_name, umo, CREATING, now, active_at=now)
+        item = Sandbox(new_name(), umo, CREATING, now, active_at=now, kind=driver.kind)
         # 先记下名字：创建到一半退出时，重启后能找到并删掉
         await self.db.save_sandbox(item)
         lenient = umo in self.lenient
         self.lenient.discard(umo)
         try:
-            await booter.boot_official(session_id)
-            self._own(booter)
+            item.fresh = await driver.create(booter, item, session_id)
+            await self.db.save_sandbox(item)
             await self._wait_ready(booter)
-            lost = await self.store.restore(space, booter.channel, skip_broken=lenient)
+            # 里面本来就有文件时，以里面的为准，只补上没有的
+            lost = await self.store.restore(
+                space, booter.channel, keep=not item.fresh, skip_broken=lenient
+            )
         except Exception as exc:
             if isinstance(exc, CuaError):
                 text = f"沙盒创建失败：{exc}"
@@ -305,8 +342,9 @@ class CuaService:
         await self.db.save_sandbox(item)
         await self.db.save_workspace(space)
         live = self._register(booter, item, admin)
-        # 刚恢复完，和保存的一致
-        live.saved_at, live.dirty = time.time(), False
+        if item.fresh:
+            # 刚恢复完，和保存的一致
+            live.saved_at, live.dirty = time.time(), False
         await self.billing.created(item)
         text = "创建了沙盒"
         if space.files:
@@ -317,13 +355,6 @@ class CuaService:
             await self._event(
                 "restore", f"跳过 {len(lost)} 个损坏的文件：{shown}", space, "error"
             )
-
-    def _own(self, booter: Any) -> None:
-        """沙盒从此只由插件删除。"""
-        runtime = booter._runtime
-        if not isinstance(runtime.sandbox_cm, Owned):
-            name = booter.sandbox_name
-            runtime.sandbox_cm = Owned(self, name, runtime.sandbox)
 
     async def _wait_ready(self, booter: Any) -> None:
         end = time.monotonic() + READY_SECONDS
@@ -340,46 +371,65 @@ class CuaService:
 
     async def _attach(self, booter: Any, item: Sandbox) -> bool:
         """接上以前创建的沙盒；已经没了时返回 False，连不上时抛出异常。"""
-        try:
-            status = await self.adapter.status(item.name)
-        except Exception as exc:
-            raise CuaError(f"查不到沙盒的状态：{exc}") from exc
-        if status and not item.ready:
-            # 没创建完，里面没有用户的内容
-            await self.adapter.delete(item.name)
-            status = ""
-        if not status:
-            await self._lost(item)
+        driver = booter.driver
+        if not item.ready:
+            # 没创建完或正在删，里面没有用户的内容
+            try:
+                await self._discard(booter, item)
+            except Elsewhere as exc:
+                await self._forsake(item, exc)
+            except Exception as exc:
+                raise CuaError(f"上次没有创建完的沙盒删不掉：{brief(exc)}") from exc
             return False
         try:
-            if status == "running" and item.state != PAUSED:
-                sandbox = await self.adapter.connect(item.name)
-            else:
-                sandbox = await self.adapter.resume(item.name)
-            owned = Owned(self, item.name, sandbox)
-            booter._runtime = self.adapter.runtime(sandbox, owned, booter.os_type)
+            await driver.attach(booter, item)
             await self._wait_ready(booter)
+        except Gone:
+            await self._lost(booter, item)
+            return False
         except Exception as exc:
-            booter._runtime = None
-            if self.adapter.missing(exc, item.name):
-                await self._lost(item)
-                return False
-            raise CuaError(
-                "上次的沙盒暂时连不上，里面可能有没保存的文件，已经保留；"
-                "机器人管理员可以在插件页面里「重建」，从上次保存的文件重新开始"
-            ) from exc
-        booter.sandbox_name = item.name
+            await self._close(booter)
+            await self._unreachable(item, exc)
+            return False
         if item.state != RUNNING:
             item.state = RUNNING
             await self.db.save_sandbox(item)
         return True
 
-    async def _lost(self, item: Sandbox) -> None:
+    async def _unreachable(self, item: Sandbox, exc: Exception) -> None:
+        """接不上上次的沙盒；换了服务、并且文件都保存过的不用管它，其他的抛出异常。"""
+        space = self.workspace(item.umo)
+        saved = space.saved_at > item.active_at and not space.over
+        away = isinstance(exc, Elsewhere) or item.kind not in self.adapter.drivers
+        if away and (saved or not item.ready):
+            await self._forsake(item, exc)
+            return
+        raise CuaError(
+            f"上次的沙盒暂时连不上（{brief(exc)}），里面可能有没保存的文件，已经保留；"
+            "机器人管理员可以在插件页面里「重建」，从上次保存的文件重新开始"
+        ) from exc
+
+    async def _discard(self, booter: Any, item: Sandbox) -> None:
+        """删掉里面没有用户内容的沙盒；本来就有内容的只是断开。"""
+        if item.fresh or item.state == REMOVING:
+            await booter.driver.delete(booter, item)
+        await self._close(booter)
+        await self.db.drop_sandbox(item)
+        await self._forget_unsaved(item.umo)
+
+    @staticmethod
+    async def _close(booter: Any) -> None:
+        try:
+            await booter.driver.close(booter)
+        except Exception as exc:
+            logger.debug("[社交] 断开沙盒失败：%s", exc)
+
+    async def _lost(self, booter: Any, item: Sandbox) -> None:
         """沙盒已经不在了（被手动删除、服务器重装等）。"""
         space = self.workspace(item.umo)
         try:
-            # 清掉 SDK 里留下的记录
-            await self.adapter.delete(item.name)
+            # 清掉留下的记录
+            await booter.driver.delete(booter, item)
         except Exception as exc:
             logger.debug("[社交] 清理沙盒 %s 的记录失败：%s", item.name, exc)
         await self.db.drop_sandbox(item)
@@ -412,21 +462,40 @@ class CuaService:
                 return False
         for delay in PROBES:
             await asyncio.sleep(delay)
-            if await booter.probe():
+            if await self._alive(booter):
                 return True
-        status = await self.adapter.status(live.item.name)
+        status = await self._status(live)
         if not status:
             live.discard = True
-            await self._lost(live.item)
+            await self._lost(booter, live.item)
             return False
-        if status not in ("running", "unknown"):
-            # 容器在插件之外停了（Docker 重启等），内容还在
+        if status not in ("running", "unknown") or (
+            live.driver.served and not live.inflight
+        ):
+            # 在插件之外停了（Docker 重启、服务端到期等），内容还在；密钥改过的也要重新接
             return await self._resume(live)
         # 返回 False 会让宿主马上换一个新的，没保存的内容就没了
         raise CuaError(
             "沙盒没有响应，里面可能有没保存的文件，已经保留；"
             "请稍后重试，或由机器人管理员在插件页面里「重建」"
         )
+
+    @staticmethod
+    async def _alive(booter: Any) -> bool:
+        try:
+            return bool(await booter.probe())
+        except Exception as exc:
+            logger.debug("[社交] 沙盒没有响应：%s", exc)
+            return False
+
+    @staticmethod
+    async def _status(live: Live) -> str:
+        """查不到时返回 unknown；只有确定不在了才为空。"""
+        try:
+            return await live.driver.status(live.booter, live.item)
+        except Exception as exc:
+            logger.debug("[社交] 查不到沙盒的状态：%s", exc)
+            return "unknown"
 
     @asynccontextmanager
     async def operation(self, booter: Any, writes: bool = False) -> AsyncIterator[None]:
@@ -466,24 +535,22 @@ class CuaService:
         await self.billing.traffic(umo, uploaded, downloaded)
 
     async def _resume(self, live: Live) -> bool:
-        """恢复运行；沙盒已经不在了时返回 False。"""
-        item, old = live.item, live.booter._runtime
-        try:
-            sandbox = await self.adapter.resume(item.name)
-            live.booter._runtime = self.adapter.runtime(
-                sandbox, Owned(self, item.name, sandbox), live.booter.os_type
-            )
-            if old is not None:
-                await self.adapter.disconnect(old.sandbox)
-            await self._wait_ready(live.booter)
-        except Exception as exc:
-            if self.adapter.missing(exc, item.name):
+        """恢复运行或重新接上；沙盒已经不在了时返回 False。"""
+        item, booter = live.item, live.booter
+        async with live.joining:
+            if item.state == RUNNING and await self._alive(booter):
+                return True
+            try:
+                await live.driver.attach(booter, item)
+                await self._wait_ready(booter)
+            except Gone:
                 live.discard = True
-                await self._lost(item)
+                await self._lost(booter, item)
                 return False
-            raise CuaError(f"沙盒恢复运行失败：{str(exc)[:200]}") from exc
-        item.state, live.ticked = RUNNING, time.time()
-        await self.db.save_sandbox(item)
+            except Exception as exc:
+                raise CuaError(f"沙盒恢复运行失败：{brief(exc)}") from exc
+            item.state, live.ticked = RUNNING, time.time()
+            await self.db.save_sandbox(item)
         await self._event("start", "沙盒恢复运行", self.workspace(item.umo))
         return True
 
@@ -496,6 +563,10 @@ class CuaService:
         touched = item.active_at
         exclude = [*FIXED_EXCLUDES, *self.settings["cua_exclude"]]
         try:
+            if live.driver.served and not live.inflight:
+                # 服务端可能已经把它停了
+                if await self._status(live) == "stopped":
+                    await self._resume(live)
             result = await self.store.save(
                 space, live.booter.channel, exclude, rules.quota, final
             )
@@ -535,7 +606,7 @@ class CuaService:
         """保存失败时看看沙盒是不是已经不在了；查不到时当作还在。"""
         umo, booters = live.item.umo, self.adapter.booters()
         try:
-            if await self.adapter.status(live.item.name):
+            if await live.driver.status(live.booter, live.item):
                 return False
         except Exception:
             return False
@@ -544,7 +615,8 @@ class CuaService:
             del self.live[umo]
         if booters.get(umo) is live.booter:
             booters.pop(umo, None)
-        await self._lost(live.item)
+        if self.db.sandboxes.get(umo) is live.item:
+            await self._lost(live.booter, live.item)
         return True
 
     # ---------- 回收 ----------
@@ -568,29 +640,22 @@ class CuaService:
         await self._destroy(live)
 
     async def _abandon(self, booter: Any) -> None:
-        """没有创建完的沙盒，里面没有用户的内容。"""
+        """没有创建完的沙盒。"""
         item = self.db.sandboxes.get(booter.umo)
-        if not booter.sandbox_name or not item or item.name != booter.sandbox_name:
+        if not self.opened or not item or item.ready:
             return
-        if item.ready:
-            return
-        await booter.shutdown_official()
-        await self.adapter.delete(item.name)
-        if self.opened:
-            await self.db.drop_sandbox(item)
+        if item.kind == booter.driver.kind and booter.umo not in self.live:
+            await self._discard(booter, item)
 
     async def _destroy(self, live: Live) -> None:
         item, umo = live.item, live.item.umo
         await self._account_time(live, time.time())
         # 从这里开始里面的内容不再需要；删到一半失败时由后台继续删
-        item.ready, item.state = False, CREATING
+        item.ready, item.state = False, REMOVING
         await self.db.save_sandbox(item)
         if self.live.get(umo) is live:
             del self.live[umo]
-        await live.booter.shutdown_official()
-        await self.adapter.delete(item.name)
-        await self.db.drop_sandbox(item)
-        await self._forget_unsaved(umo)
+        await self._discard(live.booter, item)
 
     async def _forget_unsaved(self, umo: str) -> None:
         """沙盒没了，里面没保存的文件也就没了，不再算超出容量。"""
@@ -632,16 +697,36 @@ class CuaService:
     async def _drop_unattached(self, umo: str) -> None:
         """删掉有记录但没有接上的沙盒。"""
         async with self.adapter.lock(umo):
-            item = self.db.sandboxes.get(umo)
-            if item and umo not in self.live:
-                await self.adapter.delete(item.name)
-                await self.db.drop_sandbox(item)
-                await self._forget_unsaved(umo)
+            await self._drop_item(umo)
+
+    async def _drop_item(self, umo: str) -> None:
+        item = self.db.sandboxes.get(umo)
+        if not item or umo in self.live:
+            return
+        try:
+            booter = self._booter_for(item)
+        except CuaError as exc:
+            await self._forsake(item, exc)
+            return
+        # 从这里开始里面的内容不再需要；删到一半失败时由后台继续删
+        item.ready, item.state = False, REMOVING
+        await self.db.save_sandbox(item)
+        try:
+            await self._discard(booter, item)
+        except Elsewhere as exc:
+            await self._forsake(item, exc)
+
+    async def _forsake(self, item: Sandbox, exc: Exception) -> None:
+        """按现在的配置碰不到这个沙盒，只能不再管它。"""
+        await self.db.drop_sandbox(item)
+        await self._forget_unsaved(item.umo)
+        text = f"上次的沙盒没有删掉，不再管理：{exc}"
+        await self._event("recycle", text, self.workspace(item.umo), "warning")
 
     async def _pause(self, live: Live) -> None:
         await self._save(live)
         await self._account_time(live, time.time())
-        await self.adapter.suspend(live.item.name)
+        await live.driver.suspend(live.booter, live.item)
         live.item.state = PAUSED
         await self.db.save_sandbox(live.item)
         await self._event("stop", "停止了沙盒", self.workspace(live.item.umo))
@@ -652,19 +737,25 @@ class CuaService:
         space, item = self.db.workspaces.get(umo), self.db.sandboxes.get(umo)
         result: dict[str, Any] = {}
         if item:
-            result["sandbox_id"] = item.name
+            result["sandbox_id"] = item.ref or item.name
         if space and space.files:
             size = size_text(space.logical)
             result["workspace_id"] = f"{space.files} 个文件，{size}"
         return result
 
-    async def reset_workspace(self, umo: str) -> str | None:
+    async def reset_workspace(self, booter: Any, umo: str) -> str | None:
         """「/sandbox reset」：删除已保存的文件；随后宿主会关掉沙盒。"""
+        left = None
         if live := self.live.get(umo):
             live.discard = True
+        elif umo in self.db.sandboxes:
+            # 宿主已经拿着这个会话的锁
+            await self._drop_item(umo)
+        else:
+            left = await booter.driver.reset(booter, umo)
         space = self.db.workspaces.get(umo)
         if space is None or not space.files:
-            return None
+            return left
         text = self.workspace_status(umo)["workspace_id"]
         await self.store.clear(space)
         await self._event("clear", f"用指令清空了工作区：{text}", space, "warning")
@@ -696,6 +787,10 @@ class CuaService:
             self._settled = True
         now = time.time()
         await self._adopt(now)
+        running = [x for x in self.live.values() if x.item.state == RUNNING]
+        await asyncio.gather(
+            *(x.driver.keep(x.booter) for x in running), return_exceptions=True
+        )
         for live in list(self.live.values()):
             await self._account_time(live, now)
             umo = live.item.umo
@@ -715,18 +810,34 @@ class CuaService:
             return
         self._sweep_at = time.monotonic() + CHECK_SECONDS
         try:
-            await asyncio.to_thread(self.adapter.check)
+            await asyncio.to_thread(self.adapter.check, self._kinds())
         except CuaError:
             return
         for umo, item in list(self.db.sandboxes.items()):
             if umo in self.adapter.booters():
                 continue
-            space = self.workspace(umo)
-            if item.ready and space.error and await self.adapter.status(item.name):
-                # 停用时没能保存，等重新启用后处理
-                continue
-            await self.adapter.delete(item.name)
-            await self.db.drop_sandbox(item)
+            try:
+                await self._sweep_one(item)
+            except Exception as exc:
+                logger.warning("[社交] 清理沙盒 %s 失败：%s", item.name, brief(exc))
+
+    async def _sweep_one(self, item: Sandbox) -> None:
+        booter = self._booter_for(item)
+        driver = booter.driver
+        try:
+            if item.ready:
+                error = self.workspace(item.umo).error
+                if error and await driver.status(booter, item):
+                    # 停用时没能保存，等重新启用后处理
+                    return
+                if driver.served:
+                    # 文件还在服务端，AstrBot 自己会接着用
+                    await self.db.drop_sandbox(item)
+                    return
+                item.ready, item.state = False, REMOVING
+            await self._discard(booter, item)
+        finally:
+            await self._close(booter)
 
     def _spawn(self, key: str, job: Any) -> None:
         async def run() -> None:
@@ -799,7 +910,9 @@ class CuaService:
         for umo, booter in list(self.adapter.booters().items()):
             if umo in self.live or umo in self.jobs or umo in self.booting:
                 continue
-            if self.adapter.is_cua(booter) and getattr(booter, "_runtime", None):
+            if getattr(booter, "service", None) is not self and self.adapter.owner(
+                booter
+            ):
                 self._spawn(umo, self._take_over(umo))
         for umo, item in list(self.db.sandboxes.items()):
             if umo in self.live or umo in self.jobs or umo in self.booting:
@@ -811,53 +924,70 @@ class CuaService:
             self._spawn(umo, self._reconnect(item))
 
     async def _take_over(self, umo: str) -> None:
+        """接管官方正在用的沙盒，不中断它。"""
         async with self.adapter.lock(umo):
-            old = self.adapter.booters().get(umo)
-            if old is None or umo in self.live or not self.adapter.is_cua(old):
+            booter = self.adapter.booters().get(umo)
+            driver = self.adapter.owner(booter)
+            if umo in self.live or driver is None or not driver.ref_of(booter):
                 return
-            if old._runtime is None or (old.os_type or "linux").lower() != "linux":
+            try:
+                driver.usable(booter)
+            except CuaError:
                 return
-            name = str(getattr(old._runtime.sandbox, "name", "") or "")
-            item, space = self.db.sandboxes.get(umo), self.workspace(umo)
-            if not name:
-                return
-            booter = self._make(
-                self._config(umo).get("provider_settings", {}).get("sandbox", {}), umo
-            )
-            booter._runtime, booter.sandbox_name = old._runtime, name
-            self._own(booter)
-            if item is None or item.name != name:
-                if item:
-                    await self.adapter.delete(item.name)
-                    await self.db.drop_sandbox(item)
-                # 启用之前就在用的：把以前保存的文件补进去，已有的不覆盖
-                await self.store.restore(space, booter.channel, keep=True)
-                now = int(time.time())
-                item = Sandbox(name, umo, RUNNING, now, ready=True, active_at=now)
-                await self.db.save_sandbox(item)
-                await self.db.save_workspace(space)
-                await self._event("create", "接管了正在使用的沙盒", space)
+            item, ref = self.db.sandboxes.get(umo), driver.ref_of(booter)
+            adopt(self, driver, booter, umo)
+            try:
+                known = item and item.ready and item.kind == driver.kind
+                if known and ref == (item.ref or item.name):
+                    driver.claim(booter, item)
+                else:
+                    item = await self._claim(booter, item)
+            except BaseException:
+                release(booter)
+                raise
             self.adapter.host._clear_cua_idle_state(umo)
             self._register(booter, item, False)
-            self.adapter.booters()[umo] = booter
+
+    async def _claim(self, booter: Any, old: Sandbox | None) -> Sandbox:
+        umo, now = booter.umo, int(time.time())
+        space = self.workspace(umo)
+        if old:
+            await self._retire_quietly(old)
+        await booter.channel.prepare()
+        # 启用之前就在用的：把以前保存的文件补进去，已有的不覆盖
+        await self.store.restore(space, booter.channel, keep=True)
+        item = Sandbox(new_name(), umo, RUNNING, now, ready=True, active_at=now)
+        item.kind, item.fresh = booter.driver.kind, False
+        booter.driver.claim(booter, item)
+        await self.db.save_sandbox(item)
+        await self.db.save_workspace(space)
+        await self._event("create", "接管了正在使用的沙盒", space)
+        return item
+
+    async def _retire_quietly(self, item: Sandbox) -> None:
+        """停用期间 AstrBot 另外创建了沙盒：保存以前的那个再删，做不到时留着不管。"""
+        try:
+            await self._retire(item)
+        except CuaError as exc:
+            await self._forsake(item, exc)
+        finally:
+            self.live.pop(item.umo, None)
 
     async def _reconnect(self, item: Sandbox) -> None:
         umo = item.umo
         async with self.adapter.lock(umo):
             if umo in self.live or self.db.sandboxes.get(umo) is not item:
                 return
-            sandbox_cfg = self._config(umo).get("provider_settings", {}).get("sandbox")
-            booter = self._make(sandbox_cfg or {}, umo)
-            if item.state == PAUSED and await self.adapter.status(item.name):
-                # 保持停止，用到时再恢复运行
-                live = self._register(booter, item, False)
-                live.dirty = False
-                booter.sandbox_name = item.name
-                self.adapter.booters()[umo] = booter
-                return
             try:
+                booter = self._booter_for(item)
+                if item.state == PAUSED and await booter.driver.status(booter, item):
+                    # 保持停止，用到时再恢复运行
+                    live = self._register(booter, item, False)
+                    live.dirty = False
+                    self.adapter.booters()[umo] = booter
+                    return
                 attached = await self._attach(booter, item)
-            except CuaError:
+            except Exception:
                 count = self._retries.get(umo, (0, 0))[1] + 1
                 wait = min(60 * 2**count, RETRY_MAX)
                 self._retries[umo] = (time.time() + wait, count)
@@ -938,13 +1068,13 @@ class CuaService:
             raise CuaError(self.problem or "沙盒管理没有开启，请先在全局设置里开启")
 
     def config_problem(self, umo: str) -> str:
-        """这个会话的 AstrBot 配置能不能用 CUA 沙盒，不能时说明原因。"""
-        config = self._config(umo).get("provider_settings", {})
-        if config.get("computer_use_runtime") != "sandbox":
+        """这个会话的 AstrBot 配置能不能用沙盒，不能时说明原因。"""
+        kind = self._kind(self._config(umo))
+        if not kind:
             return "这个会话的 AstrBot 配置没有使用沙盒，请先在 AstrBot 的配置里开启"
-        if config.get("sandbox", {}).get("booter") != "cua":
-            return "这个会话的 AstrBot 配置用的不是 CUA 沙盒"
-        return ""
+        if kind not in DRIVERS:
+            return f"这个会话的 AstrBot 配置用的是 {kind}，沙盒管理不支持"
+        return self.adapter.problems.get(kind, "")
 
     async def start_sandbox(self, umo: str) -> None:
         """按官方的流程创建或启动。"""
@@ -1058,11 +1188,7 @@ class CuaService:
                 if max(space.seen, space.logical) + size > rules.quota:
                     raise CuaError(f"放不下，容量是 {size_text(rules.quota)}")
                 channel = live.booter.channel
-                home = (await channel.run('printf %s "$HOME"', 15)).strip()
-                full = f"{home}/{path}"
-                folder = shlex.quote(full.rpartition("/")[0])
-                await channel.run(f"mkdir -p -- {folder}", 15)
-                await channel.put(source, full)
+                await channel.place(source, f"{await channel.home()}/{path}")
                 live.dirty = True
                 await self._save(live)
             space.active_at = int(time.time())

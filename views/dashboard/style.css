@@ -746,7 +746,9 @@ textarea.input {
   padding: 4px 12px 12px;
 }
 
-.following .card-body {
+.following .card-body,
+.off .card-body,
+.off .segmented {
   opacity: 0.5;
 }
 

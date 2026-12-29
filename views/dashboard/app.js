@@ -1,12 +1,12 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.10-2";
-import { broadcastView } from "./broadcast.js?v=1.0.10-2";
-import { sandboxSettings } from "./cua.js?v=1.0.10-2";
-import { Editor } from "./editor.js?v=1.0.10-2";
-import { LOGOS } from "./logos.js?v=1.0.10-2";
-import { statsSettings } from "./stats.js?v=1.0.10-2";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-2";
+import { renderBilling } from "./billing.js?v=1.0.10-3";
+import { broadcastView } from "./broadcast.js?v=1.0.10-3";
+import { sandboxSettings } from "./cua.js?v=1.0.10-3";
+import { Editor } from "./editor.js?v=1.0.10-3";
+import { LOGOS } from "./logos.js?v=1.0.10-3";
+import { statsSettings } from "./stats.js?v=1.0.10-3";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-3";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -16,7 +16,7 @@ const VIEWS = {
   chats: { label: "私聊管理", icon: "chat", desc: "每个私聊可以跟随平台默认，也可以单独设置" },
   bots: { label: "bot管理", icon: "bot", desc: "机器人自己的资料、每个人格对应的昵称和头像、QQ 空间说说，以及待处理的申请" },
   defaults: { label: "默认配置", icon: "sliders", desc: "没有单独设置的群和私聊都使用这里的配置，每个平台各有一份" },
-  billing: { label: "价格管理", icon: "wallet", desc: "模型价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
+  billing: { label: "价格管理", icon: "wallet", desc: "模型价格、沙盒价格、卡密、余额和消费记录；哪些会话收费在「默认配置」或单个群、私聊的「收费」里设置" },
   caps: { label: "平台能力", icon: "grid", desc: "各平台接口开放的功能不同，不可用的指令和设置会自动隐藏" },
   settings: { label: "全局设置", icon: "cog", desc: "对所有平台、群和私聊生效" },
 };
@@ -754,6 +754,9 @@ function renderDefaults() {
 // ---------- 价格管理 ----------
 
 function renderMoney() {
+  const watch = (check) => {
+    unsaved = check;
+  };
   renderBilling({
     root: $("view"),
     api,
@@ -761,8 +764,17 @@ function renderMoney() {
     platforms: state.meta.platforms,
     platform: () => state.platform,
     platformBar,
-    watch: (check) => {
-      unsaved = check;
+    watch,
+    settings: {
+      get saved() {
+        return state.meta.settings;
+      },
+      save: async (changes) => {
+        const { settings } = await api("settings", { ...state.meta.settings, ...changes });
+        state.meta.settings = settings;
+        return settings;
+      },
+      watch,
     },
   });
 }

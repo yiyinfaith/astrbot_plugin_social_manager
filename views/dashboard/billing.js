@@ -1,9 +1,10 @@
-// 价格管理：模型价格、卡密、账户和记录
+// 价格管理：模型价格、沙盒价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.10-2";
-import { GUIDE, INTRO } from "./price-guide.js?v=1.0.10-2";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.10-3";
+import { sandboxPrices } from "./cua.js?v=1.0.10-3";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.10-3";
 
-const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
+const TABS = { models: "模型价格", sandbox: "沙盒价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
 const CHAT = "chat_completion";
 const AGENT = "agent";
@@ -119,7 +120,7 @@ async function copyText(text, done) {
 
 const who = (item) => `${item.chat ? "私聊" : "群"} ${item.name ? `${item.name}（${item.id}）` : item.id}`;
 
-/** ctx：root 挂载点，api，canLeave，platforms，platform()，platformBar(onchange)，watch(返回未保存内容的函数) */
+/** ctx：root 挂载点，api，canLeave，platforms，platform()，platformBar(onchange)，watch(返回未保存内容的函数)，settings（全局设置：saved、save、watch） */
 export function renderBilling(ctx) {
   const { root, api } = ctx;
   let tab = "models";
@@ -157,7 +158,7 @@ export function renderBilling(ctx) {
   const open = () => {
     ticket += 1;
     ctx.watch(() => "");
-    ({ models, cards, accounts, log: () => records("log"), usage: () => records("usage") })[tab]();
+    ({ models, sandbox: () => sandboxPrices(view, ctx.settings), cards, accounts, log: () => records("log"), usage: () => records("usage") })[tab]();
   };
 
   /** 加载数据；失败时显示原因，已经切走时返回 null。 */

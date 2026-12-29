@@ -7,7 +7,7 @@ import json
 import shlex
 import uuid
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from .guest_agent import MARK
 from .options import CuaError
@@ -16,15 +16,50 @@ AGENT = Path(__file__).with_name("guest_agent.py")
 STEP_TIMEOUT = 600
 
 
-class Channel(Protocol):
-    """执行命令和传文件的最小接口；真实的沙盒和测试里各有一种实现。"""
+class Channel:
+    """执行命令和传文件的最小接口；各种沙盒和测试里各有一种实现。"""
+
+    # 放临时文件的目录
+    temp = "/tmp"
+    # 要保存的目录，空为主目录
+    root = ""
+    # 这个目录里全是用户的文件；为假时，沙盒启动之前就有的算镜像自带的，不保存
+    everything = False
+
+    async def prepare(self) -> None:
+        """用之前先确定上面的目录。"""
 
     async def run(self, command: str, timeout: int) -> str:
         """执行命令，返回标准输出；失败时抛出 CuaError。"""
+        raise NotImplementedError
 
-    async def put(self, local: Path, remote: str) -> None: ...
+    async def put(self, local: Path, remote: str) -> None:
+        raise NotImplementedError
 
-    async def get(self, remote: str, local: Path) -> None: ...
+    async def get(self, remote: str, local: Path) -> None:
+        raise NotImplementedError
+
+    async def settle(self) -> None:
+        """最后一次保存之前，让还在运行的程序把内容写进文件。"""
+
+    async def home(self) -> str:
+        await self.prepare()
+        return self.root or (await self.run('printf %s "$HOME"', 15)).strip()
+
+    async def place(self, local: Path, remote: str) -> None:
+        """放一个用户的文件，上级目录没有时新建。"""
+        folder = shlex.quote(remote.rpartition("/")[0])
+        await self.run(f"mkdir -p -- {folder}", 15)
+        if self.temp == Channel.temp:
+            return await self.put(local, remote)
+        # 直接传的文件属于 root，沙盒里的用户改不了，所以先传到临时目录再复制
+        part = f"{self.temp}/up-{uuid.uuid4().hex}"
+        await self.run(f"mkdir -p {self.temp}", 15)
+        try:
+            await self.put(local, part)
+            await self.run(f"cp -f -- {part} {shlex.quote(remote)}", 60)
+        finally:
+            await self.run(f"rm -f {part}", 15)
 
 
 class Guest:
@@ -33,13 +68,18 @@ class Guest:
     def __init__(self, channel: Channel, temp: Path) -> None:
         self.channel = channel
         self.temp = Path(temp) / uuid.uuid4().hex
-        self.remote = f"/tmp/.social-{uuid.uuid4().hex}"
+        self.remote = ""
         self._count = 0
 
     async def __aenter__(self) -> Guest:
         self.temp.mkdir(parents=True, mode=0o700)
         try:
-            await self.channel.run(f"mkdir -m 700 {self.remote}", 30)
+            await self.channel.prepare()
+            folder = self.channel.temp
+            if folder != Channel.temp:
+                await self.channel.run(f"mkdir -p {folder}", 20)
+            self.remote = f"{folder}/.social-{uuid.uuid4().hex}"
+            await self.channel.run(f"mkdir -m 700 {self.remote}", 20)
             await self.channel.put(AGENT, f"{self.remote}/agent.py")
         except BaseException:
             await self.__aexit__()
@@ -50,8 +90,10 @@ class Guest:
         import shutil
 
         shutil.rmtree(self.temp, ignore_errors=True)
+        if not self.remote:
+            return
         try:
-            await self.channel.run(f"rm -rf {self.remote}", 30)
+            await self.channel.run(f"rm -rf {self.remote}", 20)
         except CuaError:
             # 沙盒可能已经没了；留在 /tmp 里的不会被保存
             pass
@@ -74,7 +116,7 @@ class Guest:
         """取回一个文件，并删掉沙盒里的那份。"""
         local = self.temp / name
         await self.channel.get(self.path(name), local)
-        await self.channel.run(f"rm -f {self.path(name)}", 30)
+        await self.channel.run(f"rm -f {self.path(name)}", 20)
         return local
 
     async def call(self, action: str, **args: Any) -> dict[str, Any]:

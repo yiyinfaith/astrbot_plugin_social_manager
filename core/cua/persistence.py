@@ -77,10 +77,13 @@ class Saved:
 
 def _read_index(path: Path) -> str:
     """解压沙盒给的文件，限制大小，防止压缩炸弹。"""
+    data = bytearray()
     with gzip.open(path, "rb") as file:
-        data = file.read(INDEX_MAX + 1)
-    if len(data) > INDEX_MAX:
-        raise CuaError("沙盒里的文件太多")
+        # 一次读完会先申请上限那么大的内存
+        while part := file.read(MIB):
+            data += part
+            if len(data) > INDEX_MAX:
+                raise CuaError("沙盒里的文件太多")
     return data.decode("ascii")
 
 
@@ -174,6 +177,7 @@ class Persistence:
         async with self.lock(workspace.umo):
             async with Guest(channel, self.temp) as guest:
                 if final:
+                    await channel.settle()
                     await guest.call("quiesce", wait=5)
                 return await self._save(workspace, guest, exclude, quota)
 
@@ -181,7 +185,12 @@ class Persistence:
         self, workspace: Workspace, guest: Guest, exclude: list[str], quota: int
     ) -> Saved:
         info = await guest.call(
-            "scan", root="", exclude=exclude, limit=FILES_MAX, out=guest.path("scan")
+            "scan",
+            root=guest.channel.root,
+            everything=guest.channel.everything,
+            exclude=exclude,
+            limit=FILES_MAX,
+            out=guest.path("scan"),
         )
         root = str(info.get("root") or "")
         entries, skipped = await asyncio.to_thread(
@@ -436,7 +445,8 @@ class Persistence:
                 if keep:
                     await guest.call(
                         "scan",
-                        root="",
+                        root=guest.channel.root,
+                        everything=guest.channel.everything,
                         exclude=[],
                         limit=FILES_MAX,
                         out=guest.path("scan"),
@@ -490,7 +500,10 @@ class Persistence:
         files = [x.path for x in order if x.kind == "f"]
         await guest.send("index", {"dirs": dirs, "paths": files})
         await guest.call(
-            "seal", root="", index=guest.path("index"), out=guest.path("states")
+            "seal",
+            root=guest.channel.root,
+            index=guest.path("index"),
+            out=guest.path("states"),
         )
         text = await asyncio.to_thread(_read_index, await guest.fetch("states"))
         # 记下写回后的状态时间，之后才能认出「内容变了但时间没变」的文件
@@ -550,9 +563,14 @@ class Persistence:
             await guest.channel.put(local, remote)
             local.unlink()
         await guest.send("index", batch)
-        await guest.call("unpack", root="", index=guest.path("index"), data=remote)
+        await guest.call(
+            "unpack",
+            root=guest.channel.root,
+            index=guest.path("index"),
+            data=remote,
+        )
         if remote:
-            await guest.channel.run(f"rm -f {remote}", 30)
+            await guest.channel.run(f"rm -f {remote}", 20)
 
     # ---------- 页面上的文件操作 ----------
 

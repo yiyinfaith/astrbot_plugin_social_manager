@@ -57,7 +57,7 @@ class Rules:
 def scan(args):
     """列出要保存的内容，每行一条：[路径, 类型, 权限, 修改时间, 状态时间, 大小, 链接目标]。"""
     root, rules = args["root"] or os.path.expanduser("~"), Rules(args["exclude"])
-    start = started()
+    start = 0 if args.get("everything") else started()
     start = start - MARGIN if start else 0
     device = os.lstat(root).st_dev
     count, errors = 0, []
@@ -176,6 +176,13 @@ def folder_of(root, path):
             os.mkdir(here)
 
 
+def part_of(full):
+    """还没写完的内容先放在这里，写到一半退出时不会留下残缺的文件。"""
+    folder, name = os.path.split(full)
+    digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()
+    return os.path.join(folder, ".social-part-" + digest[:16])
+
+
 def unpack(args):
     """把包里的内容写回主目录；大文件分几次写。"""
     root = args["root"] or os.path.expanduser("~")
@@ -194,15 +201,16 @@ def unpack(args):
             clear(full)
             os.symlink(target, full)
             continue
+        part = part_of(full)
         if not parts or parts[0][0] == 0:
-            clear(full)
+            clear(part)
         flags = (
             os.O_WRONLY
             | os.O_CREAT
             | getattr(os, "O_NOFOLLOW", 0)
             | getattr(os, "O_BINARY", 0)
         )
-        with os.fdopen(os.open(full, flags, 0o600), "wb") as out:
+        with os.fdopen(os.open(part, flags, 0o600), "wb") as out:
             for where, offset, length in parts:
                 data.seek(offset)
                 out.seek(where)
@@ -210,8 +218,11 @@ def unpack(args):
             if last:
                 out.truncate(size)
         if last:
-            os.chmod(full, mode)
-            os.utime(full, ns=(mtime, mtime))
+            os.chmod(part, mode)
+            os.utime(part, ns=(mtime, mtime))
+            if os.path.isdir(full) and not os.path.islink(full):
+                clear(full)
+            os.replace(part, full)
     if data:
         data.close()
     return {}

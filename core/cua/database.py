@@ -134,6 +134,13 @@ class Sandbox:
     active_at: int = 0
     # 从什么时候开始因为没保存完而保留
     held_at: int = 0
+    # 哪种沙盒，和 AstrBot 配置里的名称相同
+    kind: str = "cua"
+    # 在它自己的服务里的编号和服务地址；CUA 的编号就是名称
+    ref: str = ""
+    place: str = ""
+    # 创建时里面没有用户的内容，没创建完可以直接删
+    fresh: bool = True
 
 
 @dataclass(frozen=True)

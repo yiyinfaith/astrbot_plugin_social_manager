@@ -45,8 +45,8 @@ PRICES = {
 }
 
 
-def step_up(value: float, step: int) -> int:
-    """不足一个计费单位的按一个算。"""
+def step_up(value: float, step: int = 1) -> int:
+    """不足一个计费单位的按一个算；时长的单位是 1 分钟，文件和流量是 1 MiB。"""
     return math.ceil(value / step - 1e-9) * step
 
 
@@ -98,18 +98,16 @@ class CuaBilling:
         await self._meter(CREATE, f"create:{item.name}", item.umo, 1, self._today())
 
     async def ran(self, item: Sandbox) -> None:
-        step = self.settings["cua_run_step"] * 60
-        units = step_up(item.seconds, step)
+        units = step_up(item.seconds, 60)
         await self._meter(RUN, f"run:{item.name}", item.umo, units, self._today())
 
     async def traffic(self, umo: str, uploaded: int, downloaded: int) -> None:
         day = self._today()
-        step = self.settings["cua_traffic_step"]
         for kind, size in ((UPLOAD, uploaded), (DOWNLOAD, downloaded)):
             if size:
                 key = f"{kind}:{umo}:{day}"
                 total = await self.db.add(key, day, size)
-                await self._meter(kind, key, umo, step_up(total / MIB, step), day)
+                await self._meter(kind, key, umo, step_up(total / MIB), day)
 
     async def stored(self, item: Workspace, now: int, force: bool = False) -> None:
         """按现在的大小累计存储用量。"""
@@ -123,22 +121,20 @@ class CuaBilling:
             return
         day = self._today()
         key = f"{STORE}:{item.umo}:{day}"
-        step = self.settings["cua_store_step"]
-        units = step_up(size / MIB, step) * passed / 60
+        units = step_up(size / MIB) * passed / 60
         total = await self.db.add(key, day, units)
         await self._meter(STORE, key, item.umo, int(total), day, cap=True)
 
     async def settle(self) -> None:
         """重启后把已经记下、还没有扣的用量补上，并清掉过去的计数。"""
         today = self._today()
-        traffic = self.settings["cua_traffic_step"]
         for key, day, value in await self.db.counters():
             kind, _, rest = key.partition(":")
             umo = rest.rpartition(":")[0]
             if kind == STORE:
                 await self._meter(STORE, key, umo, int(value), day, cap=True)
             elif kind in (UPLOAD, DOWNLOAD):
-                units = step_up(value / MIB, traffic)
+                units = step_up(value / MIB)
                 await self._meter(kind, key, umo, units, day)
             if day < today:
                 await self.db.execute("DELETE FROM counters WHERE key=?", (key,))
