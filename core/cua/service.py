@@ -60,6 +60,11 @@ ADMIN_SECONDS = 1800
 # 最后一次操作之后多久算空闲；默认不收空闲时间的费用。
 # 小于 1 分钟，只执行一条命令时才不会算成 2 分钟
 IDLE_SECONDS = 30
+# 沙盒数量到上限时，多久没有操作的可以提前回收。
+# 一次对话里两步操作之间可能隔几分钟，不能太短
+EVICT_SECONDS = 300
+# 数量到上限的记录，多久最多写一次
+FULL_NOTE_SECONDS = 600
 RESTARTING = "社交管理插件正在重启，请稍后再试"
 
 
@@ -117,6 +122,9 @@ class CuaService:
         self.live: dict[str, Live] = {}
         # 正在创建的会话
         self.booting: set[str] = set()
+        # 其中已经占到名额的
+        self.admitted: set[str] = set()
+        self._full_at = 0.0
         # 下次创建时跳过损坏文件的会话
         self.lenient: set[str] = set()
         self.opened = False
@@ -317,6 +325,58 @@ class CuaService:
             await self._create(booter, session_id, admin)
         finally:
             self.booting.discard(umo)
+            self.admitted.discard(umo)
+
+    async def _admit(self, umo: str) -> None:
+        """占一个名额；到上限时先回收空闲的沙盒，没有空闲的就抛出异常。
+
+        停止的也算，它们仍然占着内存。调用时拿着自己会话的锁，这里只会再去拿已经
+        创建好的会话的锁，不会互相等。
+        """
+        tried: set[str] = set()
+        while True:
+            limit = int(self.settings["cua_max_running"])
+            others = (self.db.sandboxes.keys() | self.admitted) - {umo}
+            if not limit or len(others) < limit:
+                # 和上面的判断之间没有等待，同时创建的几个不会一起越过上限
+                self.admitted.add(umo)
+                return
+            live = self._evictable(tried)
+            if live is None:
+                break
+            tried.add(live.item.umo)
+            await self._evict(live)
+        text = f"同时运行的沙盒已达到上限（{limit} 个），请稍后再试"
+        if time.monotonic() >= self._full_at:
+            self._full_at = time.monotonic() + FULL_NOTE_SECONDS
+            await self._event("create", text, self.workspace(umo), "warning")
+        raise CuaError(text)
+
+    def _evictable(self, tried: set[str]) -> Live | None:
+        """最久没有使用的空闲沙盒；文件还没能保存的不动。"""
+        now = time.time()
+        found = [
+            x
+            for key, x in self.live.items()
+            if key not in tried
+            and key not in self.booting
+            and not (x.busy or x.closing or x.discard or x.failures)
+            and not self.workspace(key).over
+            and (x.item.state == PAUSED or now - x.item.active_at >= EVICT_SECONDS)
+        ]
+        return min(found, key=lambda x: x.item.active_at, default=None)
+
+    async def _evict(self, live: Live) -> None:
+        umo, used = live.item.umo, live.item.active_at
+        if job := self.jobs.get(umo):
+            # 后台正在保存，等它做完
+            await asyncio.wait([job])
+        try:
+            await self.recycle(umo, "数量到上限，为其他会话腾出名额", used=used)
+        except CuaError as exc:
+            logger.info("[社交] 没能提前回收 %s 的沙盒：%s", umo, exc)
+        except Exception:
+            logger.exception("[社交] 提前回收沙盒出错")
 
     async def _retire(self, item: Sandbox) -> None:
         """配置换成了另一种沙盒：保存上次的，然后删掉。"""
@@ -330,8 +390,9 @@ class CuaService:
             await self.shutdown(booter)
 
     async def _create(self, booter: Any, session_id: str, admin: bool) -> None:
-        umo, now, driver = booter.umo, int(time.time()), booter.driver
-        space = self.workspace(umo)
+        umo, driver = booter.umo, booter.driver
+        await self._admit(umo)
+        now, space = int(time.time()), self.workspace(umo)
         item = Sandbox(new_name(), umo, CREATING, now, active_at=now, kind=driver.kind)
         # 先记下名字：创建到一半退出时，重启后能找到并删掉
         await self.db.save_sandbox(item)

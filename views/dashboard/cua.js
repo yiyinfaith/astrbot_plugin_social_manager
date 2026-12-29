@@ -1,8 +1,8 @@
 // 沙盒：群和私聊里的状态与文件，价格，全局设置里的运行、存储和记录
 
-import { stamp } from "./billing.js?v=1.0.10-6";
-import { openConsole } from "./console.js?v=1.0.10-6";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-6";
+import { stamp } from "./billing.js?v=1.0.10-7";
+import { openConsole } from "./console.js?v=1.0.10-7";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-7";
 
 const POLL = 2000;
 
@@ -434,6 +434,7 @@ export function sandboxSettings(ctx, draft, set, section, redraw) {
     ),
     ...(draft.cua_enabled
       ? [
+          whole("cua_max_running", "同时运行上限", "达到上限时，先保存并回收超过 5 分钟没有操作的沙盒；没有空闲的沙盒时，提示稍后再试。已停止的沙盒也计入，0 为不限制", 0, 1000, "个"),
           whole("cua_idle_minutes", "空闲回收时间", "超过该时间没有操作时，保存文件并回收沙盒；代替 AstrBot 里的空闲时间", 5, 10080, "分钟"),
           whole("cua_sync_minutes", "自动保存间隔", "运行期间按该间隔增量保存文件", 1, 1440, "分钟"),
           whole("cua_total_gib", "总容量上限", "全部会话压缩去重后的实际占用；达到上限后不再保存新内容", 0.1, 100000, "GiB", 0.1),

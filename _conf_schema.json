@@ -199,6 +199,12 @@
         "default": false,
         "hint": "关闭时完全按 AstrBot 自带的方式运行。需要 AstrBot 4.30 或以上，并在 AstrBot 的配置里使用沙盒；版本没有验证过时不会启用"
       },
+      "max_running": {
+        "description": "同时运行上限（个）",
+        "type": "int",
+        "default": 3,
+        "hint": "全部会话合计，已停止的沙盒也计入，0 为不限制。达到上限时，先保存并回收超过 5 分钟没有操作的沙盒；没有空闲的沙盒时，提示稍后再试"
+      },
       "idle_minutes": {
         "description": "空闲回收时间（分钟）",
         "type": "int",

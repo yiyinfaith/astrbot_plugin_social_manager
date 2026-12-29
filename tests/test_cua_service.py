@@ -452,6 +452,89 @@ async def test_concurrent_creation_of_one_session(lab, machine):
     assert len(machine.created) == 1 and len(machine.box().tree()) == 6
 
 
+def umos(count):
+    return [f"qq:GroupMessage:{300 + i}" for i in range(count)]
+
+
+async def test_running_limit(lab, machine):
+    """到上限时回收最久没用的空闲沙盒；都在使用时拒绝，已有的不受影响。"""
+    assert lab.app.store.settings()["cua_max_running"] == 3
+    await lab.on(cua_max_running=2)
+    a, b, c = umos(3)
+    await lab.use("write a.txt 1", a)
+    await lab.use(umo=b)
+    for _ in range(2):
+        with pytest.raises(CuaError, match="上限（2 个）"):
+            await lab.use(umo=c)
+    assert len(await lab.events("create")) == 3, "拒绝的记录不能刷屏"
+    await lab.use(umo=a)
+    assert set(lab.cua.live) == {a, b} and len(machine.created) == 2
+    await lab.later(301)
+    await lab.use(umo=b)
+    # a 空闲，让出名额；它的文件已经保存，下次还能恢复
+    await lab.use(umo=c)
+    assert set(lab.cua.live) == {b, c} == set(host.session_booter)
+    assert "腾出名额" in (await lab.events("recycle"))[0]
+    lab.cua.live[b].item.active_at -= 301
+    await lab.use(umo=a)
+    assert "a.txt" in machine.box(a).tree() and len(machine.running()) == 2
+
+
+async def test_running_limit_when_created_together(lab, machine):
+    await lab.on()
+    machine.boot_delay = 0.05
+    results = await asyncio.gather(
+        *(lab.use(umo=x) for x in umos(6)), return_exceptions=True
+    )
+    assert sum(isinstance(x, CuaError) for x in results) == 3
+    assert len(machine.created) == 3 and not lab.cua.admitted
+    # 都空闲时，同时来的几个各回收一个，不会互相卡住
+    await lab.later(301)
+    async with asyncio.timeout(20):
+        results = await asyncio.gather(
+            *(lab.use(umo=f"qq:GroupMessage:{400 + i}") for i in range(3)),
+            return_exceptions=True,
+        )
+    assert not [x for x in results if isinstance(x, Exception)]
+    assert len(machine.running()) == 3
+    # 创建失败要让出名额
+    await lab.cua.act("qq:GroupMessage:400", "recycle")
+    machine.boot_error = RuntimeError("镜像不存在")
+    with pytest.raises(CuaError, match="镜像不存在"):
+        await lab.use()
+    machine.boot_error = None
+    await lab.use()
+    await lab.on(cua_max_running=0)
+    await asyncio.gather(*(lab.use(umo=x) for x in umos(3)))
+    assert len(machine.running()) == 6
+
+
+async def test_running_limit_keeps_what_is_not_saved(lab, machine, monkeypatch):
+    """保存失败的、正在用的不回收；已停止的占名额，也可以回收。"""
+    await lab.on(cua_max_running=1)
+    a, b = umos(2)
+    await lab.use("write a.txt 1", a)
+    await lab.later(301)
+    lab.cua.live[a].inflight += 1
+    with pytest.raises(CuaError, match="上限"):
+        await lab.use(umo=b)
+    lab.cua.live[a].inflight -= 1
+    lab.cua.live[a].item.active_at -= 301
+
+    async def broken(*_args, **_kw):
+        raise CuaError("存储桶连不上")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(lab.cua.store, "save", broken)
+        with pytest.raises(CuaError, match="上限"):
+            await lab.use(umo=b)
+    assert "a.txt" in machine.box(a).tree()
+    lab.cua.live[a].failures = 0
+    await lab.cua.act(a, "stop")
+    await lab.use(umo=b)
+    assert set(lab.cua.live) == {b} and lab.space(a).files
+
+
 async def test_creation_failure_leaves_nothing(lab, machine):
     await lab.on(cua_create_price=1)
     await lab.rich()

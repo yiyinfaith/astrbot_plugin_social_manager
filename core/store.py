@@ -62,6 +62,8 @@ SETTING_DEFAULTS: dict[str, Any] = {
     **{f"stats_prompt_{key}": item[1] for key, item in PROMPTS.items()},
     # 沙盒管理；关闭时完全不碰 AstrBot 自带的沙盒
     "cua_enabled": False,
+    # 0 为不限制
+    "cua_max_running": 3,
     "cua_idle_minutes": 60,
     "cua_sync_minutes": 5,
     "cua_hold_hours": 24,
@@ -103,6 +105,7 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_interval": (0.1, 60),
     "broadcast_delay": (0, 60),
     "stats_keep_days": (1, 30),
+    "cua_max_running": (0, 1000),
     "cua_idle_minutes": (5, 10080),
     "cua_sync_minutes": (1, 1440),
     "cua_hold_hours": (0, 720),
