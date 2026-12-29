@@ -2659,3 +2659,84 @@ textarea.input {
     display: none;
   }
 }
+
+/* 沙盒的桌面和命令行 */
+.console {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.console-screen {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--r-control);
+  background: #1b1d21;
+  touch-action: pan-y;
+}
+
+.console-screen:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.console-screen img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 260px);
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.console-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-bar .input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.console-cwd {
+  max-width: 30%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+  font-size: 13px;
+  color: var(--primary);
+}
+
+.console-log {
+  height: min(480px, calc(100vh - 300px));
+  overflow-y: auto;
+  padding: 12px 14px;
+  border-radius: var(--r-control);
+  background: var(--field);
+}
+
+.console-log pre {
+  margin: 0;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "Noto Sans Mono CJK SC", monospace;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.console-log .command {
+  margin-top: 8px;
+  color: var(--primary);
+}
+
+.console-log .command:first-child {
+  margin-top: 0;
+}
+
+.console-log .bad {
+  color: var(--error);
+}

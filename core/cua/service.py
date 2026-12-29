@@ -19,6 +19,7 @@ from astrbot.api import logger
 from .adapter import DEFAULT_KIND, Adapter
 from .billing import CuaBilling
 from .blobs import BlobStore
+from .console import Console
 from .database import Database, Sandbox, Workspace
 from .drivers import DRIVERS, Driver
 from .drivers.base import brief
@@ -56,6 +57,9 @@ RETRY_MAX = 1800
 CHECK_SECONDS = 300
 # 管理员用过之后多久内，不因为会话没余额而回收
 ADMIN_SECONDS = 1800
+# 最后一次操作之后多久算空闲；默认不收空闲时间的费用。
+# 小于 1 分钟，只执行一条命令时才不会算成 2 分钟
+IDLE_SECONDS = 30
 RESTARTING = "社交管理插件正在重启，请稍后再试"
 
 
@@ -66,7 +70,12 @@ class Live:
     booter: Any
     item: Sandbox
     ticked: float
+    # 对话里正在执行的操作
     inflight: int = 0
+    # 管理员在页面上正在执行的操作
+    manual: int = 0
+    # 对话里最后一次使用，用来计算使用时长
+    used_at: float = 0
     # 上次成功保存是什么时候开始的
     saved_at: float = 0
     # 上次保存之后有没有用过
@@ -87,6 +96,10 @@ class Live:
     def driver(self) -> Driver:
         return self.booter.driver
 
+    @property
+    def busy(self) -> bool:
+        return bool(self.inflight or self.manual)
+
 
 class CuaService:
     def __init__(self, app: App) -> None:
@@ -99,6 +112,7 @@ class CuaService:
         self.store = Persistence(self.db, self.blobs, self.temp)
         self.permissions = Permissions(app, self.db)
         self.billing = CuaBilling(app, self.db, self.permissions)
+        self.console = Console(self)
         self.adapter = Adapter()
         self.live: dict[str, Live] = {}
         # 正在创建的会话
@@ -150,7 +164,7 @@ class CuaService:
 
     async def switch(self) -> None:
         """按全局开关启用；停用要先保存，由后台循环完成。"""
-        self.blobs.budget = int(self.settings["cua_budget_gib"] * GIB)
+        self.blobs.budget = int(self.settings["cua_total_gib"] * GIB)
         if not self.settings["cua_enabled"]:
             self.problem, self._check_at = "", 0
             return
@@ -209,6 +223,9 @@ class CuaService:
 
     async def note(self, kind: str, text: str, level: str = "info") -> None:
         await self._event(kind, text, None, level)
+
+    async def note_for(self, umo: str, kind: str, text: str) -> None:
+        await self._event(kind, text, self.workspace(umo))
 
     async def _release(self) -> None:
         """停用：尽量保存，然后把还在运行的沙盒还给 AstrBot，由它按空闲时间回收。"""
@@ -454,11 +471,11 @@ class CuaService:
         if live is None or live.booter is not booter:
             return False
         admin = self._check(booter.umo)
-        live.item.active_at = int(time.time())
+        self._touch(live)
         if admin:
             live.admin_at = time.time()
         if live.item.state == PAUSED:
-            if not await self._resume(live):
+            if not await self.resume(live):
                 return False
         for delay in PROBES:
             await asyncio.sleep(delay)
@@ -470,10 +487,10 @@ class CuaService:
             await self._lost(booter, live.item)
             return False
         if status not in ("running", "unknown") or (
-            live.driver.served and not live.inflight
+            live.driver.served and not live.busy
         ):
             # 在插件之外停了（Docker 重启、服务端到期等），内容还在；密钥改过的也要重新接
-            return await self._resume(live)
+            return await self.resume(live)
         # 返回 False 会让宿主马上换一个新的，没保存的内容就没了
         raise CuaError(
             "沙盒没有响应，里面可能有没保存的文件，已经保留；"
@@ -508,13 +525,14 @@ class CuaService:
                 f"沙盒里的文件有 {size_text(space.seen)}，超出容量"
                 f" {size_text(quota)}，请先用命令删除不需要的文件"
             )
+        self._touch(live)
         live.inflight += 1
         live.dirty = True
         try:
             yield
         finally:
+            self._touch(live)
             live.inflight -= 1
-            live.item.active_at = int(time.time())
             live.dirty = True
             if admin:
                 live.admin_at = time.time()
@@ -534,7 +552,7 @@ class CuaService:
     async def traffic(self, umo: str, uploaded: int = 0, downloaded: int = 0) -> None:
         await self.billing.traffic(umo, uploaded, downloaded)
 
-    async def _resume(self, live: Live) -> bool:
+    async def resume(self, live: Live) -> bool:
         """恢复运行或重新接上；沙盒已经不在了时返回 False。"""
         item, booter = live.item, live.booter
         async with live.joining:
@@ -563,10 +581,10 @@ class CuaService:
         touched = item.active_at
         exclude = [*FIXED_EXCLUDES, *self.settings["cua_exclude"]]
         try:
-            if live.driver.served and not live.inflight:
+            if live.driver.served and not live.busy:
                 # 服务端可能已经把它停了
                 if await self._status(live) == "stopped":
-                    await self._resume(live)
+                    await self.resume(live)
             result = await self.store.save(
                 space, live.booter.channel, exclude, rules.quota, final
             )
@@ -584,7 +602,7 @@ class CuaService:
             await self.db.save_workspace(space)
             raise CuaError(f"保存失败，沙盒会保留并继续重试：{text}") from exc
         live.saved_at, live.failures, live.retry_at = started, 0, 0
-        live.dirty = bool(live.inflight or item.active_at != touched)
+        live.dirty = bool(live.busy or item.active_at != touched)
         if not result.over:
             item.held_at = 0
         if result.changed:
@@ -681,7 +699,7 @@ class CuaService:
             live = self.live.get(umo)
             if live is None or used not in (None, live.item.active_at):
                 return
-            if live.inflight and not discard:
+            if live.busy and not discard:
                 raise CuaError("沙盒正在执行操作，请稍后再试")
             live.discard, live.force = live.discard or discard, force
             booters, booter = self.adapter.booters(), live.booter
@@ -852,19 +870,33 @@ class CuaService:
 
         self.jobs[key] = asyncio.create_task(run())
 
-    async def _account_time(self, live: Live, now: float) -> None:
-        """累计运行时间；停止、以及空闲后因为没保存完而保留的时间不算。"""
-        passed, live.ticked = now - live.ticked, now
+    def _tally(self, live: Live, now: float) -> None:
+        """累计使用时长：停止的时间不算，空闲的时间按设置决定。"""
+        start, live.ticked = live.ticked, now
         if live.item.state != RUNNING or not live.item.ready:
             return
         if live.inflight:
+            live.used_at = now
+        if live.busy:
             live.item.active_at = int(now)
-        if (
-            now - live.item.active_at
-            > self.settings["cua_idle_minutes"] * 60 + TICK * 2
-        ):
+        if self.settings["cua_idle_charge"]:
+            # 空闲后因为没保存完而保留的时间不算
+            idle = self.settings["cua_idle_minutes"] * 60 + TICK * 2
+            end = live.item.active_at + idle
+        else:
+            end = live.used_at + IDLE_SECONDS
+        live.item.seconds += min(max(min(now, end) - start, 0), TICK * 4)
+
+    def _touch(self, live: Live) -> None:
+        """对话里用到了沙盒；先结算之前的时间，空闲的那一段才不会算进来。"""
+        now = time.time()
+        self._tally(live, now)
+        live.used_at, live.item.active_at = now, int(now)
+
+    async def _account_time(self, live: Live, now: float) -> None:
+        self._tally(live, now)
+        if live.item.state != RUNNING or not live.item.ready:
             return
-        live.item.seconds += min(max(passed, 0), TICK * 4)
         await self.db.save_sandbox(live.item)
         await self.billing.ran(live.item)
         space = self.workspace(live.item.umo)
@@ -873,7 +905,7 @@ class CuaService:
     def _due(self, live: Live, now: float) -> Any:
         """这个沙盒现在该做什么；没有时为空。"""
         settings, item = self.settings, live.item
-        if live.inflight == 0 and now >= live.retry_at:
+        if not live.busy and now >= live.retry_at:
             account = self.permissions.account_of(item.umo)
             if not self.permissions.rules(item.umo, account).enabled:
                 return self._auto_recycle(live, "已关闭这个会话的沙盒")
@@ -1063,7 +1095,7 @@ class CuaService:
 
     # ---------- 页面上的操作 ----------
 
-    def _need_active(self) -> None:
+    def need_active(self) -> None:
         if not self.active:
             raise CuaError(self.problem or "沙盒管理没有开启，请先在全局设置里开启")
 
@@ -1078,7 +1110,7 @@ class CuaService:
 
     async def start_sandbox(self, umo: str) -> None:
         """按官方的流程创建或启动。"""
-        self._need_active()
+        self.need_active()
         if problem := self.config_problem(umo):
             raise CuaError(problem)
         self.permissions.check(umo, None, self.billing.charged())
@@ -1091,7 +1123,7 @@ class CuaService:
 
     async def act(self, umo: str, action: str) -> str:
         """页面上对一个会话的操作；umo 必须已经由服务端核对过。"""
-        self._need_active()
+        self.need_active()
         if umo in self.jobs:
             raise CuaError("后台正在处理这个沙盒，请稍后再试")
         live = self.live.get(umo)
@@ -1124,7 +1156,7 @@ class CuaService:
             if live.item.state != RUNNING:
                 raise CuaError("沙盒已停止，请先启动")
             if action == "stop":
-                if live.inflight:
+                if live.busy:
                     raise CuaError("沙盒正在执行操作，请稍后再试")
                 await self._pause(live)
                 return "已停止"
@@ -1173,7 +1205,7 @@ class CuaService:
         path = clean_path(path)
         if not path:
             raise CuaError("文件名无效")
-        self._need_active()
+        self.need_active()
         size = source.stat().st_size
         space, rules = self.workspace(umo), self.permissions.rules(umo)
         async with self.adapter.lock(umo):

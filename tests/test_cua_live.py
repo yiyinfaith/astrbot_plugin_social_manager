@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib
 import os
 import re
@@ -201,6 +202,74 @@ async def test_isolation_reload_and_disable(lab):
     assert not fresh.cua.active and (await fresh.use())["stdout"].strip() == "1"
     await fresh.app.store.save_settings({"cua_enabled": True})
     await fresh.on()
+
+
+async def test_desktop(lab, tmp_path):
+    """在页面上操作桌面：打开编辑器，输入中文，保存。"""
+    await lab.on()
+    out = await lab.use("command -v mousepad; echo $DISPLAY")
+    if "mousepad" not in out["stdout"]:
+        pytest.skip("镜像里没有 mousepad")
+    console, clock = lab.cua.console, Clock()
+
+    async def do(*actions):
+        return await console.input(UMO, list(actions), "")
+
+    async def text():
+        return (await lab.use("cat ~/t.txt"))["stdout"]
+
+    def key(*keys):
+        return {"type": "key", "keys": list(keys)}
+
+    opened = await console.open(UMO)
+    clock.lap("打开桌面")
+    assert opened["mode"] == "desktop" and len(opened["image"]) > 10000
+    await console.run(UMO, "echo 'one two' > ~/t.txt", "")
+    await lab.use("(DISPLAY=${DISPLAY:-:1} setsid mousepad ~/t.txt >/dev/null 2>&1 &)")
+    await asyncio.sleep(2)
+    where = await lab.use(
+        "export DISPLAY=${DISPLAY:-:1}; W=$(xdotool search --name t.txt | tail -1);"
+        " xdotool windowactivate $W; xdotool getwindowgeometry --shell $W"
+    )
+    spot = dict(x.split("=") for x in where["stdout"].split() if "=" in x)
+    left, top = int(spot["X"]), int(spot["Y"])
+    print("\n ", spot)
+    clock.lap("打开编辑器")
+    await do(key("Control", "End"), {"type": "type", "text": "你好，world\n第二行"})
+    shown = await do(key("Control", "s"))
+    clock.lap("输入并保存")
+    await asyncio.sleep(0.5)
+    assert await text() == "one two\n你好，world\n第二行"
+    # 拖动选中第一行，再双击选中一个词，都用打字替换来确认
+    found = []
+    for y in range(top + 10, top + 90, 8):
+        point = {"x": left + 14, "y": y}
+        await do(
+            {"type": "click", **point, "double": True}, {"type": "type", "text": "X"}
+        )
+        await do(key("Control", "s"))
+        await asyncio.sleep(0.3)
+        now = await text()
+        if now.startswith("X two"):
+            found = [y]
+            break
+        assert now == "one two\n你好，world\n第二行" or "X" in now, now
+        await do(key("Control", "z"), key("Control", "z"))
+    assert found, now
+    line = {"x": left + 4, "y": found[0]}
+    await do({"type": "drag", **line, "to_x": left + 300, "to_y": found[0]})
+    shown = await do({"type": "type", "text": "Y"}, key("Control", "s"))
+    await asyncio.sleep(0.5)
+    assert await text() == "Y\n你好，world\n第二行"
+    path = tmp_path / "shot.jpg"
+    path.write_bytes(base64.b64decode(shown["image"].split(",")[1]))
+    print("  截图：", path)
+    same = await console.screen(UMO, "")
+    clock.lap("截图")
+    print("  画面大小：", options.size_text(len(same["image"])))
+    before = lab.cua.live[UMO].item.active_at
+    await console.screen(UMO, same["seen"])
+    assert lab.cua.live[UMO].item.active_at == before
 
 
 async def test_browser_login_survives(lab):

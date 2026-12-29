@@ -34,6 +34,7 @@ from test_cua_service import (  # noqa: F401
     service_module,
 )
 
+console_module = importlib.import_module(f"{PACKAGE}.core.cua.console")
 drivers = importlib.import_module(f"{PACKAGE}.core.cua.drivers.base")
 CuaError = options.CuaError
 BASH = shutil.which("bash")
@@ -673,7 +674,7 @@ async def test_upload_from_the_page(lab, bay, tmp_path):
 
 
 async def test_sessions_and_charges(lab, bay):
-    await lab.on(cua_create_price=1, cua_run_price=60)
+    await lab.on(cua_create_price=1, cua_run_price=1)
     await lab.rich()
     await lab.rich(account=("qq", "200"))
     await asyncio.gather(write(lab, "a", "1"), write(lab, "b", "1", OTHER_UMO))
@@ -688,6 +689,40 @@ async def test_sessions_and_charges(lab, bay):
     await lab.cua.act(UMO, "stop")
     await lab.use()
     assert lab.balance() == 98 * MONEY
+
+
+async def test_console(lab, bay, monkeypatch):
+    """没有桌面的显示命令行；每条命令接着上一条所在的文件夹。"""
+    await lab.on()
+    await lab.use()
+    console, home = lab.cua.console, await lab.cua.live[UMO].booter.channel.home()
+    assert not console.desktop(UMO)
+    opened = await console.open(UMO)
+    assert opened["mode"] == "shell" and opened["cwd"] == home
+
+    async def run(command, cwd=home):
+        return await console.run(UMO, command, cwd)
+
+    out = await run(
+        "mkdir -p '新 目录' && cd '新 目录' && echo hi > a; printf 没有换行"
+    )
+    assert (out["stdout"], out["code"]) == ("没有换行", 0)
+    # 假的 Neo 把 /workspace 换成了本机的目录
+    assert out["cwd"].endswith("/新 目录")
+    out = await run("cat a; echo bad >&2; exit 3", out["cwd"])
+    assert (out["stdout"], out["code"]) == ("hi\n", 3) and "bad" in out["stderr"]
+    assert out["cwd"].endswith("新 目录") and not out["timeout"]
+    assert (await run("pwd", "/没有"))["stdout"] != "/没有\n"
+    assert (await run("if then"))["code"]
+    assert (await run("cat <<X\n$((6*7)) '\"\nX"))["stdout"] == "42 '\"\n"
+    assert (await run("printf '\\033[31mred\\033[0m'"))["stdout"] == "red"
+    monkeypatch.setattr(console_module, "RUN_SECONDS", 1)
+    out = await run("echo before; sleep 20; echo after")
+    assert out["timeout"] and out["stdout"].strip() == "before"
+    with pytest.raises(CuaError, match="没有桌面"):
+        await console.screen(UMO, "")
+    await lab.cua.act(UMO, "save")
+    assert bay.files()["新 目录/a"] == b"hi\n"
 
 
 async def test_crash_while_deleting(lab, bay):

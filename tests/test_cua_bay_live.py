@@ -9,14 +9,17 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 import os
 
 import pytest
 from astrbot.core.astr_agent_runtime.computer import computer_client as host
 from astrbot.core.astr_agent_runtime.computer.booters import shipyard_neo as official
+from conftest import PACKAGE
 from test_cua_live import OTHER, Clock, options
 from test_cua_service import CHAT_UMO, UMO, Lab
 
+console_module = importlib.import_module(f"{PACKAGE}.core.cua.console")
 SERVERS = {
     "shipyard_neo": ("SM_NEO_LIVE", "shipyard_neo", "/workspace"),
     "shipyard": ("SM_SHIP_LIVE", "shipyard", "$HOME/workspace"),
@@ -109,6 +112,27 @@ async def test_lifecycle(lab):
     assert "-rwxr-xr-x" in listing and "link -> src/a.py" in listing
     # 沙盒里的用户能改恢复出来的文件
     await sh(lab, "echo more >> 项目/src/a.py && rm big.bin")
+
+
+async def test_console(lab, monkeypatch):
+    monkeypatch.setattr(console_module, "RUN_SECONDS", 25)
+    await lab.on()
+    await lab.use()
+    console = lab.cua.console
+    opened = await console.open(UMO)
+    print("\n ", opened)
+    assert opened["mode"] == "shell"
+    out = await console.run(
+        UMO, "mkdir -p 文件 && cd 文件 && echo 你好 > a", opened["cwd"]
+    )
+    assert out["cwd"] == f"{opened['cwd']}/文件" and not out["code"], out
+    out = await console.run(UMO, "cat a; echo bad >&2; exit 3", out["cwd"])
+    assert out["stdout"].startswith("你好\n") and out["code"] == 3, out
+    assert "bad" in out["stdout"] + out["stderr"], out
+    out = await console.run(UMO, "echo before; sleep 100; echo after", out["cwd"])
+    print("  超时：", out)
+    assert out["timeout"] and "before" in out["stdout"] and "after" not in out["stdout"]
+    assert (await console.run(UMO, "echo ok", out["cwd"]))["stdout"].strip() == "ok"
 
 
 async def test_stop_restart_and_reload(lab):

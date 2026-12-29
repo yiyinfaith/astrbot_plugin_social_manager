@@ -107,6 +107,10 @@ async def test_forged_sessions_are_refused(lab, body):  # noqa: F811
     for path, extra in (
         ("cua/action", {"action": "delete"}),
         ("cua/files", {}),
+        ("cua/open", {}),
+        ("cua/screen", {}),
+        ("cua/input", {"actions": [{"type": "click", "x": 1, "y": 1}]}),
+        ("cua/run", {"command": "echo 1"}),
         ("cua/override", {"override": {"enabled": True}}),
     ):
         result = await post(lab, path, **body, **extra)
@@ -237,6 +241,119 @@ async def test_storage_never_shows_keys(lab):  # noqa: F811
         )
 
 
+class Desk:
+    """假的桌面，记下收到的操作。"""
+
+    def __init__(self):
+        self.done, self.shot, self.error = [], b"\xff\xd8one", None
+        self.screen = self.mouse = self.keyboard = self
+
+    async def screenshot(self, format, quality):
+        if self.error:
+            raise self.error
+        return self.shot
+
+    def __getattr__(self, name):
+        async def act(*args):
+            self.done.append((name, *args))
+            self.shot += b"."
+
+        return act
+
+
+async def test_desktop(lab, monkeypatch):  # noqa: F811
+    await lab.on(cua_run_price=1)
+    await lab.rich()
+    target = {**SCOPE, "umo": UMO}
+    assert "没有运行" in (await post(lab, "cua/open", **target))["message"]
+    await lab.use("write a.txt 1")
+    live, desk = lab.cua.live[UMO], Desk()
+    monkeypatch.setattr(type(live.driver), "desktop", lambda *_: desk)
+    assert (await post(lab, "cua/sessions", **SCOPE))["sessions"][0]["desktop"]
+    first = await post(lab, "cua/open", **target)
+    assert first["mode"] == "desktop"
+    assert first["image"].startswith("data:image/jpeg;base64,")
+    # 画面没变时不重复传；只看不影响空闲回收
+    live.item.active_at -= 100
+    used = live.item.active_at, live.used_at
+    same = await post(lab, "cua/screen", **target, seen=first["seen"])
+    assert same == {"seen": first["seen"]}
+    assert used == (live.item.active_at, live.used_at)
+    actions = [
+        {"type": "click", "x": 10.6, "y": 20},
+        {"type": "click", "x": 1, "y": 2, "double": True},
+        {"type": "click", "x": 1, "y": 2, "button": "right"},
+        {"type": "drag", "x": 1, "y": 2, "to_x": 3, "to_y": 4},
+        {"type": "scroll", "x": 1, "y": 2, "dx": 0, "dy": -99},
+        {"type": "type", "text": "你好 a"},
+        {"type": "key", "keys": ["Control", "Shift", "t"]},
+        {"type": "key", "keys": ["PageDown"]},
+        {"type": "key", "keys": ["+"]},
+    ]
+    after = await post(lab, "cua/input", **target, actions=actions, seen=first["seen"])
+    assert after["image"] and after["seen"] != first["seen"]
+    assert desk.done == [
+        ("click", 10, 20, "left"),
+        ("double_click", 1, 2),
+        ("click", 1, 2, "right"),
+        ("drag", 1, 2, 3, 4),
+        ("scroll", 1, 2, 0, -30),
+        ("type", "你好 a"),
+        ("keypress", ["ctrl", "shift", "t"]),
+        ("keypress", ["page_down"]),
+        ("keypress", ["+"]),
+    ]
+    # 管理员的操作推迟回收，但不算会话的使用时长
+    assert live.item.active_at > used[0] and live.used_at == used[1]
+    desk.done.clear()
+    good = {"type": "click", "x": 1, "y": 1}
+    for bad in (
+        None,
+        [],
+        [good] * 51,
+        ["x"],
+        [good, {"type": "eval"}],
+        [{"type": "click", "x": -1, "y": 1}],
+        [{"type": "click", "x": True, "y": 1}],
+        [{"type": "click", "x": float("inf"), "y": 1}],
+        [{**good, "button": "x"}],
+        [{"type": "type", "text": ""}],
+        [{"type": "type", "text": "x" * 5001}],
+        [{"type": "key", "keys": ["中"]}],
+        [{"type": "key", "keys": "a"}],
+        [{"type": "scroll", "x": 1, "y": 1, "dy": 0.5}],
+    ):
+        result = await post(lab, "cua/input", **target, actions=bad)
+        assert result["status"] == "error", bad
+    assert not desk.done
+    events = (await post(lab, "cua/events", **SCOPE))["rows"]
+    assert any("管理员打开了桌面" in x["text"] for x in events)
+    # 桌面坏了时改用命令行
+    desk.error = RuntimeError("no display")
+    fallback = await post(lab, "cua/open", **target)
+    assert fallback["mode"] == "shell" and "no display" in fallback["note"]
+    assert "没有响应" in (await post(lab, "cua/screen", **target))["message"]
+    await lab.cua.act(UMO, "stop")
+    result = await post(lab, "cua/run", **target, command="echo 1")
+    assert "已停止" in result["message"]
+
+
+async def test_manual_work_blocks_recycle(lab):  # noqa: F811
+    await lab.on()
+    await lab.use("write a.txt 1")
+    task = asyncio.create_task(lab.cua.console.run(UMO, "sleep 1", ""))
+    live = lab.cua.live[UMO]
+    while not live.manual:
+        await asyncio.sleep(0)
+    with pytest.raises(options.CuaError, match="正在执行"):
+        await lab.cua.act(UMO, "recycle")
+    await task
+    await lab.cua.act(UMO, "recycle")
+    for command in ("", " ", None, "x" * 20001, "a\0b"):
+        with pytest.raises(options.CuaError):
+            await lab.cua.console.run(UMO, command, "")
+
+
 async def test_bills_refund_and_overview(lab):  # noqa: F811
     await lab.on(cua_create_price=2)
     await lab.rich()
@@ -244,7 +361,7 @@ async def test_bills_refund_and_overview(lab):  # noqa: F811
     bills = await post(lab, "cua/bills", **SCOPE)
     assert bills["total"] == 1
     row = bills["rows"][0]
-    assert (row["kind"], row["units"], row["left"]) == ("创建沙盒", "1 次", "2")
+    assert (row["kind"], row["units"], row["left"]) == ("沙盒创建", "1 次", "2")
     assert not (await post(lab, "cua/bills", platform_id="qq", chat_id="1"))["total"]
     done = await post(lab, "cua/refund", key=row["key"], amount="0.5", note="误扣")
     assert done == {"balance": "98.5"}
@@ -256,7 +373,7 @@ async def test_bills_refund_and_overview(lab):  # noqa: F811
     log = (await post(lab, "billing/log"))["rows"]
     assert log[0]["kind"] == "refund"
     usage = (await post(lab, "billing/usage"))["rows"]
-    assert usage[0]["provider"] == "沙盒 · 创建沙盒" and usage[0]["calls"] == 0
+    assert usage[0]["provider"] == "沙盒 · 沙盒创建" and usage[0]["calls"] == 0
     await lab.cua.act(UMO, "save")
     view = await post(lab, "cua")
     assert view["running"] == 1 and view["files"] == 2 and view["spent"] == "1.5"
@@ -270,7 +387,7 @@ async def test_bills_refund_and_overview(lab):  # noqa: F811
 
 async def test_settings_switch_at_once(lab):  # noqa: F811
     settings = (await post(lab, "bootstrap"))["settings"]
-    assert settings["cua_enabled"] is False and settings["cua_budget_gib"] == 5
+    assert settings["cua_enabled"] is False and settings["cua_total_gib"] == 10
     saved = await post(lab, "settings", **{**settings, "cua_enabled": True})
     assert saved["settings"]["cua_enabled"] and lab.cua.active
     for change in (

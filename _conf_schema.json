@@ -200,43 +200,43 @@
         "hint": "关闭时完全按 AstrBot 自带的方式运行。需要 AstrBot 4.30 或以上，并在 AstrBot 的配置里使用沙盒；版本没有验证过时不会启用"
       },
       "idle_minutes": {
-        "description": "空闲回收（分钟）",
+        "description": "空闲回收时间（分钟）",
         "type": "int",
         "default": 60,
-        "hint": "这么久没有操作就保存文件并回收沙盒。5～10080；开启后代替 AstrBot 里的空闲时间"
+        "hint": "超过该时间没有操作时，保存文件并回收沙盒。5～10080；开启后代替 AstrBot 里的空闲时间"
       },
       "sync_minutes": {
-        "description": "保存间隔（分钟）",
+        "description": "自动保存间隔（分钟）",
         "type": "int",
         "default": 5,
-        "hint": "运行期间每隔这么久增量保存一次文件。1～1440"
+        "hint": "运行期间按该间隔增量保存文件。1～1440"
       },
       "hold_hours": {
-        "description": "超出容量时的保留时间（小时）",
+        "description": "超额保留时间（小时）",
         "type": "int",
         "default": 24,
-        "hint": "有文件因为超出容量没有保存时，沙盒空闲后先保留这么久再回收，0 为一直保留。最多 720"
+        "hint": "有文件因超出容量未保存时，沙盒空闲后继续保留的时间，0 为一直保留。最多 720"
       },
       "cpu": {
-        "description": "每个沙盒的 CPU 核数",
+        "description": "CPU 上限（核）",
         "type": "int",
         "default": 0,
         "hint": "0 为默认值；对新创建的沙盒生效。Shipyard Neo 由它的 Profile 决定，不受这里影响"
       },
       "memory_mb": {
-        "description": "每个沙盒的内存（MiB）",
+        "description": "内存上限（MiB）",
         "type": "int",
         "default": 0,
         "hint": "0 为默认值；对新创建的沙盒生效。Shipyard Neo 由它的 Profile 决定，不受这里影响"
       },
-      "budget_gib": {
-        "description": "全部会话的总容量（GiB）",
+      "total_gib": {
+        "description": "总容量上限（GiB）",
         "type": "float",
-        "default": 5.0,
-        "hint": "按压缩和去重后的实际占用计算，达到后不再保存新的内容，沙盒会保留。0.1～100000"
+        "default": 10.0,
+        "hint": "全部会话按压缩去重后的实际占用计算，达到上限后不再保存新内容，沙盒会保留。0.1～100000"
       },
       "exclude": {
-        "description": "不保存的文件",
+        "description": "保存排除项",
         "type": "list",
         "items": {
           "type": "string"
@@ -272,40 +272,46 @@
         "hint": "以 / 开头的从主目录算起，可以用 * 匹配一级目录；其余的匹配任意位置的文件名或目录名。只影响保存，不会删除沙盒里的文件"
       },
       "run_price": {
-        "description": "运行沙盒的价格（元/小时）",
+        "description": "运行时长价格（元/分钟）",
         "type": "float",
         "default": 0.0,
-        "hint": "不足 1 分钟按 1 分钟算，0 为不收。价格只对「按用量」收费的会话生效，会乘以会话的倍率；「按天」的会话在有效期内已经包含，不另外收"
+        "hint": "不足 1 分钟按 1 分钟计算，0 为不收费。价格只对「按用量」收费的会话生效，并乘以会话的倍率；「按天」的会话在有效期内已包含沙盒，不另外收费"
       },
-      "create_price": {
-        "description": "创建沙盒的价格（元/次）",
-        "type": "float",
-        "default": 0.0,
-        "hint": "创建成功后收一次，0 为不收"
-      },
-      "store_price": {
-        "description": "保存文件的价格（元/GiB·天）",
-        "type": "float",
-        "default": 0.0,
-        "hint": "1 GiB 文件存一天的价格，0 为不收；最多扣到余额为 0，不会因此删除文件"
-      },
-      "store_physical": {
-        "description": "保存文件按压缩去重后的大小收费",
+      "idle_charge": {
+        "description": "空闲时间计费",
         "type": "bool",
         "default": false,
-        "hint": "关闭时按文件大小收"
+        "hint": "关闭时，超过 30 秒没有操作的时间不计费；开启后，运行期间全部计费"
+      },
+      "create_price": {
+        "description": "沙盒创建价格（元/次）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "创建成功后计费一次，0 为不收费"
+      },
+      "store_price": {
+        "description": "文件存储价格（元/GiB·天）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "每 GiB 文件存储一天的价格，0 为不收费；最多扣至余额为 0，不会因此删除文件"
+      },
+      "store_raw": {
+        "description": "按文件原始大小计算存储费用",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时按压缩去重后的大小计算"
       },
       "upload_price": {
-        "description": "上传文件的价格（元/GiB）",
+        "description": "文件上传价格（元/GiB）",
         "type": "float",
         "default": 0.0,
-        "hint": "通过机器人或页面放进沙盒的文件，0 为不收"
+        "hint": "通过机器人或页面传入沙盒的文件，0 为不收费"
       },
       "download_price": {
-        "description": "下载文件的价格（元/GiB）",
+        "description": "文件下载价格（元/GiB）",
         "type": "float",
         "default": 0.0,
-        "hint": "通过机器人或页面从沙盒取出的文件，0 为不收；沙盒自己上网的流量不收"
+        "hint": "通过机器人或页面从沙盒取出的文件，不含沙盒自身的网络流量，0 为不收费"
       }
     }
   }

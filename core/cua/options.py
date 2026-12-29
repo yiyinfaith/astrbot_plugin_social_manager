@@ -52,10 +52,10 @@ FIXED_EXCLUDES = [
 RUN, CREATE, STORE, UPLOAD, DOWNLOAD = "run", "create", "store", "upload", "download"
 KINDS = {
     RUN: "运行时长",
-    CREATE: "创建沙盒",
+    CREATE: "沙盒创建",
     STORE: "文件存储",
-    UPLOAD: "上传文件",
-    DOWNLOAD: "下载文件",
+    UPLOAD: "文件上传",
+    DOWNLOAD: "文件下载",
 }
 # 用量记录里的来源，和模型的提供商 ID 区分开
 USAGE_PREFIX = "cua:"

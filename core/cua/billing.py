@@ -1,4 +1,4 @@
-"""沙盒的收费：运行时长、创建次数、文件存储和上传下载，都从会话已有的余额里扣。
+"""沙盒的收费：运行时长、沙盒创建、文件存储和上传下载，都从会话已有的余额里扣。
 
 每一项都记累计的总量，由账本按总量结算；重复结算、重启后再结算都不会多收。
 """
@@ -34,8 +34,8 @@ STORE_GAP = 1800
 STORE_EVERY = 600
 # 各项价格的设置名，和 1 个用量单位占价格单位的多少分之一
 PRICES = {
-    # 单位是秒，价格按小时
-    RUN: ("cua_run_price", 3600),
+    # 单位是秒，价格按分钟
+    RUN: ("cua_run_price", 60),
     CREATE: ("cua_create_price", 1),
     # 单位是 MiB·分钟，价格按 GiB·天
     STORE: ("cua_store_price", GIB // MIB * 1440),
@@ -116,7 +116,7 @@ class CuaBilling:
             return
         item.metered_at = now
         await self.db.save_workspace(item)
-        size = item.physical if self.settings["cua_store_physical"] else item.logical
+        size = item.logical if self.settings["cua_store_raw"] else item.physical
         if not size or not 0 < passed <= STORE_GAP:
             return
         day = self._today()

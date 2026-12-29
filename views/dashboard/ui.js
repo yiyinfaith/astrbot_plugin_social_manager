@@ -114,7 +114,8 @@ export function toast(message, kind = "success") {
 
 // ---------- 对话框 ----------
 
-export function dialog({ title, body, actions, width = 440 }) {
+/** raw 选中的元素自己处理全部按键。 */
+export function dialog({ title, body, actions, width = 440, raw }) {
   return new Promise((resolve) => {
     const before = document.activeElement;
     const finish = (value) => {
@@ -126,6 +127,7 @@ export function dialog({ title, body, actions, width = 440 }) {
     const onKey = (event) => {
       // 下拉框展开时按键归它，按 Esc 只收起下拉框
       if (openMenu) return;
+      if (raw && event.target.closest?.(raw)) return;
       if (event.key === "Escape") {
         event.stopPropagation();
         finish(null);

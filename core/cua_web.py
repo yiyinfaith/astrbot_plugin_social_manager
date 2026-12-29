@@ -63,7 +63,7 @@ def clean_settings(body: dict[str, Any]) -> dict[str, Any]:
             value = value is True
         elif isinstance(default, list):
             if not isinstance(value, list) or len(value) > 200:
-                raise ConfigError("不保存的内容应为列表，最多 200 项")
+                raise ConfigError("保存排除项应为列表，最多 200 项")
             value = list(dict.fromkeys(str(x).strip()[:200] for x in value))
             value = [x for x in value if x]
         else:
@@ -95,6 +95,10 @@ class CuaApi:
             ("cua", self.overview, "POST", "沙盒的总体情况"),
             ("cua/sessions", self.sessions, "POST", "一个群、私聊或全部会话的沙盒"),
             ("cua/action", self.action, "POST", "启动、停止、回收等操作"),
+            ("cua/open", self.open, "POST", "打开沙盒的桌面或命令行"),
+            ("cua/screen", self.screen, "POST", "沙盒桌面现在的画面"),
+            ("cua/input", self.input, "POST", "在沙盒桌面上点击和打字"),
+            ("cua/run", self.run, "POST", "在沙盒里执行命令"),
             ("cua/override", self.override, "POST", "单独设置一个会话"),
             ("cua/files", self.files, "POST", "已保存的文件"),
             ("cua/put", self.put, "POST", "把上传的文件放进工作区"),
@@ -175,6 +179,7 @@ class CuaApi:
             "state_label": STATES.get(state, "没有运行"),
             # 有记录但没有接上的，不能保存，只能重试或重建
             "attached": live is not None,
+            "desktop": cua.console.desktop(umo),
             "busy": umo in cua.jobs or umo in cua.booting,
             "created_at": item.created_at if item else 0,
             "active_at": max(
@@ -243,6 +248,23 @@ class CuaApi:
         month = clock.now().strftime("%Y-%m-01")
         return {"message": message, "session": await self._session(umo, month)}
 
+    # ---------- 直接操作 ----------
+
+    async def open(self, body: dict[str, Any]) -> dict[str, Any]:
+        return await self.cua.console.open(self._umo(body))
+
+    async def screen(self, body: dict[str, Any]) -> dict[str, Any]:
+        seen = str(body.get("seen") or "")
+        return await self.cua.console.screen(self._umo(body), seen)
+
+    async def input(self, body: dict[str, Any]) -> dict[str, Any]:
+        umo, seen = self._umo(body), str(body.get("seen") or "")
+        return await self.cua.console.input(umo, body.get("actions"), seen)
+
+    async def run(self, body: dict[str, Any]) -> dict[str, Any]:
+        umo, cwd = self._umo(body), body.get("cwd")
+        return await self.cua.console.run(umo, body.get("command"), cwd)
+
     async def override(self, body: dict[str, Any]) -> dict[str, Any]:
         umo = self._umo(body)
         values = self.cua.permissions.clean_override(body.get("override"))
@@ -288,7 +310,7 @@ class CuaApi:
             await found.save(temp)
             size = temp.stat().st_size
             if size > self.cua.blobs.budget:
-                return error_response("文件超过了全部会话的总容量")
+                return error_response("文件超过了总容量上限")
             self._uploads[token], temp = (temp, time.monotonic()), None
             return json_response({"token": token, "size": size})
         except (ConfigError, CuaError) as exc:

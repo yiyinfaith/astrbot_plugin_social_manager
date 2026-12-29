@@ -120,6 +120,11 @@ class CuaDriver(Driver):
         runtime = getattr(booter, "_runtime", None)
         return runtime and runtime.shell
 
+    def desktop(self, booter: Any) -> Any:
+        sandbox = getattr(getattr(booter, "_runtime", None), "sandbox", None)
+        parts = ("screen", "mouse", "keyboard")
+        return sandbox if all(hasattr(sandbox, x) for x in parts) else None
+
     def ref_of(self, booter: Any) -> str:
         return str(getattr(booter._runtime.sandbox, "name", "") or "")
 

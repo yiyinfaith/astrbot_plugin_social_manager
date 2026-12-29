@@ -1,12 +1,12 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.10-3";
-import { broadcastView } from "./broadcast.js?v=1.0.10-3";
-import { sandboxSettings } from "./cua.js?v=1.0.10-3";
-import { Editor } from "./editor.js?v=1.0.10-3";
-import { LOGOS } from "./logos.js?v=1.0.10-3";
-import { statsSettings } from "./stats.js?v=1.0.10-3";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-3";
+import { renderBilling } from "./billing.js?v=1.0.10-4";
+import { broadcastView } from "./broadcast.js?v=1.0.10-4";
+import { sandboxSettings } from "./cua.js?v=1.0.10-4";
+import { Editor } from "./editor.js?v=1.0.10-4";
+import { LOGOS } from "./logos.js?v=1.0.10-4";
+import { statsSettings } from "./stats.js?v=1.0.10-4";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-4";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -42,7 +42,7 @@ let editor = null;
 let unsaved = () => "";
 
 // 只读取内容的接口，断线时可以放心重试
-const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "feed/times", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage", "cua", "cua/sessions", "cua/files", "cua/storage", "cua/events", "cua/bills"]);
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "feed/times", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage", "cua", "cua/sessions", "cua/screen", "cua/files", "cua/storage", "cua/events", "cua/bills"]);
 const RETRY_AFTER = [300, 1200];
 const BROKEN = /status code (502|503|504)\b|network error/i;
 

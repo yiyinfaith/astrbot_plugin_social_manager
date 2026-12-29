@@ -34,7 +34,7 @@ def started():
 
 
 class Rules:
-    """不保存的内容；写法见插件的「不保存的文件」。"""
+    """不保存的内容；写法见插件的「保存排除项」。"""
 
     def __init__(self, rules):
         self.names, self.paths = [], []

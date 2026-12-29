@@ -94,6 +94,9 @@ class FakeSandbox:
             box.write(words[1], words[2])
         elif words[0] == "sleep":
             await asyncio.sleep(float(words[1]))
+        elif words[0] == "S=$(command":
+            # 页面上的命令行；真的执行在 test_cua_bay 里试
+            await asyncio.sleep(0.2)
         elif words[0] in ("mkdir", "rm", "python3"):
             out = await box.run(command, 10)
         return SimpleNamespace(stdout=out, stderr="", returncode=0)
@@ -260,6 +263,7 @@ class Lab(Harness):
         for live in self.cua.live.values():
             live.item.active_at -= seconds
             live.ticked -= seconds
+            live.used_at -= seconds
             live.saved_at -= seconds
             live.retry_at -= seconds
             live.admin_at -= seconds
@@ -906,7 +910,7 @@ async def test_free_when_nothing_is_priced(lab):
 
 
 async def test_run_and_create_prices(lab, machine):
-    await lab.on(cua_run_price=6, cua_create_price=0.5)
+    await lab.on(cua_run_price=0.1, cua_create_price=0.5)
     await lab.rich()
     await lab.use()
     assert lab.balance() == 99_500_000
@@ -917,7 +921,7 @@ async def test_run_and_create_prices(lab, machine):
         await lab.tick()
 
     await run(30)
-    # 不足一分钟按一分钟：6 / 60
+    # 不足一分钟按一分钟
     assert lab.balance() == 99_400_000
     await run(20)
     assert lab.balance() == 99_400_000
@@ -938,8 +942,43 @@ async def test_run_and_create_prices(lab, machine):
     assert today == [0, 0, 900_000]
 
 
+async def test_idle_time(lab):
+    """默认只收使用中的时间；开启后收整个运行期间的。"""
+    await lab.on(cua_run_price=1)
+    await lab.rich()
+    await lab.use()
+    live, now = lab.cua.live[UMO], time.time()
+
+    async def idle(seconds):
+        live.ticked = live.used_at = now - seconds
+        live.item.active_at = int(now - seconds)
+        live.item.seconds = 0
+        await lab.tick()
+        return round(live.item.seconds)
+
+    assert await idle(20) == 20
+    # 只执行一条命令，不会算成 2 分钟
+    assert await idle(50) == service_module.IDLE_SECONDS == 30
+    assert lab.balance() == 99 * MONEY
+    await lab.tick()
+    assert round(live.item.seconds) == 30
+    # 空闲之后又用到：中间的不算
+    live.ticked = live.used_at = time.time() - 50
+    await lab.use()
+    assert round(live.item.seconds) == 60
+    # 执行时间很长的命令，全程都算
+    live.item.seconds, live.inflight = 0, 1
+    live.used_at = time.time() - 1000
+    live.ticked = time.time() - 15
+    await lab.tick()
+    live.inflight = 0
+    assert round(live.item.seconds) == 15
+    await lab.app.store.save_settings({"cua_idle_charge": True})
+    assert await idle(50) == 50
+
+
 async def test_free_accounts_are_not_charged_later(lab):
-    await lab.on(cua_run_price=6)
+    await lab.on(cua_run_price=0.1)
     await lab.use()
     lab.cua.live[UMO].ticked -= 30
     await lab.tick()
@@ -951,7 +990,7 @@ async def test_free_accounts_are_not_charged_later(lab):
     assert lab.balance() == 100 * MONEY
     lab.cua.live[UMO].item.seconds = 3601
     await lab.tick()
-    # 之前的 1 分钟不收，后面的 60 分钟按 1 小时收
+    # 之前的 1 分钟不收，只收后面的 60 分钟
     assert lab.balance() == 94 * MONEY
 
 
@@ -976,7 +1015,7 @@ async def test_traffic_price(lab, tmp_path):
 
 
 async def test_store_price_and_empty_balance(lab):
-    await lab.on(cua_store_price=1440)
+    await lab.on(cua_store_price=1440, cua_store_raw=True)
     await lab.rich(3 * MONEY)
     await lab.use()
     lab.cua.live[UMO].booter.channel  # noqa: B018
@@ -1001,7 +1040,7 @@ async def test_store_price_and_empty_balance(lab):
 
 
 async def test_settling_twice_charges_once(lab):
-    await lab.on(cua_run_price=60, cua_create_price=1)
+    await lab.on(cua_run_price=1, cua_create_price=1)
     await lab.rich()
     await lab.use()
     lab.cua.live[UMO].ticked -= 50

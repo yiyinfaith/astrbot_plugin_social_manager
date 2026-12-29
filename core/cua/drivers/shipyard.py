@@ -84,6 +84,8 @@ class ShipyardDriver(Driver):
     label = "Shipyard"
     module = "shipyard"
     booter = "ShipyardBooter"
+    # 服务端约 30 秒没有结果就断开
+    patience = 25
     packages = (("Shipyard SDK", "shipyard-python-sdk", ((0, 2), (0, 3))),)
     install = (
         "没有安装 Shipyard SDK，请在 AstrBot 的环境里执行 "

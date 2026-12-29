@@ -125,6 +125,8 @@ class Driver:
     channel: type[ShellChannel] = ShellChannel
     # 由单独的服务管理：会自己停掉不用的，文件留着；地址、密钥改过以后可以重新接上
     served = True
+    # 一条命令最多能等多久
+    patience = 60
 
     def __init__(self) -> None:
         self.versions: dict[str, str] = {}
@@ -161,6 +163,10 @@ class Driver:
     def shell(self, booter: Any) -> Any:
         """官方的命令组件；沙盒没有接上时为空。"""
         raise NotImplementedError
+
+    def desktop(self, booter: Any) -> Any:
+        """有桌面的返回官方 SDK 的沙盒，可以截图和操作鼠标、键盘；没有时为空。"""
+        return None
 
     def owns(self, booter: Any) -> bool:
         """是不是这种沙盒，并且已经在运行。"""
