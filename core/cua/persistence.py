@@ -175,7 +175,7 @@ class Persistence:
     ) -> Saved:
         """增量保存；全部内容都存好后才一次性换成新的清单，失败时旧的清单不变。"""
         async with self.lock(workspace.umo):
-            async with Guest(channel, self.temp) as guest:
+            async with channel.guest(self.temp) as guest:
                 if final:
                     await channel.settle()
                     await guest.call("quiesce", wait=5)
@@ -184,12 +184,14 @@ class Persistence:
     async def _save(
         self, workspace: Workspace, guest: Guest, exclude: list[str], quota: int
     ) -> Saved:
+        channel, system = guest.channel, guest.channel.system
         info = await guest.call(
             "scan",
-            root=guest.channel.root,
-            everything=guest.channel.everything,
-            since=guest.channel.since,
-            exclude=exclude,
+            root=channel.root,
+            everything=channel.everything,
+            age=None if channel.born is None else int(time.time() - channel.born) + 1,
+            exclude=[*exclude, *system.excludes],
+            only=system.only,
             limit=FILES_MAX,
             out=guest.path("scan"),
         )
@@ -220,6 +222,10 @@ class Persistence:
                 entry.target,
             )
             known = old.get(entry.path)
+            if known and known.kind == entry.kind and not system.modes:
+                # 这里看不到真正的权限，换回别的系统时还要用
+                row = replace(row, mode=known.mode)
+                entry.mode = known.mode
             if entry.kind != "f":
                 rows[entry.path] = row
             elif known and self._same(known, entry):
@@ -242,9 +248,10 @@ class Persistence:
                 # 读不出来时保留上次存的
                 if path in old:
                     rows[path] = old[path]
-        # 读不了的目录，里面上次存的也留着
+        # 读不了的目录里的，和这种系统放不进去的，上次存的都留着
+        refused = system.refused(old.values())
         for path, row in old.items():
-            if path not in rows and path.startswith(tuple(closed)):
+            if path not in rows and (path in refused or path.startswith(tuple(closed))):
                 rows[path] = row
         if self._fit(rows, old, quota, skipped):
             result.over = True
@@ -478,7 +485,9 @@ class Persistence:
             rows = await self.db.files(workspace.umo)
             if not rows:
                 return []
-            async with Guest(channel, self.temp) as guest:
+            refused = channel.system.refused(rows.values())
+            rows = {k: v for k, v in rows.items() if k not in refused}
+            async with channel.guest(self.temp) as guest:
                 if keep:
                     await guest.call(
                         "scan",
@@ -491,8 +500,12 @@ class Persistence:
                     entries, _ = await asyncio.to_thread(
                         _parse_scan, await guest.fetch("scan")
                     )
-                    kinds = {x.path: x.kind for x in entries}
-                    for path in list(rows):
+                    cased = channel.system.cased
+                    kinds = {
+                        x.path if cased else x.path.casefold(): x.kind for x in entries
+                    }
+                    for name in list(rows):
+                        path = name if cased else name.casefold()
                         above = [
                             path[:i] for i, letter in enumerate(path) if letter == "/"
                         ]
@@ -500,7 +513,7 @@ class Persistence:
                         if path in kinds or any(
                             kinds.get(x, "d") != "d" for x in above
                         ):
-                            del rows[path]
+                            del rows[name]
                 return await self._restore(workspace.umo, guest, rows, skip_broken)
 
     async def _restore(
@@ -604,9 +617,7 @@ class Persistence:
                 await asyncio.to_thread(write, offset, content)
 
             await parallel([lambda d=d, o=o, n=n: load(d, o, n) for d, o, n in wanted])
-            remote = guest.path("data")
-            await guest.channel.put(local, remote)
-            local.unlink()
+            remote = await guest.push("data")
         await guest.send("index", batch)
         await guest.call(
             "unpack",
@@ -615,7 +626,7 @@ class Persistence:
             data=remote,
         )
         if remote:
-            await guest.channel.run(f"rm -f {remote}", 20)
+            await guest.discard("data")
 
     # ---------- 页面上的文件操作 ----------
 

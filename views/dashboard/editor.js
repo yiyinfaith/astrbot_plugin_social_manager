@@ -1,11 +1,11 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.11";
-import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.11";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.11";
-import { imageBox } from "./images.js?v=1.0.11";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.11";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.11";
+import { editWallet, expiryText } from "./billing.js?v=1.0.12";
+import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.12";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.12";
+import { imageBox } from "./images.js?v=1.0.12";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.12";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.12";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",

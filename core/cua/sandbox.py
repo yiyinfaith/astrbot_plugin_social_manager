@@ -49,7 +49,7 @@ def adopt(service: CuaService, driver: Driver, booter: Any, umo: str) -> Any:
     """把官方的沙盒对象换成加上检查的子类，已经接上的沙盒照样能用。"""
     booter.service, booter.driver, booter.umo = service, driver, umo
     booter.sandbox_name = ""
-    booter.channel = driver.channel(driver, booter)
+    booter.channel = driver.channel_for(booter)
     booter.__class__ = managed(driver.official)
     return booter
 

@@ -1,7 +1,7 @@
 """接管 AstrBot 自带的沙盒。
 
-AstrBot 没有沙盒生命周期的公共钩子，所以换掉 computer_client 里的两个函数：创建沙盒对象
-的，和读取空闲时间的（空闲回收由插件负责，要先保存文件）。AstrBot 和各种沙盒的 SDK 更新后
+AstrBot 没有沙盒生命周期的公共钩子，所以换掉 computer_client 里的三个函数：创建沙盒对象
+的，读取空闲时间的（空闲回收由插件负责，要先保存文件），和往沙盒里放技能的。AstrBot 和各种沙盒的 SDK 更新后
 接口可能变化，启用前逐项核对，有任何一项对不上就不启用那一种。
 """
 
@@ -35,12 +35,17 @@ HOST_NAMES: dict[str, tuple[str, ...] | None] = {
     "_clear_cua_idle_state": ("session_id",),
     "get_booter": ("context", "session_id"),
     "reset_session_sandbox": ("context", "session_id"),
+    "_sync_skills_to_sandbox": ("booter",),
     "session_booter": None,
     "_session_locks": None,
 }
 # 要能从这些函数里看到对模块变量的引用，换掉才有用
 CALLERS = {
-    "get_booter": ("create_session_booter", "_get_cua_idle_timeout"),
+    "get_booter": (
+        "create_session_booter",
+        "_get_cua_idle_timeout",
+        "_sync_skills_to_sandbox",
+    ),
     "reset_session_sandbox": ("create_session_booter",),
 }
 # AstrBot 没有写用哪种沙盒时的默认值
@@ -144,6 +149,7 @@ class Adapter:
         active = self._active = [True]
         create = self._create = self.host.create_session_booter
         idle = self.host._get_cua_idle_timeout
+        sync = self.host._sync_skills_to_sandbox
 
         def create_session_booter(sandbox_cfg: dict, session_id: str) -> Any:
             kind = sandbox_cfg.get("booter", DEFAULT_KIND)
@@ -154,9 +160,18 @@ class Adapter:
         def _get_cua_idle_timeout(config: dict) -> float:
             return 0.0 if active[0] else idle(config)
 
+        async def _sync_skills_to_sandbox(booter: Any) -> None:
+            channel = getattr(booter, "channel", None)
+            if active[0] and channel and not channel.system.python:
+                # 放技能的脚本只能在有 python3 的系统里执行，失败时 AstrBot 会关掉沙盒
+                logger.debug("[社交] %s 沙盒里不放技能", channel.system.label)
+                return
+            await sync(booter)
+
         for original, wrapper in (
             (create, create_session_booter),
             (idle, _get_cua_idle_timeout),
+            (sync, _sync_skills_to_sandbox),
         ):
             name = wrapper.__name__
             wrapper.__wrapped__ = original

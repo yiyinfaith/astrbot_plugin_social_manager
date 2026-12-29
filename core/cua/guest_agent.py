@@ -12,12 +12,20 @@ import os
 import shutil
 import signal
 import stat
+import subprocess
 import sys
 import time
 
 MARK = "@@SOCIAL@@"
 # 镜像自带的文件，创建时间一定早于沙盒启动；留出余量，避免时钟误差漏掉用户的文件
 MARGIN = 120 * 10**9
+MAC_BROWSERS = (
+    "Google Chrome",
+    "Chromium",
+    "Microsoft Edge",
+    "Brave Browser",
+    "firefox",
+)
 BROWSERS = ("chrome", "chromium", "firefox", "firefox-esr", "msedge", "brave")
 
 
@@ -47,10 +55,11 @@ def started():
 
 
 class Rules:
-    """不保存的内容；写法见插件的「保存排除项」。"""
+    """不保存的内容；写法见插件的「保存排除项」。only 是目录里只保存哪些。"""
 
-    def __init__(self, rules):
+    def __init__(self, rules, only=None):
         self.names, self.paths = [], []
+        self.only = [(k, [f"{k}/{x}" for x in v]) for k, v in (only or {}).items()]
         for rule in rules:
             if rule.startswith("/"):
                 self.paths.append(rule.strip("/").split("/"))
@@ -60,6 +69,12 @@ class Rules:
     def match(self, parts):
         if any(fnmatch.fnmatchcase(parts[-1], x) for x in self.names):
             return True
+        path = "/".join(parts)
+        for folder, kept in self.only:
+            if path.startswith(folder + "/") and not any(
+                f"{path}/".startswith(x + "/") or x.startswith(path + "/") for x in kept
+            ):
+                return True
         return any(
             len(rule) == len(parts)
             and all(fnmatch.fnmatchcase(a, b) for a, b in zip(parts, rule))  # noqa: B905
@@ -69,11 +84,14 @@ class Rules:
 
 def scan(args):
     """列出要保存的内容，每行一条：[路径, 类型, 权限, 修改时间, 状态时间, 大小, 链接目标]。"""
-    root, rules = args["root"] or os.path.expanduser("~"), Rules(args["exclude"])
+    root = args["root"] or os.path.expanduser("~")
+    rules = Rules(args["exclude"], args.get("only"))
     start = 0 if args.get("everything") else created()
-    # since 是插件记下的创建时间，没有 /.dockerenv 时靠它
-    if start and args.get("since"):
-        start = min(start, args["since"])
+    # age 是插件创建它以后过了几秒，没有 /.dockerenv 或 /proc 时靠它；
+    # 虚拟机里的时钟可能不准，所以按这里现在的时间往回算
+    if not args.get("everything") and args.get("age") is not None:
+        known = time.time_ns() - int(args["age"]) * 10**9
+        start = min(start, known) if start else known
     start = start - MARGIN if start else 0
     device = os.lstat(root).st_dev
     count, errors = 0, []
@@ -265,6 +283,8 @@ def seal(args):
 
 def quiesce(args):
     """最后一次保存前正常关闭浏览器，让它把登录状态写到文件里。"""
+    if sys.platform == "darwin":
+        return quiesce_mac(args)
     found = []
     for pid in os.listdir("/proc") if os.path.isdir("/proc") else ():
         if not pid.isdigit():
@@ -282,6 +302,23 @@ def quiesce(args):
         found = [x for x in found if os.path.exists("/proc/" + x)]
         time.sleep(0.1)
     return {"left": len(found)}
+
+
+def quiesce_mac(args):
+    def signal_all(*options):
+        return [
+            x
+            for x in MAC_BROWSERS
+            if not subprocess.call(
+                ["/usr/bin/pkill", *options, "-x", x], stderr=subprocess.DEVNULL
+            )
+        ]
+
+    left, end = signal_all("-TERM"), time.time() + args["wait"]
+    while left and time.time() < end:
+        time.sleep(0.1)
+        left = signal_all("-0")
+    return {"left": len(left)}
 
 
 def main():

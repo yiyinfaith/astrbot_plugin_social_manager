@@ -527,7 +527,7 @@
 
 | 沙盒 | 支持的版本 | 保存哪里的文件 | 说明 |
 | --- | --- | --- | --- |
-| CUA | `cua` 0.31、`cua-sandbox` 0.10 | 主目录 | 有桌面和浏览器，登录状态会一起保存；只支持 Linux 沙盒 |
+| CUA | `cua` 0.31–0.35、`cua-sandbox` 0.10 | 主目录 | 有桌面和浏览器，登录状态会一起保存；Linux、Windows、macOS 和 Android 都可以用，后三种见「[其他系统的沙盒](#其他系统的沙盒)」 |
 | Shipyard Neo | `shipyard-neo-sdk` 0.2 | `/workspace` | CPU 和内存由它的 Profile 决定；浏览器的登录状态不在 `/workspace` 里，不会保存；它的服务端设成共用浏览器时，登录状态所有会话都能用到 |
 | Shipyard | `shipyard-python-sdk` 0.2 | 每个会话的 `workspace` 文件夹 | 没有桌面和浏览器；每个会话单独用一个容器 |
 
@@ -555,11 +555,50 @@
 
 只保存上面表格里的目录，用 `apt` 安装的软件和其他位置的改动不保存。缓存、临时目录和回收站默认不保存，可以在「保存排除项」里修改。
 
+### 其他系统的沙盒
+
+CUA 默认用 Linux。想换成其他系统，在 AstrBot 配置里把「CUA 操作系统类型」改成 Windows、macOS 或 Android，原来的文件会带到新的系统里。权限、容量、收费、暂停、回收和页面操作的用法都和 Linux 一样，区别如下：
+
+| 系统 | 运行方式 | 需要的条件 | 保存哪里的文件 |
+| --- | --- | --- | --- |
+| Windows | 虚拟机（Windows Server 2022 评估版） | 支持 KVM 的 Linux 服务器、QEMU；每个沙盒至少 4 GB 内存，硬盘至少留 25 GB | 用户目录，包括浏览器的登录状态；其他程序放在 `AppData` 里的数据不保存 |
+| macOS | 虚拟机 | Apple 芯片的 Mac，硬盘至少留 60 GB | 主目录，包括浏览器的登录状态；`Library` 里的其他内容不保存 |
+| Android | 模拟器（Android 14） | 支持 KVM 的 Linux 服务器、Java；每个沙盒至少 3 GB 内存，硬盘至少留 15 GB | `/sdcard`；安装的应用和登录状态不保存 |
+
+> **macOS 沙盒没有实际测试过**，只按 CUA 的接口和文档编写。Windows 和 Android 沙盒在 Debian 13 上测试过。
+
+其他要注意的：
+
+- 大多数云服务器不支持 KVM。执行 `ls /dev/kvm`，提示文件不存在就不能运行 Windows 和 Android 沙盒。CPU 性能不够时会很卡，Android 还可能自己重启界面，建议给每个沙盒至少留 4 个核。
+- 新建要几分钟，慢的服务器要 10 分钟以上，所以放在后台启动：机器人会先回复正在启动，过几分钟再用就可以了。可以把「空闲回收时间」调长，减少重新创建。
+- Windows 和 Android 沙盒里不能使用 AstrBot 的技能，Android 也不能使用 Python 工具；命令、文件和桌面工具不受影响。Windows 的命令由 PowerShell 执行。
+- 从 Linux 换过来时，软链接和名称里带有 `:`、`?` 等字符的文件放不进去，会继续保留在已保存的文件里，换回 Linux 后恢复。
+
+#### 安装 Windows 沙盒需要的软件
+
+```bash
+apt install qemu-system-x86 qemu-utils ovmf openssh-client passt
+```
+
+- 需要 `cua` 0.35 或更高版本：在 AstrBot 的环境里执行 `pip install -U cua`。
+- Debian 13 自带的 `passt` 有问题，会让沙盒一直启动失败，要换成 backports 里的版本：`apt install -t trixie-backports passt`。
+- 不能用 root 运行 AstrBot，否则虚拟机的隔离网络启动不了。请换成普通用户，并加入 `kvm` 组：`usermod -aG kvm 用户名`。
+- 镜像约 7 GB，上游每天都会更新，每次更新都会重新下载。建议在 [镜像列表](https://github.com/trycua/cua/pkgs/container/windows) 里选一个带日期的版本，再给运行 AstrBot 的进程设置环境变量固定下来，例如 `CUA_IMAGE_WINDOWS=ghcr.io/trycua/windows:2022-20261229-99a0530`。
+
+#### 安装 Android 沙盒需要的软件
+
+先安装 Java：`apt install default-jre-headless`。Android SDK 第一次使用时会自动安装，但装好后有 6 到 7 GB，10 分钟内没有装完就会失败。网络较慢时，请先用 `sdkmanager` 装好：
+
+```bash
+~/.cua/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=$HOME/.cua/android-sdk \
+  "platform-tools" "emulator" "platforms;android-34" "system-images;android-34;google_apis;x86_64"
+```
+
 ### 查看和操作
 
 - **群聊管理 → 群管理**、**私聊管理 → 私聊管理** 里的「沙盒」：状态、文件占用、本月消费，以及启动、停止、重启、回收、重建、立即保存、恢复、清空文件和删除全部数据；点「文件」可以查看、上传和下载，点「记录」查看运行和收费记录。
 - **全局设置 → 沙盒情况**：所有会话的汇总和记录。网页聊天等不属于群和私聊的会话在这里管理。
-- **操作桌面 / 命令行**：沙盒运行时，可以直接在页面里操作它，适合登录网站、过验证码和排查问题。CUA 显示桌面画面，可以点击、拖动、滚动和打字，中文在画面下方的输入框里输入；Shipyard Neo 和 Shipyard 显示命令行，每条命令最多执行 60 秒（Shipyard 为 25 秒）。只有能登录 AstrBot 面板的人可以使用，不另外开放端口；机器人可以同时操作。只看画面不会推迟空闲回收，管理员的操作不计入使用时长。
+- **操作桌面 / 命令行**：沙盒运行时，可以直接在页面里操作它，适合登录网站、过验证码和排查问题。CUA 显示桌面画面，可以点击、拖动、滚动和打字，中文在画面下方的输入框里输入（Android 的右键相当于长按）；Shipyard Neo 和 Shipyard 显示命令行，每条命令最多执行 60 秒（Shipyard 为 25 秒）。只有能登录 AstrBot 面板的人可以使用，不另外开放端口；机器人可以同时操作。只看画面不会推迟空闲回收，管理员的操作不计入使用时长。
 - 停止是暂停运行，仍然占用内存；想释放内存用「回收」。
 - AstrBot 自带的 `/sandbox reset` 会删除沙盒和已保存的文件。
 

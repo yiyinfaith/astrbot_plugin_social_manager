@@ -11,7 +11,6 @@ import base64
 import hashlib
 import re
 import secrets
-import shlex
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -232,20 +231,11 @@ class Console:
             raise CuaError(f"命令太长，最多 {COMMAND_MAX} 个字")
         cwd = cwd if isinstance(cwd, str) and "\0" not in cwd else ""
         mark = secrets.token_hex(8)
-        script = (
-            f"""trap 'c=$?; printf "\\n{mark}%s\\n" "$PWD"; exit $c' EXIT\n"""
-            f"cd -- {shlex.quote(cwd or '.')} 2>/dev/null || cd\n{command}\n"
-        )
         limit = self._limit(self._live(umo))
-        # 超时由沙盒里的 timeout 结束，已经输出的内容还在
-        full = (
-            "S=$(command -v bash || echo sh); if command -v timeout >/dev/null; then"
-            f' timeout -k 2 {limit} "$S" -c {shlex.quote(script)};'
-            f' else "$S" -c {shlex.quote(script)}; fi </dev/null'
-        )
         async with self._operate(umo) as live:
             if not await self.service.resume(live):
                 raise CuaError("沙盒已经不在了，请重新启动")
+            full = await live.booter.channel.console(command, cwd, mark, limit)
             shell, start = live.driver.shell(live.booter), time.monotonic()
             try:
                 result = await shell.exec(full, timeout=limit + 10)
@@ -259,6 +249,7 @@ class Console:
             out = out.removesuffix("\n") + tail
         else:
             out = rest
+        cwd = cwd.rstrip("\r")
         code = result.get("exit_code")
         return {
             "stdout": _tidy(out),

@@ -112,6 +112,10 @@ class CuaDenied(CuaError):
     """会话现在不能使用沙盒。"""
 
 
+class Starting(CuaError):
+    """要启动几分钟，已经放到后台。"""
+
+
 class Gone(CuaError):
     """沙盒已经不在了，里面没保存的内容也没了。"""
 

@@ -10,6 +10,7 @@ import shutil
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -35,11 +36,13 @@ from .options import (
     CuaError,
     Elsewhere,
     Gone,
+    Starting,
     size_text,
 )
 from .permissions import Permissions
 from .persistence import Persistence, clean_path
 from .sandbox import adopt, new_name, release
+from .systems import LINUX
 from .vault import Vault
 
 if TYPE_CHECKING:
@@ -47,6 +50,10 @@ if TYPE_CHECKING:
 
 TICK = 15
 READY_SECONDS = 30
+# 每次检查最多等多久；连上时系统还没有启动完的，会一直没有回应
+PROBE_SECONDS = 12
+# 虚拟机和模拟器在后台启动时
+SLOW_SECONDS = 900
 # 沙盒没有响应时，隔几秒再试
 PROBES = (0, 1, 3)
 # 重新连接后最多等多久
@@ -68,6 +75,9 @@ EVICT_SECONDS = 300
 # 数量到上限的记录，多久最多写一次
 FULL_NOTE_SECONDS = 600
 RESTARTING = "社交管理插件正在重启，请稍后再试"
+STARTING = "{} 沙盒正在启动，需要几分钟，请稍后再使用"
+# 正在后台执行，可以一直等到启动完
+_patient: ContextVar[bool] = ContextVar("social_cua_patient", default=False)
 
 
 @dataclass
@@ -129,6 +139,8 @@ class CuaService:
         self._full_at = 0.0
         # 下次创建时跳过损坏文件的会话
         self.lenient: set[str] = set()
+        # 在后台启动失败的会话和原因，下次使用时告诉对方
+        self.failed: dict[str, str] = {}
         self.opened = False
         # 没有启用的原因
         self.problem = ""
@@ -295,7 +307,11 @@ class CuaService:
 
     def _booter_for(self, item: Sandbox) -> Any:
         """给有记录、还没有接上的沙盒用。"""
-        return self._make(item.kind, self._sandbox_cfg(item.umo), item.umo)
+        config = self._sandbox_cfg(item.umo)
+        config = self.adapter.driver(item.kind).config_of(item, config)
+        booter = self._make(item.kind, config, item.umo)
+        booter.driver.usable(booter)
+        return booter
 
     def _check(self, umo: str) -> bool:
         event = self.app.billing.current_event()
@@ -316,10 +332,13 @@ class CuaService:
             raise CuaError(RESTARTING)
         admin = self._check(umo)
         booter.driver.usable(booter)
+        if not _patient.get():
+            await self._postpone(booter)
         self.booting.add(umo)
         try:
             if item := self.db.sandboxes.get(umo):
-                if item.kind != booter.driver.kind:
+                driver = booter.driver
+                if item.kind != driver.kind or driver.changed(booter, item):
                     await self._retire(item)
                 elif await self._attach(booter, item):
                     self._register(booter, item, admin)
@@ -328,6 +347,28 @@ class CuaService:
         finally:
             self.booting.discard(umo)
             self.admitted.discard(umo)
+
+    async def _postpone(self, booter: Any) -> None:
+        """要启动几分钟的放到后台：AstrBot 的工具只等 2 分钟，超时会取消，永远启动不完。"""
+        umo, driver = booter.umo, booter.driver
+        if not await driver.slow(booter, self.db.sandboxes.get(umo)):
+            return
+        if failed := self.failed.pop(umo, ""):
+            raise CuaError(f"上次启动失败，再使用一次会重新启动：{failed}")
+        if umo not in self.jobs:
+            self._spawn(umo, self._start_patiently(umo, umo in self.lenient))
+        raise Starting(STARTING.format(driver.system(booter).label))
+
+    async def _start_patiently(self, umo: str, lenient: bool) -> None:
+        if lenient:
+            self.lenient.add(umo)
+        try:
+            await self.adapter.host.get_booter(self.app.context, umo)
+        except Exception as exc:
+            self.failed[umo] = brief(exc)
+            raise
+        finally:
+            self.lenient.discard(umo)
 
     async def _admit(self, umo: str) -> None:
         """占一个名额；到上限时先回收空闲的沙盒，没有空闲的就抛出异常。
@@ -437,8 +478,20 @@ class CuaService:
             )
 
     async def _wait_ready(self, booter: Any, seconds: float | None = None) -> None:
-        end = time.monotonic() + (READY_SECONDS if seconds is None else seconds)
-        while not await booter.probe():
+        if seconds is None:
+            slow = _patient.get() and booter.channel.system is not LINUX
+            seconds = SLOW_SECONDS if slow else READY_SECONDS
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                if await asyncio.wait_for(booter.probe(), PROBE_SECONDS):
+                    return
+            except TimeoutError:
+                # 这个连接不会再好了
+                try:
+                    await booter.driver.reconnect(booter)
+                except Exception as exc:
+                    logger.debug("[社交] 重新连接沙盒失败：%s", exc)
             if time.monotonic() > end:
                 raise CuaError("沙盒启动后没有响应")
             await asyncio.sleep(0.3)
@@ -447,6 +500,7 @@ class CuaService:
         now = time.time()
         live = Live(booter, item, now, admin_at=now if admin else 0)
         self.live[item.umo] = live
+        self.failed.pop(item.umo, None)
         return live
 
     async def _attach(self, booter: Any, item: Sandbox) -> bool:
@@ -542,8 +596,7 @@ class CuaService:
         if admin:
             live.admin_at = time.time()
         if live.item.state == PAUSED:
-            if not await self.resume(live):
-                return False
+            return await self.resume(live)
         for delay in PROBES:
             await asyncio.sleep(delay)
             if await self._alive(booter):
@@ -580,7 +633,7 @@ class CuaService:
     @staticmethod
     async def _alive(booter: Any) -> bool:
         try:
-            return bool(await booter.probe())
+            return bool(await asyncio.wait_for(booter.probe(), PROBE_SECONDS))
         except Exception as exc:
             logger.debug("[社交] 沙盒没有响应：%s", exc)
             return False
@@ -638,6 +691,8 @@ class CuaService:
         async with live.joining:
             if item.state == RUNNING and await self._alive(booter):
                 return True
+            if not _patient.get():
+                await self._postpone(booter)
             try:
                 await live.driver.attach(booter, item)
                 await self._wait_ready(booter)
@@ -673,7 +728,7 @@ class CuaService:
                 elif status not in ("", "unknown"):
                     await self.resume(live)
             channel = live.booter.channel
-            channel.since = item.created_at * 10**9 if item.fresh else 0
+            channel.born = item.created_at if item.fresh else None
             result = await self.store.save(space, channel, exclude, rules.quota, final)
         except Exception as exc:
             if not isinstance(exc, CuaError):
@@ -946,6 +1001,7 @@ class CuaService:
 
     def _spawn(self, key: str, job: Any) -> None:
         async def run() -> None:
+            _patient.set(True)
             try:
                 await job
             except CuaError as exc:
@@ -1210,6 +1266,14 @@ class CuaService:
 
     async def act(self, umo: str, action: str) -> str:
         """页面上对一个会话的操作；umo 必须已经由服务端核对过。"""
+        # 管理员自己来启动的，不用再说上次为什么失败
+        self.failed.pop(umo, None)
+        try:
+            return await self._act(umo, action)
+        except Starting as exc:
+            return str(exc)
+
+    async def _act(self, umo: str, action: str) -> str:
         self.need_active()
         if umo in self.jobs:
             raise CuaError("后台正在处理这个沙盒，请稍后再试")

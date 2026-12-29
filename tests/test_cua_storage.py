@@ -71,8 +71,10 @@ class HostChannel(guests.Channel):
             folder = str(self.box).replace("\\", "/")
             args.write_text(text.replace('"/tmp/', f'"{folder}/tmp/'), "utf-8")
             env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
+            tool = str(self._map(words[1]))
+            start = [tool] if tool.endswith(".exe") else [sys.executable, tool]
             done = subprocess.run(
-                [sys.executable, str(self._map(words[1])), words[2], str(args)],
+                [*start, words[2], str(args)],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -348,7 +350,7 @@ async def test_restarted_container_keeps_files(bench, monkeypatch, since):
     if since:
         await bench.save(box)
         assert not await bench.db.files(bench.space().umo)
-        box.since = now
+        box.born = now / 10**9
     await bench.save(box)
     assert set(await bench.db.files(bench.space().umo)) == {"mine.txt"}
 
