@@ -21,8 +21,21 @@ MARGIN = 120 * 10**9
 BROWSERS = ("chrome", "chromium", "firefox", "firefox-esr", "msedge", "brave")
 
 
+def created():
+    """沙盒创建的时间（纳秒）；读不到时为 0，表示所有文件都算用户的。
+
+    容器重新启动过（Docker 或服务器重启）时，进程的启动时间会变晚，不能只看它；
+    /.dockerenv 是创建容器时写的，之后不会变。
+    """
+    start = started()
+    try:
+        return min(start, os.lstat("/.dockerenv").st_ctime_ns)
+    except OSError:
+        return start
+
+
 def started():
-    """沙盒启动的时间（纳秒）；读不到时为 0，表示所有文件都算用户的。"""
+    """第一个进程启动的时间（纳秒）；读不到时为 0。"""
     try:
         with open("/proc/1/stat", "rb") as file:
             ticks = int(file.read().rpartition(b")")[2].split()[19])
@@ -57,7 +70,10 @@ class Rules:
 def scan(args):
     """列出要保存的内容，每行一条：[路径, 类型, 权限, 修改时间, 状态时间, 大小, 链接目标]。"""
     root, rules = args["root"] or os.path.expanduser("~"), Rules(args["exclude"])
-    start = 0 if args.get("everything") else started()
+    start = 0 if args.get("everything") else created()
+    # since 是插件记下的创建时间，没有 /.dockerenv 时靠它
+    if start and args.get("since"):
+        start = min(start, args["since"])
     start = start - MARGIN if start else 0
     device = os.lstat(root).st_dev
     count, errors = 0, []
@@ -106,7 +122,7 @@ def scan(args):
 
         sys.setrecursionlimit(10000)
         walk(root, [])
-    return {"root": root, "count": count, "errors": errors[:200]}
+    return {"root": root, "count": count, "errors": errors[:2000]}
 
 
 def read_file(path):

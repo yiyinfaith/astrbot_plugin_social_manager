@@ -69,6 +69,8 @@ class BlobStore:
         self.current = LOCAL
         self.budget = 0
         self.physical = 0
+        # 搬的时候发现已经丢失的块
+        self._broken: set[bytes] = set()
         self._digests: weakref.WeakValueDictionary[bytes, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
@@ -252,9 +254,13 @@ class BlobStore:
         """这些块各占多少空间；没有的不返回。"""
         return await self._look(digests, "stored")
 
+    async def known(self, digests: set[bytes]) -> dict[bytes, int]:
+        """这些块的原始大小；没有的不返回。"""
+        return await self._look(digests, "size")
+
     async def sizes(self, digests: set[bytes]) -> dict[bytes, int]:
         """这些块的原始大小；缺一个都不行。"""
-        found = await self._look(digests, "size")
+        found = await self.known(digests)
         if len(found) != len(digests):
             raise Missing("缺少已保存的文件内容")
         return found
@@ -303,14 +309,25 @@ class BlobStore:
         return count
 
     async def migrate(self, limit: int = 50) -> int:
-        """把留在旧位置的块搬到当前位置，返回搬了几块。"""
-        rows = await self.db.rows(
-            "SELECT digest, size, stored, name, store FROM blobs"
-            " WHERE store != ? AND state=? AND refs > 0 LIMIT ?",
-            (self.current, READY, limit),
+        """把留在旧位置的块搬到当前位置，返回搬了几块。
+
+        已经丢失的块跳过，不能让它们挡住后面的；旧的位置读不了时，先搬其他位置的。
+        """
+        places = [x for x in self._backends if x != self.current]
+        marks = ",".join("?" * len(places))
+        found = await self.db.rows(
+            "SELECT digest, stored, name, store FROM blobs"
+            f" WHERE store IN ({marks}) AND state=? AND refs > 0 LIMIT ?",
+            (*places, READY, limit + len(self._broken)),
         )
-        for digest, _, stored, name, sid in rows:
-            data = await self.load(digest)
+        rows = [x for x in found if x[0] not in self._broken][:limit]
+        for digest, stored, name, sid in rows:
+            try:
+                data = await self.load(digest)
+            except Missing:
+                self._broken.add(digest)
+                logger.warning("[社交] 有一块文件内容已经丢失，搬不到新的存储位置")
+                continue
             async with self._lock(digest):
                 target = self.current
                 fresh, sealed = self._place(digest)

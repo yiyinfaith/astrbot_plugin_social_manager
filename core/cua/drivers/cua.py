@@ -189,6 +189,11 @@ class CuaDriver(Driver):
         if old is not None:
             await self.disconnect(old.sandbox)
 
+    async def rejoin(self, booter: Any, item: Sandbox) -> None:
+        # 容器重新启动后端口会变，SDK 只在恢复运行时更新它的记录
+        await self.suspend(booter, item)
+        await self.attach(booter, item)
+
     async def suspend(self, booter: Any, item: Sandbox) -> None:
         await self.sdk.suspend(item.ref or item.name, local=True)
 

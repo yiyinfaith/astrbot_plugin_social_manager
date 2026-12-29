@@ -201,6 +201,10 @@ class Driver:
         """接上以前创建的，停着的恢复运行；已经不在了时抛出 Gone。"""
         raise NotImplementedError
 
+    async def rejoin(self, booter: Any, item: Sandbox) -> None:
+        """在运行、但原来的连接失效了：重新接上。"""
+        await self.attach(booter, item)
+
     async def status(self, booter: Any, item: Sandbox) -> str:
         """running 或其他；只有确定已经不在了才返回空，查不到时抛出异常。"""
         raise NotImplementedError

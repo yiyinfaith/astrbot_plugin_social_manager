@@ -188,6 +188,7 @@ class Persistence:
             "scan",
             root=guest.channel.root,
             everything=guest.channel.everything,
+            since=guest.channel.since,
             exclude=exclude,
             limit=FILES_MAX,
             out=guest.path("scan"),
@@ -196,9 +197,11 @@ class Persistence:
         entries, skipped = await asyncio.to_thread(
             _parse_scan, await guest.fetch("scan")
         )
+        closed = []
         for row in info.get("errors") or []:
-            name = str(row[0]).encode(errors="replace").decode()[:200]
-            skipped.append([name, 0, UNREADABLE])
+            name = str(row[0]).encode(errors="replace").decode()
+            closed.append(f"{name}/" if name else "")
+            skipped.append([name[:200], 0, UNREADABLE])
         old = await self.db.files(workspace.umo)
         result = Saved()
         chosen = self._choose(entries, old, quota, skipped)
@@ -224,7 +227,7 @@ class Persistence:
             else:
                 fetch.append(entry)
         # 只告诉沙盒它自己存过的内容，不然可以借此试探或读到别的会话的文件
-        mine = {x for row in old.values() for x in row.digests()}
+        mine = await self.blobs.known({x for r in old.values() for x in r.digests()})
         # 读到一半变了的文件再读一次；还在变的以第二次读到的为准
         for attempt in range(2):
             if not fetch:
@@ -239,6 +242,12 @@ class Persistence:
                 # 读不出来时保留上次存的
                 if path in old:
                     rows[path] = old[path]
+        # 读不了的目录，里面上次存的也留着
+        for path, row in old.items():
+            if path not in rows and path.startswith(tuple(closed)):
+                rows[path] = row
+        if self._fit(rows, old, quota, skipped):
+            result.over = True
         result.changed = sum(1 for x in rows.values() if x != old.get(x.path))
         result.changed += len(old.keys() - rows.keys())
         result.skipped = skipped
@@ -282,12 +291,40 @@ class Persistence:
                 skipped.append([entry.path, entry.size, TOO_BIG])
         return [x for x in entries if x.path not in dropped]
 
+    @staticmethod
+    def _fit(
+        rows: dict[str, FileRow],
+        old: dict[str, FileRow],
+        quota: int,
+        skipped: list[list[Any]],
+    ) -> bool:
+        """最后按实际取到的大小核对容量，返回有没有放不下的。
+
+        扫描之后文件可能又变大了。放不下的如果以前存过，还放得下时留着以前的那份。
+        """
+        left = quota - sum(x.size for x in rows.values())
+        over = left < 0
+        if over:
+            fresh = [x for x in rows.values() if x.size and x != old.get(x.path)]
+            for row in sorted(fresh, key=lambda x: -x.size):
+                if left >= 0:
+                    break
+                del rows[row.path]
+                left += row.size
+                skipped.append([row.path, row.size, TOO_BIG])
+        for path in [x[0] for x in skipped if x[2] == TOO_BIG]:
+            row = old.get(path)
+            if row and row.kind == "f" and path not in rows and row.size <= left:
+                rows[path] = row
+                left -= row.size
+        return over
+
     async def _fetch(
         self,
         guest: Guest,
         root: str,
         entries: list[Entry],
-        mine: set[bytes],
+        mine: dict[bytes, int],
         accept: bool,
         result: Saved,
     ) -> tuple[dict[str, FileRow], dict[str, str]]:
@@ -297,7 +334,7 @@ class Persistence:
         stats: dict[str, set[tuple[int, int, int]]] = {x: set() for x in by_path}
         failed: dict[str, str] = {}
         # 这次刚存的也不用再传
-        known = set(mine)
+        known = dict(mine)
         for batch in _split((x.path, x.size) for x in entries):
             await guest.send("known", "\n".join(x.hex() for x in known))
             await guest.call(
@@ -317,7 +354,7 @@ class Persistence:
             finally:
                 data.unlink(missing_ok=True)
             result.received += sum(fresh.values())
-            known |= fresh.keys()
+            known |= fresh
             asked = {(path, first): count for path, first, count in batch}
             for row in index["files"]:
                 path, first = row.get("path"), row.get("first")
@@ -330,10 +367,10 @@ class Persistence:
                 stats[path].add(tuple(_whole(x) for x in row["stat"]))
                 for number, (digest, length) in enumerate(row["chunks"], first):
                     key = bytes.fromhex(digest)
-                    # 说「已经存过」的，必须真的是这个会话存过的
-                    if key not in known:
+                    # 说「已经存过」的，必须真的是这个会话存过的，大小也要一致
+                    if key not in known or known[key] != length:
                         raise CuaError("沙盒返回的文件内容不完整")
-                    parts[path][number] = (key, _whole(length, CHUNK))
+                    parts[path][number] = (key, length)
         rows = {}
         for path, entry in by_path.items():
             if path in failed:
@@ -454,8 +491,16 @@ class Persistence:
                     entries, _ = await asyncio.to_thread(
                         _parse_scan, await guest.fetch("scan")
                     )
-                    for entry in entries:
-                        rows.pop(entry.path, None)
+                    kinds = {x.path: x.kind for x in entries}
+                    for path in list(rows):
+                        above = [
+                            path[:i] for i, letter in enumerate(path) if letter == "/"
+                        ]
+                        # 上级现在是文件或链接的，写回去会把它换掉
+                        if path in kinds or any(
+                            kinds.get(x, "d") != "d" for x in above
+                        ):
+                            del rows[path]
                 return await self._restore(workspace.umo, guest, rows, skip_broken)
 
     async def _restore(

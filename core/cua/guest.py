@@ -25,6 +25,8 @@ class Channel:
     root = ""
     # 这个目录里全是用户的文件；为假时，沙盒启动之前就有的算镜像自带的，不保存
     everything = False
+    # 插件创建它的时间（纳秒），早于它的才可能是镜像自带的；不知道时为 0
+    since = 0
 
     async def prepare(self) -> None:
         """用之前先确定上面的目录。"""

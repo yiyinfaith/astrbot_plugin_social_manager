@@ -52,6 +52,8 @@ class Machine:
         self.commands: list[str] = []
         # 名称 -> 没有响应
         self.dead: set[str] = set()
+        # 已经失效的连接
+        self.old: set[object] = set()
         self.boot_error: Exception | None = None
         self.boot_delay = 0.0
         self.stuck_delete = False
@@ -70,9 +72,8 @@ class FakeSandbox:
         self.screenshot = self.shot
 
     def alive(self) -> HostChannel:
-        if self.name in self.machine.dead or (
-            self.machine.states.get(self.name) != "running"
-        ):
+        gone = self.name in self.machine.dead or self in self.machine.old
+        if gone or (self.machine.states.get(self.name) != "running"):
             raise RuntimeError("container is not responding")
         return self.machine.boxes[self.name]
 
@@ -306,6 +307,7 @@ async def machine(tmp_path, monkeypatch):
     monkeypatch.setattr(host, "_sync_skills_to_sandbox", skills)
     monkeypatch.setattr(service_module, "READY_SECONDS", 1)
     monkeypatch.setattr(service_module, "PROBES", (0, 0, 0))
+    monkeypatch.setattr(service_module, "REJOIN_SECONDS", 1)
     yield item
     for umo in list(host.cua_idle_state):
         host._clear_cua_idle_state(umo)
@@ -599,6 +601,25 @@ async def test_unresponsive_sandbox_is_not_replaced(lab, machine):
     assert (await lab.use("echo back"))["stdout"] == "back\n"
 
 
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("state", ["running", "stopped"])
+async def test_container_restarted_outside(lab, machine, used, state):
+    """容器重新启动过：旧的连接失效了，重新连一次；没有人用时后台也能保存。"""
+    await lab.on()
+    await lab.use("write a.txt 1")
+    name = machine.created[0]
+    machine.old.add(host.session_booter[UMO]._runtime.sandbox)
+    machine.states[name] = state
+    if used:
+        assert (await lab.use("echo back"))["stdout"] == "back\n"
+    else:
+        await lab.later(301)
+    assert machine.created == [name] and lab.cua.live[UMO].item.name == name
+    if not used:
+        assert not await lab.events("save") or lab.space().files
+        assert lab.space().files == 2 and not lab.space().error
+
+
 async def test_sandbox_deleted_outside(lab, machine):
     await lab.on()
     await lab.use("write a.txt 1")
@@ -613,6 +634,33 @@ async def test_sandbox_deleted_outside(lab, machine):
     del machine.states[machine.created[1]]
     await lab.later(301)
     assert UMO not in lab.cua.live and UMO not in host.session_booter
+
+
+async def test_lost_sandbox_is_not_counted(lab, machine):
+    """没了的沙盒不能继续占名额、计时，也不能把记录写回去。"""
+    await lab.on(cua_max_running=1)
+    await lab.use()
+    del machine.states[machine.created[0]]
+    machine.boot_error = RuntimeError("镜像不存在")
+    with pytest.raises(CuaError, match="镜像不存在"):
+        await lab.use()
+    assert UMO not in lab.cua.live and UMO not in lab.cua.db.sandboxes
+    await lab.tick()
+    assert UMO not in lab.cua.db.sandboxes
+    machine.boot_error = None
+    await lab.use(umo=OTHER_UMO)
+    assert set(lab.cua.live) == {OTHER_UMO}
+
+
+async def test_failed_restore_is_not_remembered(lab, machine):
+    """恢复时没有创建成，下一次普通的创建仍然要检查文件是否完整。"""
+    await lab.on()
+    await lab.use("write a.txt 1")
+    await lab.cua.act(UMO, "recycle")
+    machine.boot_error = RuntimeError("镜像不存在")
+    with pytest.raises(CuaError):
+        await lab.cua.act(UMO, "restore")
+    assert UMO not in lab.cua.lenient
 
 
 async def test_container_stopped_outside(lab, machine):

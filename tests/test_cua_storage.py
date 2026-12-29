@@ -271,6 +271,88 @@ async def test_quota_keeps_saved_files_first(bench):
     assert not bench.space().over and bench.space().logical == 900_100
 
 
+async def test_grown_file_keeps_the_saved_copy(bench):
+    """以前存过的文件变大到放不下时，保留以前的那份，不能连它也删掉。"""
+    box = bench.box()
+    box.write("note.txt", "旧的内容")
+    box.write("other.bin", os.urandom(500_000))
+    await bench.save(box, quota=10**6)
+    box.write("note.txt", os.urandom(700_000))
+    result = await bench.save(box, quota=10**6)
+    assert result.over and result.skipped == [["note.txt", 700_000, "超出容量"]]
+    fresh = bench.box()
+    await bench.store.restore(bench.space(), fresh)
+    assert fresh.tree()["note.txt"] == "旧的内容".encode()
+    # 用户删掉的不会留着
+    (box.home / "note.txt").unlink()
+    await bench.save(box, quota=10**6)
+    assert set(await bench.db.files(bench.space().umo)) == {"other.bin"}
+
+
+async def test_file_growing_after_the_scan(bench):
+    """扫描之后才变大的也要按实际大小算容量。"""
+    box = bench.box()
+    path = box.write("log.bin", os.urandom(1000))
+
+    def hook(action):
+        if action == "pack":
+            path.write_bytes(os.urandom(path.stat().st_size + 1_200_000))
+
+    box.hook = hook
+    result = await bench.save(box, quota=10**6)
+    assert result.over and bench.space().over and not bench.space().logical
+
+
+async def test_unreadable_folder_keeps_what_was_saved(bench, monkeypatch):
+    box = bench.box()
+    box.write("keep/a.txt", "1")
+    box.write("keep/deep/b.txt", "2")
+    box.write("keeper.txt", "3")
+    await bench.save(box)
+    real = guests.Guest.call
+
+    async def call(self, action, **args):
+        info = await real(self, action, **args)
+        if action == "scan":
+            info["errors"] = [["keep", "Permission denied"]]
+        return info
+
+    shutil.rmtree(box.home / "keep")
+    (box.home / "keep").mkdir()
+    (box.home / "keeper.txt").unlink()
+    monkeypatch.setattr(guests.Guest, "call", call)
+    result = await bench.save(box)
+    assert result.skipped == [["keep", 0, persistence.UNREADABLE]]
+    rows = await bench.db.files(bench.space().umo)
+    assert set(rows) == {"keep", "keep/a.txt", "keep/deep", "keep/deep/b.txt"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="ctime 在 Windows 上是创建时间")
+@pytest.mark.parametrize("since", [True, False])
+async def test_restarted_container_keeps_files(bench, monkeypatch, since):
+    """容器重新启动后，启动之前写的仍然是用户的文件。"""
+    box = bench.box()
+    box.everything = False
+    box.write("mine.txt", "1")
+    text = guests.AGENT.read_text("utf-8")
+    now = time.time_ns()
+    # 假装十分钟以后重新启动过；没有 /.dockerenv 时靠插件记下的时间
+    text = text.replace("def started():", "def _real():", 1)
+    text = text.replace(
+        "class Rules:",
+        f"def started():\n    return {now + 600 * 10**9}\n\n\nclass Rules:",
+    ).replace('"/.dockerenv"', repr("/nothing" if since else str(box.home)))
+    agent = bench.root / "agent.py"
+    agent.write_text(text, "utf-8")
+    monkeypatch.setattr(guests, "AGENT", agent)
+    if since:
+        await bench.save(box)
+        assert not await bench.db.files(bench.space().umo)
+        box.since = now
+    await bench.save(box)
+    assert set(await bench.db.files(bench.space().umo)) == {"mine.txt"}
+
+
 async def test_global_budget_and_failures_keep_the_old_copy(bench):
     box = bench.box()
     box.write("a.bin", os.urandom(100_000))
@@ -346,6 +428,12 @@ async def test_keep_mode_does_not_overwrite(bench):
     busy.write("a.txt", "新")
     await bench.store.restore(bench.space(), busy, keep=True)
     assert busy.tree() == {"a.txt": "新".encode(), "b.txt": "旧".encode()}
+    # 上级现在是文件的，不能为了放下面的内容把它删掉
+    box.write("c/d/e.txt", "旧")
+    await bench.save(box)
+    busy.write("c", "新")
+    await bench.store.restore(bench.space(), busy, keep=True)
+    assert busy.tree()["c"] == "新".encode()
 
 
 async def test_damaged_content_is_reported_not_restored(bench):
@@ -404,6 +492,21 @@ async def test_sandbox_cannot_claim_foreign_content(bench, monkeypatch):
     with pytest.raises(CuaError, match="不完整"):
         await bench.save(thief, "qq:GroupMessage:666")
     assert not await bench.db.files("qq:GroupMessage:666")
+
+
+async def test_sandbox_cannot_lie_about_sizes(bench, monkeypatch):
+    """谎报大小可以躲过容量限制。"""
+    box = bench.box()
+    box.write("a.bin", os.urandom(5000))
+    real = persistence._read_index
+
+    def forged(path):
+        text = real(path)
+        return re.sub(r'(\["[0-9a-f]{64}"), 5000\]', r"\1, 1]", text)
+
+    monkeypatch.setattr(persistence, "_read_index", forged)
+    with pytest.raises(CuaError, match="不完整"):
+        await bench.save(box)
 
 
 async def test_state_is_kept_after_reopening(bench):
@@ -733,6 +836,27 @@ async def test_encrypted_bucket_and_switching(bench, bucket):
         other.blobs.physical
     )
     await other.close()
+
+
+async def test_one_lost_block_does_not_stop_the_move(bench, bucket):
+    """有一块丢了时，其余的照常搬到新的位置。"""
+    box = bench.box()
+    lost = os.urandom(1000)
+    box.write("a.bin", lost)
+    box.write("b.txt", "b")
+    box.write("c.txt", "c")
+    await bench.save(box)
+    name = sha(lost).hex()
+    (bench.root / "cua" / "blobs" / name[:2] / name).unlink()
+    await bench.blobs.use(conf(bucket))
+    for _ in range(3):
+        await bench.blobs.migrate(1)
+    assert len(bucket.objects) == 2
+    assert await bench.blobs.migrate() == 0
+    # 能补上的不受影响：文件还在沙盒里，换个内容后照常保存
+    box.write("a.bin", "new")
+    await bench.save(box)
+    assert len(bucket.objects) == 3
 
 
 async def test_bucket_outage_is_not_damage(bench, bucket):

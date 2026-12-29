@@ -171,6 +171,33 @@ async def test_pause_stop_and_kill(lab):
     assert await fresh.events("lost") == [] or fresh.cua.db.sandboxes[UMO].name != name
 
 
+async def test_files_from_before_a_restart(lab, tmp_path, monkeypatch):
+    """容器重新启动后，启动之前写的文件照样保存和恢复。"""
+    guests = importlib.import_module(f"{PACKAGE}.core.cua.guest")
+    # 余量改短，不用真的等两分钟
+    text = guests.AGENT.read_text("utf-8").replace("MARGIN = 120 *", "MARGIN = 2 *")
+    agent = tmp_path / "agent.py"
+    agent.write_text(text, "utf-8")
+    monkeypatch.setattr(guests, "AGENT", agent)
+    clock = Clock()
+    await lab.on()
+    await lab.use("echo 1 > ~/mine.txt")
+    name = lab.cua.db.sandboxes[UMO].name
+    await asyncio.sleep(6)
+    await docker("restart", "-t", "1", name)
+    clock.lap("重新启动容器")
+    await lab.use("echo 2 > ~/later.txt")
+    assert lab.cua.db.sandboxes[UMO].name == name
+    await lab.cua.act(UMO, "save")
+    files = set(await lab.cua.db.files(UMO))
+    print("\n  保存的文件", sorted(files))
+    assert {"mine.txt", "later.txt"} <= files
+    await lab.cua.act(UMO, "recycle")
+    got = await lab.use("cat ~/mine.txt ~/later.txt")
+    clock.lap("保存、回收并恢复")
+    assert got["stdout"].split() == ["1", "2"]
+
+
 async def test_isolation_reload_and_disable(lab):
     clock = Clock()
     await lab.on()

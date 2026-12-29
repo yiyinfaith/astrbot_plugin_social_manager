@@ -49,6 +49,8 @@ TICK = 15
 READY_SECONDS = 30
 # 沙盒没有响应时，隔几秒再试
 PROBES = (0, 1, 3)
+# 重新连接后最多等多久
+REJOIN_SECONDS = 10
 # 停用插件时最多花多久保存；AstrBot 关闭时系统只等几十秒
 STOP_SECONDS = 20
 HOUR = 3600
@@ -434,8 +436,8 @@ class CuaService:
                 "restore", f"跳过 {len(lost)} 个损坏的文件：{shown}", space, "error"
             )
 
-    async def _wait_ready(self, booter: Any) -> None:
-        end = time.monotonic() + READY_SECONDS
+    async def _wait_ready(self, booter: Any, seconds: float | None = None) -> None:
+        end = time.monotonic() + (READY_SECONDS if seconds is None else seconds)
         while not await booter.probe():
             if time.monotonic() > end:
                 raise CuaError("沙盒启动后没有响应")
@@ -510,6 +512,10 @@ class CuaService:
             await booter.driver.delete(booter, item)
         except Exception as exc:
             logger.debug("[社交] 清理沙盒 %s 的记录失败：%s", item.name, exc)
+        live = self.live.get(item.umo)
+        if live and live.item is item:
+            # 留着的话会继续计时，还会把已经删掉的记录写回去
+            del self.live[item.umo]
         await self.db.drop_sandbox(item)
         await self._forget_unsaved(item.umo)
         if item.ready and item.active_at >= space.saved_at:
@@ -552,11 +558,24 @@ class CuaService:
         ):
             # 在插件之外停了（Docker 重启、服务端到期等），内容还在；密钥改过的也要重新接
             return await self.resume(live)
+        if status == "running" and not live.busy and await self._rejoin(live):
+            return True
         # 返回 False 会让宿主马上换一个新的，没保存的内容就没了
         raise CuaError(
             "沙盒没有响应，里面可能有没保存的文件，已经保留；"
             "请稍后重试，或由机器人管理员在插件页面里「重建」"
         )
+
+    async def _rejoin(self, live: Live) -> bool:
+        """容器重新启动过时，原来的连接就失效了，要重新连一次。"""
+        async with live.joining:
+            try:
+                await live.driver.rejoin(live.booter, live.item)
+                await self._wait_ready(live.booter, REJOIN_SECONDS)
+            except Exception as exc:
+                logger.debug("[社交] 重新连接沙盒失败：%s", exc)
+                return False
+        return True
 
     @staticmethod
     async def _alive(booter: Any) -> bool:
@@ -646,9 +665,16 @@ class CuaService:
                 # 服务端可能已经把它停了
                 if await self._status(live) == "stopped":
                     await self.resume(live)
-            result = await self.store.save(
-                space, live.booter.channel, exclude, rules.quota, final
-            )
+            elif not live.busy and not await self._alive(live.booter):
+                # Docker 或容器重新启动过，没有人用时也要接上，不然一直保存不了
+                status = await self._status(live)
+                if status == "running":
+                    await self._rejoin(live)
+                elif status not in ("", "unknown"):
+                    await self.resume(live)
+            channel = live.booter.channel
+            channel.since = item.created_at * 10**9 if item.fresh else 0
+            result = await self.store.save(space, channel, exclude, rules.quota, final)
         except Exception as exc:
             if not isinstance(exc, CuaError):
                 logger.exception("[社交] 保存沙盒文件出错")
@@ -1195,7 +1221,11 @@ class CuaService:
             return "已启动"
         if action == "restore" and live is None:
             self.lenient.add(umo)
-            await self.start_sandbox(umo)
+            try:
+                await self.start_sandbox(umo)
+            finally:
+                # 没有创建成时，不能留给下一次普通的创建
+                self.lenient.discard(umo)
             return "已恢复"
         if action in ("rebuild", "clear", "delete"):
             return await self._reset(umo, action)
