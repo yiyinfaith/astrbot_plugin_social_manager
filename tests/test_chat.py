@@ -288,6 +288,7 @@ async def test_sections_stay_in_their_scope(bot, qq):
         "chat_stats",
         "chat_broadcast",
         "chat_perms",
+        "chat_cua",
         "chat_billing",
     }
     assert page["sections"]["chat"]["own"] and page["chat_id"] == ""

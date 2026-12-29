@@ -76,6 +76,12 @@ BLOCKED_EXTRA = "model_calls_blocked"
 # 一次调用里面又调了同一个实例的其他方法，只算外面这一次
 _inside: ContextVar[bool] = ContextVar("social_billing_inside", default=False)
 
+LOG_TITLES = {
+    "card": "充值",
+    "day": "按天扣费",
+    "admin": "管理员调整",
+    "refund": "沙盒退款",
+}
 _REASONS = {"empty_text": "余额不足", "expired_text": "已到期"}
 
 
@@ -808,7 +814,7 @@ class BillingService:
     @staticmethod
     def log_line(row: dict[str, Any]) -> str:
         when = clock.local(row["created_at"]).strftime("%m-%d %H:%M")
-        title = {"card": "充值", "day": "按天扣费", "admin": "管理员调整"}[row["kind"]]
+        title = LOG_TITLES[row["kind"]]
         parts = []
         if row["amount"]:
             sign = "+" if row["amount"] > 0 else "-"

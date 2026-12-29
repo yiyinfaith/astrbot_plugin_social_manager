@@ -16,6 +16,8 @@ from astrbot.core.utils.astrbot_path import get_astrbot_temp_path
 from .billing_web import BillingApi
 from .broadcast_web import BroadcastApi
 from .commands import COMMANDS
+from .cua.options import CuaError
+from .cua_web import CuaApi, clean_settings
 from .platforms import CAPS, LABELS, capability_table
 from .platforms.base import BaseOps, Ctx, GroupEvent, OpError, brief
 from .qzone_web import QzoneApi
@@ -74,6 +76,7 @@ class WebApi:
     def __init__(self, app: App) -> None:
         self.app = app
         self.billing = BillingApi(app)
+        self.cua = CuaApi(app, self._scope, self.billing)
         self.broadcast = BroadcastApi(app, self._scope)
         self.qzone = QzoneApi(app, self._bot_ctx)
         self.stats = StatsApi(app, self._scope, self._chat_id)
@@ -115,6 +118,7 @@ class WebApi:
             *self.stats.routes(),
             *self.broadcast.routes(),
             *self.qzone.routes(),
+            *self.cua.routes(),
         ]
         for path, handler, method, desc in routes:
             self.app.context.register_web_api(
@@ -122,6 +126,12 @@ class WebApi:
             )
         self.app.context.register_web_api(
             f"/{PLUGIN_NAME}/images/upload", self.upload, ["POST"], "上传图片"
+        )
+        self.app.context.register_web_api(
+            f"/{PLUGIN_NAME}/cua/upload", self.cua.upload, ["POST"], "上传到沙盒"
+        )
+        self.app.context.register_web_api(
+            f"/{PLUGIN_NAME}/cua/download", self.cua.download, ["GET"], "下载沙盒文件"
         )
 
     def _wrap(self, handler: Handler, method: str) -> Callable[[], Awaitable[Any]]:
@@ -133,7 +143,7 @@ class WebApi:
                     if not isinstance(body, dict):
                         raise ConfigError("请求格式错误")
                 return json_response(await handler(body))
-            except (ConfigError, OpError) as exc:
+            except (ConfigError, OpError, CuaError) as exc:
                 return error_response(str(exc))
             except TimeoutError:
                 return error_response("平台响应超时，请稍后再试")
@@ -414,6 +424,7 @@ class WebApi:
                 logger.info("[社交] 删除群 %s 时解除宵禁失败：%s", gid, exc)
         await self.app.store.forget_group(pid, gid)
         await self.app.stats.store.forget_group(pid, gid)
+        await self.app.cua.forget((pid, gid))
 
     async def reset_all(self, body: dict[str, Any]) -> dict[str, Any]:
         pid, _, _ = self._scope(body)
@@ -549,6 +560,7 @@ class WebApi:
         uid = self._chat_id(body)
         await self.app.store.forget_chat(pid, uid)
         await self.app.stats.store.forget_group(pid, chat_scope(uid))
+        await self.app.cua.forget((pid, chat_scope(uid)))
         return {"ok": True}
 
     # ---------- 机器人账号 ----------
@@ -918,6 +930,8 @@ class WebApi:
                 "spam_interval": interval,
                 "broadcast_delay": delay,
                 **self.stats.settings(body),
+                **clean_settings(body),
             }
         )
+        await self.app.cua.refresh()
         return {"settings": self._settings()}

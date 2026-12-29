@@ -81,6 +81,22 @@ CREATE TABLE IF NOT EXISTS billing_prices (
     provider TEXT PRIMARY KEY,
     expression TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS billing_items (
+    key TEXT PRIMARY KEY,
+    platform_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    umo TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    day TEXT NOT NULL,
+    units INTEGER NOT NULL DEFAULT 0,
+    amount INTEGER NOT NULL DEFAULT 0,
+    refunded INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS billing_items_account
+    ON billing_items (platform_id, scope, updated_at);
+CREATE INDEX IF NOT EXISTS billing_items_umo ON billing_items (umo, day);
 CREATE TABLE IF NOT EXISTS billing_sessions (
     umo TEXT PRIMARY KEY,
     platform_id TEXT NOT NULL,
@@ -186,6 +202,10 @@ class Ledger:
 
     def session(self, umo: str) -> Account | None:
         return self._sessions.get(umo)
+
+    def sessions_of(self, account: Account) -> list[str]:
+        """一个群或私聊里说过话的会话；开了会话隔离的群每个成员一个。"""
+        return [umo for umo, known in self._sessions.items() if known == account]
 
     async def remember(self, umo: str, account: Account) -> None:
         """记下会话属于哪个账户，后台唤醒等没有原始消息的事件要靠它。"""
@@ -432,13 +452,15 @@ class Ledger:
         for index, number in enumerate(numbers):
             total[index] += number
 
-    def _count(self, account: Account, day: str, tokens: int, cost: int) -> None:
+    def _count(
+        self, account: Account, day: str, tokens: int, cost: int, calls: int = 1
+    ) -> None:
         known = self._totals.setdefault(account, {})
         # 跨过零点的调用可能比新一天的先开始、后记账，只能删更早的
         for key in [k for k in known if k < day[: len(k)]]:
             del known[key]
         for key in (day, day[:7]):
-            self._add(account, key, [1, tokens, cost])
+            self._add(account, key, [calls, tokens, cost])
 
     def totals(self, account: Account, day: str) -> tuple[list[int], list[int]]:
         """某一天和所在月份的 [次数, token, 金额]。"""
@@ -484,6 +506,125 @@ class Ledger:
             return cost
 
         return await self._change(task)
+
+    # ---------- 按总量结算的项目（沙盒） ----------
+
+    async def meter(
+        self,
+        account: Account,
+        key: str,
+        kind: str,
+        umo: str,
+        day: str,
+        units: int,
+        source: str,
+        price: Callable[[Wallet, int], int],
+    ) -> int:
+        """把 key 这一项结算到 units，只收还没有收过的部分，返回这次的金额。
+
+        units 是累计的总量：同样的总量结算几次都只收一次，中途退出后再结算也不会重复。
+        """
+
+        async def task() -> int:
+            rows = await self._rows(
+                "SELECT units FROM billing_items WHERE key=?", (key,)
+            )
+            known = rows[0][0] if rows else 0
+            if units <= known:
+                return 0
+            old = self.wallet(account)
+            cost = price(old, units - known)
+            now = int(time.time())
+            await self.db.execute(
+                "INSERT INTO billing_items VALUES (?,?,?,?,?,?,?,?,0,?,?)"
+                " ON CONFLICT (key) DO UPDATE SET units = excluded.units,"
+                " amount = amount + excluded.amount, updated_at = excluded.updated_at",
+                (key, *account, umo, kind, day, units, cost, now, now),
+            )
+            if cost:
+                await self.db.execute(
+                    "INSERT INTO billing_usage VALUES (?,?,?,?,'',0,0,0,0,?)"
+                    " ON CONFLICT DO UPDATE SET cost = cost + excluded.cost",
+                    (*account, day, source, cost),
+                )
+                await self._store(account, Wallet(old.balance - cost, old.expires_at))
+                self._staged.append(lambda: self._count(account, day, 0, cost, 0))
+            return cost
+
+        return await self._change(task)
+
+    async def refund(self, key: str, amount: int, note: str) -> Wallet:
+        """把一项收费退回余额，不能超过实际收过的。"""
+
+        async def task() -> Wallet:
+            rows = await self._rows(
+                "SELECT platform_id, scope, amount - refunded FROM billing_items"
+                " WHERE key=?",
+                (key,),
+            )
+            if not rows:
+                raise ConfigError("收费记录不存在，请刷新")
+            pid, scope, left = rows[0]
+            if not 0 < amount <= left:
+                raise ConfigError("退款金额要大于 0，并且不能超过这一项剩余的收费")
+            old = self.wallet((pid, scope))
+            new = Wallet(old.balance + amount, old.expires_at)
+            await self._store((pid, scope), new)
+            await self.db.execute(
+                "UPDATE billing_items SET refunded = refunded + ?, updated_at=?"
+                " WHERE key=?",
+                (amount, int(time.time()), key),
+            )
+            await self._record((pid, scope), "refund", new, amount, note=note)
+            return new
+
+        return await self._change(task)
+
+    async def items(
+        self, account: Account | None, query: str, page: int, limit: int = PAGE
+    ) -> tuple[list[dict[str, Any]], int]:
+        where, args = self._filter(account, query)
+        # 没有收过钱的只是用量，不用列出来
+        where.append("amount > 0")
+        return await self._page(
+            "billing_items",
+            (
+                "key",
+                "platform_id",
+                "scope",
+                "umo",
+                "kind",
+                "day",
+                "units",
+                "amount",
+                "refunded",
+                "updated_at",
+            ),
+            where,
+            args,
+            "updated_at DESC, key",
+            page,
+            limit,
+        )
+
+    async def spent(self, column: str, value: Any, day: str) -> dict[str, list[int]]:
+        """某个会话（umo）或账户从 day 开始的收费：{种类: [用量, 金额]}。"""
+        where, args = "umo=?", [value]
+        if column == "account":
+            where, args = "platform_id=? AND scope=?", list(value)
+        rows = await self._rows(
+            "SELECT kind, SUM(units), SUM(amount - refunded) FROM billing_items"
+            f" WHERE {where} AND day >= ? GROUP BY kind",
+            (*args, day),
+        )
+        return {kind: [count, cost] for kind, count, cost in rows}
+
+    async def spent_since(self, day: str) -> int:
+        """从 day 开始沙盒一共收了多少，扣掉退款。"""
+        rows = await self._rows(
+            "SELECT SUM(amount - refunded) FROM billing_items WHERE day >= ?", (day,)
+        )
+        return rows[0][0] or 0
 
     async def days(self, account: Account, limit: int) -> list[dict[str, Any]]:
         """最近有调用的几天，每天一条。"""

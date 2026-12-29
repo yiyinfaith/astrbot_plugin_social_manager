@@ -159,6 +159,14 @@ _BILLING = {
     ),
 }
 
+# 沙盒的权限和容量，群和私聊各有一份默认
+_CUA = {
+    "enabled": _b(True, "允许使用沙盒"),
+    "quota": _f(1, 0, 10_000, "文件容量"),
+    "keep_days": _i(7, 1, 3650, "文件保留天数"),
+    "forever": _b(False, "永久保留"),
+}
+
 SECTIONS: dict[str, dict[str, Field]] = {
     "welcome": {
         "enabled": _b(False, "进群欢迎"),
@@ -269,6 +277,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
         "level_threshold": _i(50, 0, 1000, "高等级成员阈值"),
         "items": Field("perms", {}, "指令权限"),
     },
+    "cua": _CUA,
     "billing": _BILLING,
     # 以下分区用于私聊
     "chat": {
@@ -297,6 +306,7 @@ SECTIONS: dict[str, dict[str, Field]] = {
     "chat_broadcast": {
         "enabled": _b(True, "接收广播"),
     },
+    "chat_cua": _CUA,
     "chat_billing": _BILLING,
     # 以下分区属于机器人账号，只在平台一级保存
     "audit": {
@@ -378,6 +388,7 @@ CHAT_SECTIONS = (
     "chat_stats",
     "chat_broadcast",
     "chat_perms",
+    "chat_cua",
     "chat_billing",
 )
 GROUP_SECTIONS = tuple(
@@ -398,12 +409,14 @@ SECTION_LABELS = {
     "comic": "群漫画",
     "broadcast": "接收广播",
     "perms": "指令权限",
+    "cua": "沙盒",
     "billing": "收费",
     "chat": "私聊回应",
     "chat_guard": "违禁与刷屏",
     "chat_stats": "发言统计",
     "chat_broadcast": "接收广播",
     "chat_perms": "指令权限",
+    "chat_cua": "沙盒",
     "chat_billing": "收费",
     "audit": "申请审批",
     "alert": "机器人动态",
@@ -715,6 +728,8 @@ def clean_section(section: str, data: Any, strict: bool = True) -> dict[str, Any
             raise ConfigError("报告内容至少选一项")
         if result["min_messages"] > result["max_messages"]:
             raise ConfigError("最少消息数不能大于最多分析的消息数")
+    if strict and "quota" in result and result["quota"] < 0.01:
+        raise ConfigError("文件容量不能小于 0.01 GiB")
     if strict and section == "comic" and not result["styles"]:
         raise ConfigError("画风至少选一种")
     if strict and section == "qzone":

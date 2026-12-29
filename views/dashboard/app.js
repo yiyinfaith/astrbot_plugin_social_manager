@@ -1,11 +1,12 @@
 // 社交管理页面入口：导航、群聊与私聊列表、bot管理、默认配置、能力表、全局设置
 
-import { renderBilling } from "./billing.js?v=1.0.10";
-import { broadcastView } from "./broadcast.js?v=1.0.10";
-import { Editor } from "./editor.js?v=1.0.10";
-import { LOGOS } from "./logos.js?v=1.0.10";
-import { statsSettings } from "./stats.js?v=1.0.10";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10";
+import { renderBilling } from "./billing.js?v=1.0.10-2";
+import { broadcastView } from "./broadcast.js?v=1.0.10-2";
+import { sandboxSettings } from "./cua.js?v=1.0.10-2";
+import { Editor } from "./editor.js?v=1.0.10-2";
+import { LOGOS } from "./logos.js?v=1.0.10-2";
+import { statsSettings } from "./stats.js?v=1.0.10-2";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-2";
 
 const bridge = window.AstrBotPluginView;
 const $ = (id) => document.getElementById(id);
@@ -41,7 +42,7 @@ let editor = null;
 let unsaved = () => "";
 
 // 只读取内容的接口，断线时可以放心重试
-const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "feed/times", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage"]);
+const READS = new Set(["bootstrap", "groups", "group", "chats", "chat", "account", "bots", "bot", "image", "stats/speech", "stats/chat", "stats/reports", "stats/report", "stats/job", "broadcast", "feed", "feed/detail", "feed/visitors", "feed/times", "billing/models", "billing/cards", "billing/accounts", "billing/log", "billing/usage", "cua", "cua/sessions", "cua/files", "cua/storage", "cua/events", "cua/bills"]);
 const RETRY_AFTER = [300, 1200];
 const BROKEN = /status code (502|503|504)\b|network error/i;
 
@@ -62,6 +63,8 @@ async function request(path, send) {
 }
 
 const api = (path, body = {}) => request(path, () => bridge.apiPost(path, body));
+const upload = (path, file) => bridge.upload(path, file);
+const download = (path, params, name) => bridge.download(path, params, name);
 const bootstrap = () => request("bootstrap", () => bridge.apiGet("bootstrap"));
 const platform = () => state.meta.platforms.find((p) => p.id === state.platform);
 
@@ -112,7 +115,7 @@ function render() {
 }
 
 function makeEditor(root, kind, onsaved) {
-  return new Editor(root, { api, upload: (path, file) => bridge.upload(path, file), meta: state.meta, onsaved, kind });
+  return new Editor(root, { api, upload, download, meta: state.meta, onsaved, kind });
 }
 
 function platformBar(onchange) {
@@ -448,7 +451,7 @@ const broadcastExtra = (label, chat, picked) => ({
   label,
   icon: "megaphone",
   about: () => `${platform().label}（${state.platform}）`,
-  view: () => broadcastView({ api, upload: (path, file) => bridge.upload(path, file), platform: platform(), items: state.items.filter(picked), chat }),
+  view: () => broadcastView({ api, upload, platform: platform(), items: state.items.filter(picked), chat }),
 });
 
 const groupBench = () => ({
@@ -873,6 +876,7 @@ function renderSettings() {
         row("发送间隔", "每发一个会话后随机等待，最长等这么久；间隔太短容易被平台限制", number(draft.broadcast_delay, set("broadcast_delay"), { max: 60, step: 0.1, label: "发送间隔", suffix: "秒" })),
       ),
       section("模型与提示词", "数据统计和说说用的模型和提示词，以及聊天文字的保留时间", ...statsSettings(state.meta, draft, set)),
+      ...sandboxSettings({ api, upload, download, saved: state.meta.settings }, draft, set, section, draw),
     );
     holder.querySelectorAll("details").forEach((x, i) => {
       x.open = opened[i] ?? false;

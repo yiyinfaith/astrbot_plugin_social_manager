@@ -1,7 +1,7 @@
 // 价格管理：模型价格、卡密、账户和记录
 
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.10";
-import { GUIDE, INTRO } from "./price-guide.js?v=1.0.10";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast } from "./ui.js?v=1.0.10-2";
+import { GUIDE, INTRO } from "./price-guide.js?v=1.0.10-2";
 
 const TABS = { models: "模型价格", cards: "卡密", accounts: "账户", log: "充值记录", usage: "用量记录" };
 // 各种模型能拿到的用量：对话有 token，语音转文字和 Agent 执行器只知道次数，其他的有字数和条数
@@ -9,7 +9,7 @@ const CHAT = "chat_completion";
 const AGENT = "agent";
 const COUNTED = ["decision", "text_to_speech", "embedding", "rerank"];
 const KIND_LABELS = { balance: "余额", days: "天数" };
-const LOG_LABELS = { card: "充值", day: "按天扣费", admin: "管理员调整" };
+const LOG_LABELS = { card: "充值", day: "按天扣费", admin: "管理员调整", refund: "沙盒退款" };
 
 const CHAT_EXAMPLES = [
   ["按 Token", 'tier("base", p * 2 + c * 8)'],
@@ -29,7 +29,7 @@ const COUNTED_EXAMPLES = [
 ];
 
 const pad = (value) => String(value).padStart(2, "0");
-const stamp = (seconds) => {
+export const stamp = (seconds) => {
   const d = new Date(seconds * 1000);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
@@ -633,13 +633,13 @@ export function renderBilling(ctx) {
 
   const RECORDS = {
     log: {
-      desc: "充值、按天扣费和管理员调整；按用量的扣费在「用量记录」里",
+      desc: "充值、按天扣费、退款和管理员调整；按用量的扣费在「用量记录」里",
       none: "还没有充值和调整",
       head: ["时间", "会话", "类型", "余额变化", "有效期变化", "之后的余额", "操作者", "备注"],
       row: (x) => [stamp(x.time), who(x), LOG_LABELS[x.kind], signed(x.amount), signed(x.days, " 天"), x.balance, x.user_id, x.note],
     },
     usage: {
-      desc: "每个收费会话每天用了哪些模型；调用者为空的是主对话",
+      desc: "每个收费会话每天用了哪些模型，以及沙盒的收费；调用者为空的是主对话",
       none: "还没有用量，收费的会话调用模型后会出现在这里",
       head: ["日期", "会话", "模型", "调用者", "次数", "输入", "其中缓存", "输出", "花费"],
       row: (x) => [x.day, who(x), x.provider, x.plugin.replace("astrbot_plugin_", ""), x.calls, x.input, x.cached, x.output, x.cost],

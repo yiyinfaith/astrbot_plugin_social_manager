@@ -2078,6 +2078,7 @@ textarea.input {
 }
 
 .stat-tile em {
+  display: inline-block;
   margin-left: 4px;
   color: var(--muted);
   font-size: 12px;
@@ -2511,4 +2512,148 @@ textarea.input {
   margin-top: 12px;
   max-height: 60vh;
   overflow: auto;
+}
+
+/* ---------- 沙盒 ---------- */
+
+.meter {
+  height: 6px;
+  margin-top: 10px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--field);
+}
+
+.config-control .meter {
+  margin-top: 0;
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--primary);
+}
+
+.meter.over i {
+  background: var(--error);
+}
+
+.sandbox-panel > .notice {
+  margin: 0 0 10px;
+}
+
+.sandbox-panel > .stat-tools {
+  margin-top: 10px;
+}
+
+.sandbox > div {
+  padding-bottom: 14px;
+}
+
+.sandbox summary .badge {
+  margin: 0;
+}
+
+.sandbox-facts {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.sandbox-foot {
+  margin-top: 14px;
+}
+
+.tool-label {
+  width: 36px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.record-box {
+  margin: 12px 8px 0;
+}
+
+.record-box .stat-box {
+  margin-top: 0;
+}
+
+.records .record-text {
+  display: inline-block;
+  min-width: 240px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.file-path {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-list {
+  max-height: 46vh;
+  margin: 10px 0;
+  overflow: hidden auto;
+}
+
+.file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto 34px;
+  align-items: center;
+  gap: 14px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.file:last-child {
+  border-bottom: 0;
+}
+
+.file > :first-child {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bucket-form {
+  display: grid;
+  gap: 14px;
+}
+
+.bucket-form .field .muted {
+  font-size: 12px;
+}
+
+.bucket-form .config-row {
+  padding-inline: 0;
+}
+
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--success);
+}
+
+.step.bad {
+  color: var(--error);
+}
+
+.step span:last-child {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 700px) {
+  .file {
+    grid-template-columns: minmax(0, 1fr) auto 34px;
+  }
+
+  .file-time {
+    display: none;
+  }
 }

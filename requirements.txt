@@ -6,3 +6,5 @@ pilmoji
 zhdate
 json5>=0.9
 beautifulsoup4>=4.12
+zstandard>=0.22
+cryptography>=42

@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 from astrbot.api import logger
 
 from . import clock
+from .cua.options import KINDS as CUA_KINDS
+from .cua.options import USAGE_PREFIX
 from .ledger import BALANCE, DAY, DAYS, EXPIRES_MAX, PAGE, Account, Usage
 from .price_text import describe
 from .pricing import PriceError, money, units
@@ -67,7 +69,7 @@ class BillingApi:
         _, names = self._names.get(pid, (0, {}))
         return names.get(scope) or store.group(pid, scope).get("name") or ""
 
-    async def _load_names(self, pids: set[str]) -> None:
+    async def load_names(self, pids: set[str]) -> None:
         async def load(pid: str) -> None:
             ops, old = self.app.ops.get(pid), self._names.get(pid)
             if ops is None or (old and time.monotonic() - old[0] < NAMES_SECONDS):
@@ -82,7 +84,7 @@ class BillingApi:
 
         await asyncio.gather(*(load(pid) for pid in pids))
 
-    def _who(self, pid: str, scope: str) -> dict[str, Any]:
+    def who(self, pid: str, scope: str) -> dict[str, Any]:
         """把账户写成页面好认的样子。"""
         return {
             "platform_id": pid,
@@ -209,7 +211,7 @@ class BillingApi:
         state = body.get("state")
         used = {"used": True, "unused": False}.get(str(state))
         rows, total = await self.app.ledger.cards(used, query, page)
-        await self._load_names({x["platform_id"] for x in rows})
+        await self.load_names({x["platform_id"] for x in rows})
         return {
             "cards": [
                 {
@@ -220,7 +222,7 @@ class BillingApi:
                     "created_at": x["created_at"],
                     "used_at": x["used_at"],
                     "user_id": x["user_id"],
-                    "by": self._who(x["platform_id"], x["scope"])
+                    "by": self.who(x["platform_id"], x["scope"])
                     if x["used_at"]
                     else None,
                 }
@@ -262,7 +264,7 @@ class BillingApi:
         """有钱、有过有效期，或者正在收费的会话。"""
         pid = str(body.get("platform_id") or "")
         store, billing = self.app.store, self.app.billing
-        await self._load_names({pid})
+        await self.load_names({pid})
         found = {a for a in self.app.ledger.accounts() if a[0] == pid}
         found |= {(pid, gid) for gid in store.stored_group_ids(pid)}
         found |= {(pid, chat_scope(uid)) for uid in store.chats(pid)}
@@ -276,7 +278,7 @@ class BillingApi:
             umo = f"{pid}:{umo_kind}:{account[1].removeprefix(CHAT_PREFIX)}"
             rows.append(
                 {
-                    **self._who(*account),
+                    **self.who(*account),
                     **self.wallet(account),
                     "mode": mode,
                     "rate": data["rate"],
@@ -304,11 +306,11 @@ class BillingApi:
     async def log(self, body: dict[str, Any]) -> dict[str, Any]:
         query, page = self._page(body)
         rows, total = await self.app.ledger.log(None, query, page)
-        await self._load_names({x["platform_id"] for x in rows})
+        await self.load_names({x["platform_id"] for x in rows})
         return {
             "rows": [
                 {
-                    **self._who(x["platform_id"], x["scope"]),
+                    **self.who(x["platform_id"], x["scope"]),
                     "key": x["id"],
                     "kind": x["kind"],
                     "amount": money(x["amount"]),
@@ -327,6 +329,8 @@ class BillingApi:
 
     @staticmethod
     def _provider(pid: str) -> str:
+        if pid.startswith(USAGE_PREFIX):
+            return f"沙盒 · {CUA_KINDS[pid.removeprefix(USAGE_PREFIX)]}"
         if not pid.startswith(AGENT_PREFIX):
             return pid
         return AGENTS.get(pid.removeprefix(AGENT_PREFIX), pid)
@@ -334,11 +338,11 @@ class BillingApi:
     async def usage(self, body: dict[str, Any]) -> dict[str, Any]:
         query, page = self._page(body)
         rows, total = await self.app.ledger.usage(None, query, page)
-        await self._load_names({x["platform_id"] for x in rows})
+        await self.load_names({x["platform_id"] for x in rows})
         return {
             "rows": [
                 {
-                    **self._who(x["platform_id"], x["scope"]),
+                    **self.who(x["platform_id"], x["scope"]),
                     **{
                         k: x[k]
                         for k in (

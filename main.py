@@ -197,6 +197,7 @@ class SocialManagerPlugin(Star):
         tools = getattr(req, "func_tool", None)
         if tools is None:
             return
+        self.app.cua.filter_tools(event.unified_msg_origin, tools)
         ops = self.app.ops_for(event)
         private = self.app.schedule.is_private(event)
         caps: frozenset[str] | None = None

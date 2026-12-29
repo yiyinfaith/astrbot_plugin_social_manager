@@ -82,6 +82,7 @@ async def test_bootstrap_groups_and_detail(bot):
         "chat_stats",
         "chat_broadcast",
         "chat_perms",
+        "chat_cua",
         "chat_billing",
     }
     assert not any(s["own"] for s in detail["sections"].values())

@@ -17,6 +17,7 @@ from astrbot.core.star.star_handler import star_handlers_registry
 
 from . import args, clock
 from .commands import COMMANDS, Command, available
+from .cua.service import CuaService
 from .fonts import Fonts
 from .ledger import Ledger
 from .permission import BOT_LEVELS, Level, from_label, member_level
@@ -133,6 +134,7 @@ class App:
         self.stats = StatsService(self)
         self.broadcast = BroadcastService(self)
         self.qzone = QzoneService(self)
+        self.cua = CuaService(self)
         self._handlers: dict[str, Callable[[Call], Any]] = {}
         for service in (
             self.setting,
@@ -164,6 +166,11 @@ class App:
         await self.stats.start()
         self.refresh_ops()
         self.billing.start()
+        try:
+            await self.cua.start()
+        except Exception:
+            # 沙盒是附加功能，出错时其他功能照常使用
+            logger.exception("[社交] 沙盒管理启动失败")
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
@@ -171,6 +178,10 @@ class App:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
+        try:
+            await self.cua.stop()
+        except Exception:
+            logger.exception("[社交] 沙盒管理停用出错")
         self.billing.stop()
         await self.fonts.stop()
         for ops in self.ops.values():

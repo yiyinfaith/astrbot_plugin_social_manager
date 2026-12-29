@@ -14,6 +14,7 @@ from typing import Any
 
 import aiosqlite
 
+from .cua.options import EXCLUDES
 from .schema import ACCOUNT_SECTIONS, SECTIONS, clean_section, default_section
 from .stats.prompts import PROMPTS
 
@@ -59,6 +60,24 @@ SETTING_DEFAULTS: dict[str, Any] = {
     "stats_provider": "",
     "stats_keep_days": 7,
     **{f"stats_prompt_{key}": item[1] for key, item in PROMPTS.items()},
+    # 沙盒管理；关闭时完全不碰 AstrBot 自带的沙盒
+    "cua_enabled": False,
+    "cua_idle_minutes": 60,
+    "cua_sync_minutes": 5,
+    "cua_hold_hours": 24,
+    "cua_cpu": 0,
+    "cua_memory_mb": 0,
+    "cua_budget_gib": 5.0,
+    "cua_exclude": EXCLUDES,
+    "cua_run_price": 0.0,
+    "cua_run_step": 1,
+    "cua_create_price": 0.0,
+    "cua_store_price": 0.0,
+    "cua_store_step": 1,
+    "cua_store_physical": False,
+    "cua_upload_price": 0.0,
+    "cua_download_price": 0.0,
+    "cua_traffic_step": 1,
 }
 # 设置项在插件配置（_conf_schema.json）里的位置
 SETTING_PATHS: dict[str, tuple[str, str]] = {
@@ -73,6 +92,11 @@ SETTING_PATHS: dict[str, tuple[str, str]] = {
     "stats_provider": ("stats", "provider"),
     "stats_keep_days": ("stats", "keep_days"),
     **{f"stats_prompt_{key}": ("stats", f"{key}_prompt") for key in PROMPTS},
+    **{
+        key: ("cua", key.removeprefix("cua_"))
+        for key in SETTING_DEFAULTS
+        if key.startswith("cua_")
+    },
 }
 # (最小值, 最大值)；配置页可以随便填，读取时收回范围内
 SETTING_RANGES: dict[str, tuple[float, float]] = {
@@ -80,6 +104,20 @@ SETTING_RANGES: dict[str, tuple[float, float]] = {
     "spam_interval": (0.1, 60),
     "broadcast_delay": (0, 60),
     "stats_keep_days": (1, 30),
+    "cua_idle_minutes": (5, 10080),
+    "cua_sync_minutes": (1, 1440),
+    "cua_hold_hours": (0, 720),
+    "cua_cpu": (0, 256),
+    "cua_memory_mb": (0, 1_048_576),
+    "cua_budget_gib": (0.1, 100_000),
+    "cua_run_price": (0, 1_000_000),
+    "cua_run_step": (1, 1440),
+    "cua_create_price": (0, 1_000_000),
+    "cua_store_price": (0, 1_000_000),
+    "cua_store_step": (1, 1024),
+    "cua_upload_price": (0, 1_000_000),
+    "cua_download_price": (0, 1_000_000),
+    "cua_traffic_step": (1, 1024),
 }
 
 

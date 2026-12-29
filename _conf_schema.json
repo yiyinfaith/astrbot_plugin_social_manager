@@ -185,5 +185,144 @@
         "editor_theme": "vs-light"
       }
     }
+  },
+  "cua": {
+    "description": "沙盒管理",
+    "type": "object",
+    "hint": "给 AstrBot 自带的 CUA 沙盒加上文件保存、权限、容量和收费。也可以在插件页面的「全局设置」里改；存储桶要保存密钥，只能在插件页面里设置；各会话的权限和容量在「群聊管理」和「私聊管理」里设置，默认值在「默认配置」。",
+    "items": {
+      "enabled": {
+        "description": "开启沙盒管理",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时完全按 AstrBot 自带的方式运行。需要 AstrBot 4.30 或以上，并在 AstrBot 的配置里使用 CUA 沙盒；版本没有验证过时不会启用"
+      },
+      "idle_minutes": {
+        "description": "空闲回收（分钟）",
+        "type": "int",
+        "default": 60,
+        "hint": "这么久没有操作就保存文件并回收沙盒。5～10080；开启后代替 AstrBot 里的 CUA 空闲时间"
+      },
+      "sync_minutes": {
+        "description": "保存间隔（分钟）",
+        "type": "int",
+        "default": 5,
+        "hint": "运行期间每隔这么久增量保存一次文件。1～1440"
+      },
+      "hold_hours": {
+        "description": "超出容量时的保留时间（小时）",
+        "type": "int",
+        "default": 24,
+        "hint": "有文件因为超出容量没有保存时，沙盒空闲后先保留这么久再回收，0 为一直保留。最多 720"
+      },
+      "cpu": {
+        "description": "每个沙盒的 CPU 核数",
+        "type": "int",
+        "default": 0,
+        "hint": "0 为使用 CUA 的默认值；对新创建的沙盒生效"
+      },
+      "memory_mb": {
+        "description": "每个沙盒的内存（MiB）",
+        "type": "int",
+        "default": 0,
+        "hint": "0 为使用 CUA 的默认值；对新创建的沙盒生效"
+      },
+      "budget_gib": {
+        "description": "全部会话的总容量（GiB）",
+        "type": "float",
+        "default": 5.0,
+        "hint": "按压缩和去重后的实际占用计算，达到后不再保存新的内容，沙盒会保留。0.1～100000"
+      },
+      "exclude": {
+        "description": "不保存的文件",
+        "type": "list",
+        "items": {
+          "type": "string"
+        },
+        "default": [
+          "/skills",
+          "/.cache",
+          "/.npm/_cacache",
+          "/.local/share/Trash",
+          "/.config/*/*/Cache",
+          "/.config/*/*/Code Cache",
+          "/.config/*/*/GPUCache",
+          "/.config/*/*/DawnGraphiteCache",
+          "/.config/*/*/DawnWebGPUCache",
+          "/.config/*/*/Service Worker/CacheStorage",
+          "/.config/*/*/Service Worker/ScriptCache",
+          "/.config/*/GrShaderCache",
+          "/.config/*/ShaderCache",
+          "/.config/*/GraphiteDawnCache",
+          "/.config/*/component_crx_cache",
+          "/.config/*/extensions_crx_cache",
+          "/.dbus",
+          "/.ICEauthority",
+          "/.Xauthority",
+          "SingletonLock",
+          "SingletonCookie",
+          "SingletonSocket",
+          "__pycache__",
+          ".pytest_cache",
+          ".mypy_cache",
+          ".ruff_cache"
+        ],
+        "hint": "以 / 开头的从主目录算起，可以用 * 匹配一级目录；其余的匹配任意位置的文件名或目录名。只影响保存，不会删除沙盒里的文件"
+      },
+      "run_price": {
+        "description": "运行价格（每小时）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "0 为不收。收费只对「按用量」收费的会话生效，会乘以会话的倍率，从会话已有的余额里扣"
+      },
+      "run_step": {
+        "description": "运行时长的计费单位（分钟）",
+        "type": "int",
+        "default": 1,
+        "hint": "不足一个单位按一个算，填 60 就是按小时收"
+      },
+      "create_price": {
+        "description": "创建价格（每次）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "创建成功才收，0 为不收"
+      },
+      "store_price": {
+        "description": "存储价格（每 GiB 每天）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "0 为不收；余额扣到 0 为止，不会因此删除文件"
+      },
+      "store_step": {
+        "description": "存储的计费单位（MiB）",
+        "type": "int",
+        "default": 1,
+        "hint": "不足一个单位按一个算"
+      },
+      "store_physical": {
+        "description": "按实际占用收存储费",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后按压缩和去重后的大小收，关闭时按文件大小收"
+      },
+      "upload_price": {
+        "description": "上传价格（每 GiB）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "通过机器人或页面传进沙盒的文件，0 为不收"
+      },
+      "download_price": {
+        "description": "下载价格（每 GiB）",
+        "type": "float",
+        "default": 0.0,
+        "hint": "通过机器人或页面从沙盒取出的文件，0 为不收；沙盒自己上网的流量不计"
+      },
+      "traffic_step": {
+        "description": "传输的计费单位（MiB）",
+        "type": "int",
+        "default": 1,
+        "hint": "每天累计后不足一个单位按一个算"
+      }
+    }
   }
 }

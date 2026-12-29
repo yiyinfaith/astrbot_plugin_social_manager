@@ -1,10 +1,11 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.10";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10";
-import { imageBox } from "./images.js?v=1.0.10";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10";
+import { editWallet, expiryText } from "./billing.js?v=1.0.10-2";
+import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-2";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-2";
+import { imageBox } from "./images.js?v=1.0.10-2";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-2";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-2";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -19,14 +20,14 @@ const PLACEHOLDER_LABELS = {
 
 const GROUP_TABS = [
   { key: "greet", label: "进退群", cards: ["welcome", "leave", "kick", "join", "blacklist"] },
-  { key: "manage", label: "群管理", cards: ["guard", "curfew", "vote", "profile", "album", "broadcast"] },
+  { key: "manage", label: "群管理", cards: ["guard", "curfew", "vote", "profile", "album", "broadcast", "sandbox", "cua"] },
   { key: "stats", label: "数据统计", cards: ["speech", "stats", "reports", "report", "comic"] },
   { key: "perms", label: "指令权限", cards: ["perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "billing"] },
 ];
 
 const CHAT_TABS = [
-  { key: "chat", label: "私聊管理", cards: ["chat", "chat_guard", "chat_broadcast"] },
+  { key: "chat", label: "私聊管理", cards: ["chat", "chat_guard", "chat_broadcast", "sandbox", "chat_cua"] },
   { key: "stats", label: "数据统计", cards: ["chat_speech", "chat_stats"] },
   { key: "chat_perms", label: "指令权限", cards: ["chat_perms"] },
   { key: "billing", label: "收费", cards: ["wallet", "chat_billing"] },
@@ -100,6 +101,9 @@ const NEEDS = {
   chat_speech: [],
   chat_stats: [],
   chat_broadcast: [],
+  sandbox: [],
+  cua: [],
+  chat_cua: [],
 };
 
 const CARD_INFO = {
@@ -142,6 +146,9 @@ const CARD_INFO = {
   chat_speech: ["发言数据", "对方每天私聊机器人的消息数，指令不算"],
   chat_stats: ["统计设置", "按天记录私聊里的发言数"],
   chat_broadcast: ["接收广播", "广播时要不要发给对方"],
+  sandbox: ["沙盒", "大模型在这里用的沙盒和保存的文件；沙盒回收后文件仍然保留"],
+  cua: ["沙盒设置", "整个群共用一个沙盒和一份容量；AstrBot 开了会话隔离时，每个成员各有一份"],
+  chat_cua: ["沙盒设置", "每个私聊各有一份容量"],
   comic: ["漫画设置", "「群漫画」指令的设置：把最近的话题改编成分镜，再用 AIGen 画出来；费用算在发指令的人的 AIGen 账户上"],
 };
 
@@ -149,7 +156,7 @@ const CARD_INFO = {
 const BLOCKED = { block_users: "users", block_groups: "groups", use_users: "use_users", use_groups: "use_groups" };
 
 // 没有要保存的内容，或者有自己的按钮
-const PLAIN = ["requests", "zone_post", "zone_feed", "wallet", "speech", "reports", "chat_speech"];
+const PLAIN = ["requests", "zone_post", "zone_feed", "wallet", "speech", "reports", "chat_speech", "sandbox"];
 
 // 黑白名单切换的说明：[标题, 说明, 名单标题]
 const LIST_MODES = {
@@ -192,10 +199,11 @@ export class Editor {
    * @param onsaved 保存成功后的回调，用来刷新列表
    * @param kind 设置的种类：group 群、chat 私聊、account 机器人账号、bot 单个机器人
    */
-  constructor(root, { api, upload, meta, onsaved, kind }) {
+  constructor(root, { api, upload, download, meta, onsaved, kind }) {
     this.root = root;
     this.api = api;
     this.uploadFile = upload;
+    this.downloadFile = download;
     this.meta = meta;
     this.onsaved = onsaved;
     this.kind = kind;
@@ -229,7 +237,7 @@ export class Editor {
     this.remarks = new Map();
     this.post = null;
     for (const name of Object.keys(detail.sections)) this.resetDraft(name);
-    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports"], chat: ["wallet", "chat_speech"], account: Object.keys(BLOCKED), bot: ["bot", "requests", "zone_post", "zone_feed"] }[this.kind];
+    const extra = { group: ["blacklist", "curfew", "wallet", "speech", "reports", "sandbox"], chat: ["wallet", "chat_speech", "sandbox"], account: Object.keys(BLOCKED), bot: ["bot", "requests", "zone_post", "zone_feed"] }[this.kind];
     for (const name of extra) this.resetDraft(name);
     this.render();
   }
@@ -283,7 +291,9 @@ export class Editor {
 
   supported(name) {
     if (name === "curfew" && !this.isGroup) return false;
-    if (["wallet", "chat_speech"].includes(name) && !this.isSingle) return false;
+    // 没有启用沙盒管理时不显示
+    if (["sandbox", "cua", "chat_cua"].includes(name) && !this.meta.settings.cua_enabled) return false;
+    if (["wallet", "chat_speech", "sandbox"].includes(name) && !this.isSingle) return false;
     if (["speech", "reports"].includes(name) && !this.isGroup) return false;
     return !NEEDS[name].length || NEEDS[name].some((cap) => this.caps.has(cap));
   }
@@ -484,7 +494,7 @@ export class Editor {
       this.detail.sections[name] = { ...this.detail.sections[name], own: result.own, config: result.config };
     }, name, draw);
     // 上面的数据卡片用到了这份设置
-    const above = { stats: "speech", chat_stats: "chat_speech", report: "reports" }[name];
+    const above = { stats: "speech", chat_stats: "chat_speech", report: "reports", cua: "sandbox", chat_cua: "sandbox" }[name];
     this.root.querySelector(`[data-section="${above}"]`)?.replaceWith(this.card(above));
   }
 
@@ -1065,6 +1075,19 @@ export class Editor {
 
   body_chat_broadcast(data, set) {
     return this.body_broadcast(data, set);
+  }
+
+  body_sandbox() {
+    const { platform_id, group_id, chat_id } = this.detail;
+    return sandboxBox({ api: this.api, upload: this.uploadFile, download: this.downloadFile }, group_id ? { platform_id, group_id } : { platform_id, chat_id });
+  }
+
+  body_cua(...args) {
+    return sandboxBody(...args);
+  }
+
+  body_chat_cua(...args) {
+    return sandboxBody(...args);
   }
 
   body_album(data, set) {
