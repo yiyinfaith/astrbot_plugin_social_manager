@@ -1060,3 +1060,75 @@ async def test_usage_api(shop):
         200_000,
         "1.648",
     )
+
+
+# ---------- 查看价格 ----------
+
+
+def test_outline_is_final_price():
+    known = {"chat_type": "group", "session": GROUP, "model": "m"}
+    outline = price_text.outline
+    assert outline("", 1, known) == outline(PRICE, 0, known) == []
+    assert outline("fixed(0)", 1, known) == []
+    assert outline(PRICE, 1.5, known) == [
+        "每百万 token 输入 3 元，命中缓存 0.3 元，输出 12 元"
+    ]
+    assert outline("fixed(0.01)", 2, known) == ["每次 0.02 元"]
+    assert outline("day_calls < 20 ? fixed(0) : fixed(1)", 1, known) == [
+        "今天已用 < 20 次：免费",
+        "今天已用 ≥ 20 次：每次 1 元",
+    ]
+    text = outline("ceil(p) * 2", 3, known)[0]
+    assert "÷ 100 万 × 3 元" in text
+    many = " + ".join(f"(day_calls < {i} ? 1 : 2)" for i in range(8))
+    assert len(outline(many, 1, known)) == 1
+
+
+def test_outline_hides_other_sessions():
+    """给别的群单独定的价格、别的模型的档位不显示。"""
+    known = {"chat_type": "group", "session": GROUP, "model": "a-flash"}
+    source = (
+        'session == "987654" ? fixed(9) : chat_type == "private" ? fixed(8) : '
+        'has(model, "pro") || session == "555" ? fixed(7) : fixed(1)'
+    )
+    assert price_text.outline(source, 1, known) == ["每次 1 元"]
+    assert price_text.outline(source, 1, known | {"session": "987654"}) == ["每次 9 元"]
+    mixed = 'session == "987654" && day_calls < 5 ? fixed(9) : fixed(1)'
+    assert price_text.outline(mixed, 1, known) == ["每次 1 元"]
+
+
+async def test_price_command(shop):
+    assert await shop.say(MEMBER, "/bot价格") == "本群不收费"
+    await configure(shop, mode="按用量", rate=0.5)
+    await give(shop, amount=3)
+    text = await shop.say(MEMBER, "/bot价格")
+    assert text.splitlines() == [
+        "本群按用量收费，余额 3 元",
+        "",
+        "当前模型 main-model：每百万 token 输入 1 元，命中缓存 0.1 元，输出 4 元",
+        "",
+        "发送 /bot价格 全部 查看所有模型的价格",
+    ]
+    await shop.app.ledger.save_price("judge", "fixed(0.1)")
+    text = await shop.say(MEMBER, "/bot价格 全部")
+    assert "judge-model（决策）：每次 0.05 元" in text
+    assert "main-model：" in text and "other-model" not in text
+    assert "没有列出的模型免费" in text
+    assert "用法：bot价格" in await shop.say(MEMBER, "/bot价格 别的")
+    assert "/bot价格 查看价格" in await shop.say(MEMBER, "/bot余额")
+    # 私聊里普通用户也能用
+    await configure(shop, section="chat_billing", mode="按用量")
+    assert "当前私聊按用量收费" in await shop.say(MEMBER, "bot价格", group="")
+
+
+async def test_price_command_by_day_and_when_stopped(shop):
+    await configure(shop, mode="按天", day_price=2, stop_all=True)
+    text = await shop.say(MEMBER, "/bot价格")
+    assert "每天 2 元" in text and "还没有有效期" in text and "token" not in text
+    await configure(shop, mode="按天", stop_all=True)
+    assert "用天数卡充值" in await shop.say(MEMBER, "/bot价格")
+    await configure(shop, mode="按用量", stop_all=True)
+    assert "当前模型" in await shop.say(MEMBER, "/bot价格")
+    await configure(shop, mode="按用量")
+    assert not await talk(shop)
+    assert "/bot价格 查看价格" in told(shop)[0]

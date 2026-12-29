@@ -1,11 +1,11 @@
 // 分区编辑器：群、私聊的详情和平台默认配置共用同一套卡片
 
-import { editWallet, expiryText } from "./billing.js?v=1.0.10-5";
-import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-5";
-import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-5";
-import { imageBox } from "./images.js?v=1.0.10-5";
-import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-5";
-import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-5";
+import { editWallet, expiryText } from "./billing.js?v=1.0.10-6";
+import { sandboxBody, sandboxBox } from "./cua.js?v=1.0.10-6";
+import { feedCard, publishCard, qzoneBody } from "./feed.js?v=1.0.10-6";
+import { imageBox } from "./images.js?v=1.0.10-6";
+import { chatSpeechCard, checkStats, comicBody, reportBody, reportsCard, speechCard, statsBody } from "./stats.js?v=1.0.10-6";
+import { busy, button, confirm, dialog, duration, empty, h, icon, number, row, select, tags, toast, toggle } from "./ui.js?v=1.0.10-6";
 
 const PLACEHOLDER_LABELS = {
   nickname: "昵称",
@@ -794,7 +794,7 @@ export class Editor {
       data.mode === "按天" && row("每天的价格", "到期后从余额扣除的金额，每次延长 24 小时；填 0 则不能用余额续期，只能充值天数卡", number(data.day_price, set("day_price"), { max: 1000000, step: 0.01, label: "每天的价格", suffix: "/天" })),
       paid && row("停用机器人的全部功能", "没余额或到期后，指令、欢迎、进群审核和其他插件也停用；关闭时只停大模型，充值和查余额始终能用", toggle(data.stop_all, set("stop_all"), "停用机器人的全部功能")),
       paid && row("没余额或到期时提示", "有人私聊、@ 机器人或发指令时，每次都提示；关闭时不回复", toggle(data.notice, set("notice"), "没余额或到期时提示")),
-      paid && row("余额不足的提示", "{command} 会换成充值指令", this.textarea("余额不足的提示", data.empty_text, set("empty_text")), { stack: true }),
+      paid && row("余额不足的提示", "{command} 会换成充值指令；末尾会附上查看价格的指令", this.textarea("余额不足的提示", data.empty_text, set("empty_text")), { stack: true }),
       data.mode === "按天" && row("到期的提示", "{command} 会换成充值指令", this.textarea("到期的提示", data.expired_text, set("expired_text")), { stack: true }),
     ];
   }

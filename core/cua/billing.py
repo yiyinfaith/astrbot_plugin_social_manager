@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from astrbot.api import logger
 
 from .. import clock
 from ..ledger import Wallet
+from ..price_text import number
 from .options import (
     CREATE,
     DOWNLOAD,
@@ -44,6 +46,15 @@ PRICES = {
     DOWNLOAD: ("cua_download_price", GIB // MIB),
 }
 
+# 发给群友看的名称和单位
+WORDS = {
+    RUN: ("运行", "元/分钟"),
+    CREATE: ("创建", "元/次"),
+    STORE: ("文件存储", "元/GiB·天"),
+    UPLOAD: ("上传", "元/GiB"),
+    DOWNLOAD: ("下载", "元/GiB"),
+}
+
 
 def step_up(value: float, step: int = 1) -> int:
     """不足一个计费单位的按一个算；时长的单位是 1 分钟，文件和流量是 1 MiB。"""
@@ -64,6 +75,17 @@ class CuaBilling:
         """有没有开启任何一项收费。"""
         settings = self.settings
         return any(settings[name] > 0 for name, _ in PRICES.values())
+
+    def outline(self, umo: str, account: tuple[str, str], rate: float) -> str:
+        """这个会话实际的沙盒价格，已经乘好倍率；用不了沙盒或不收费时为空。"""
+        if not self.permissions.rules(umo, account).enabled:
+            return ""
+        prices = {k: self.settings[name] * rate for k, (name, _) in PRICES.items()}
+        return "，".join(
+            f"{WORDS[k][0]} {number(Decimal(str(v)))} {WORDS[k][1]}"
+            for k, v in prices.items()
+            if v
+        )
 
     async def _meter(
         self, kind: str, key: str, umo: str, units: int, day: str, cap: bool = False

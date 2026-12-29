@@ -1,8 +1,8 @@
 // 沙盒：群和私聊里的状态与文件，价格，全局设置里的运行、存储和记录
 
-import { stamp } from "./billing.js?v=1.0.10-5";
-import { openConsole } from "./console.js?v=1.0.10-5";
-import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-5";
+import { stamp } from "./billing.js?v=1.0.10-6";
+import { openConsole } from "./console.js?v=1.0.10-6";
+import { busy, button, confirm, dialog, empty, failed, h, icon, loading, number, row, select, toast, toggle } from "./ui.js?v=1.0.10-6";
 
 const POLL = 2000;
 

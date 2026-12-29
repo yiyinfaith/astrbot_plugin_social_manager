@@ -589,6 +589,12 @@ class SocialManagerPlugin(Star):
         async for result in self._run("balance", event):
             yield result
 
+    @command("price")
+    async def cmd_price(self, event: AstrMessageEvent):
+        """查看当前会话的模型价格和沙盒价格，加上「全部」列出所有收费的模型。用法：bot价格 [全部]"""
+        async for result in self._run("price", event):
+            yield result
+
     @command("bill")
     async def cmd_bill(self, event: AstrMessageEvent):
         """查看当前会话最近的消费和充值"""

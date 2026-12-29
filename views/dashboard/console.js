@@ -1,6 +1,6 @@
 // 直接操作沙盒：有桌面的显示画面，可以点击和打字；没有桌面的显示命令行
 
-import { button, dialog, h, loading, toast } from "./ui.js?v=1.0.10-5";
+import { button, dialog, h, loading, toast } from "./ui.js?v=1.0.10-6";
 
 // 两次截图之间等多久；刚操作过时快一些
 const SLOW = 1000;

@@ -20,6 +20,7 @@ from astrbot.core.utils.plugin_scope import current_plugin_id
 
 from .. import clock
 from ..ledger import BALANCE, DAY, Account, Usage, Wallet
+from ..price_text import outline
 from ..pricing import Price, PriceError, compile_price, money, units
 from ..schema import BY_DAY, BY_USAGE, FREE, ConfigError
 from ..store import CHAT_PREFIX, chat_scope
@@ -57,7 +58,7 @@ AGENTS = {
     "deerflow": "DeerFlow",
 }
 # 会话停用时仍然能用的指令
-OPEN_COMMANDS = ("recharge", "balance", "bill")
+OPEN_COMMANDS = ("recharge", "balance", "price", "bill")
 # 后台任务会一直带着创建它时的那条消息；太旧的不能算到那个会话头上
 EVENT_SECONDS = 3600
 MEMBERS_SECONDS = 3600
@@ -151,6 +152,7 @@ class BillingService:
         return {
             "recharge": self.cmd_recharge,
             "balance": self.cmd_balance,
+            "price": self.cmd_price,
             "bill": self.cmd_bill,
         }
 
@@ -624,10 +626,21 @@ class BillingService:
         if not data["notice"] or not is_direct(event) or event.get_extra(_TOLD):
             return
         event.set_extra(_TOLD, True)
-        names = self.app.command_names().get("recharge") or ["bot充值"]
-        prefix = next((p for p in self.app.prefixes(event) if p), "")
-        text = data[reason].replace("{command}", f"{prefix}{names[0]}")
+        recharge = self._typed(event, "recharge") or "bot充值"
+        text = data[reason].replace("{command}", recharge)
+        if reason == "empty_text" and (hint := self._price_hint(event)):
+            text += f"\n{hint}"
         await self.app.access.say(event, text)
+
+    def _typed(self, event: Any, key: str) -> str:
+        """群友要发送的指令，带上唤醒前缀；指令被停用时为空。"""
+        names = self.app.command_names().get(key)
+        prefix = next((p for p in self.app.prefixes(event) if p), "")
+        return f"{prefix}{names[0]}" if names else ""
+
+    def _price_hint(self, event: Any) -> str:
+        name = self._typed(event, "price")
+        return f"发送 {name} 查看价格" if name else ""
 
     # ---------- 扣费 ----------
 
@@ -738,8 +751,7 @@ class BillingService:
         now, mode = time.time(), data["mode"]
         lines = []
         if wallet.valid(now):
-            until = clock.local(wallet.expires_at).strftime("%Y-%m-%d %H:%M")
-            lines.append(f"有效期到 {until}，还剩 {remain(wallet.expires_at - now)}")
+            lines.append(self._validity(wallet, now))
         elif mode == BY_DAY:
             lines.append("已到期" if wallet.expires_at else "还没有有效期")
         line = f"余额 {money(wallet.balance)}"
@@ -750,6 +762,11 @@ class BillingService:
         if wallet.balance or mode != BY_DAY or price:
             lines.append(line)
         return lines
+
+    @staticmethod
+    def _validity(wallet: Wallet, now: float) -> str:
+        until = clock.local(wallet.expires_at).strftime("%Y-%m-%d %H:%M")
+        return f"有效期到 {until}，还剩 {remain(wallet.expires_at - now)}"
 
     async def cmd_recharge(self, call: Call) -> str:
         words = call.args.split()
@@ -790,6 +807,95 @@ class BillingService:
         lines.append(f"今天调用模型 {today[0]} 次，本月 {month[0]} 次")
         if mode == BY_USAGE:
             lines.append(f"今天消费 {money(today[2])}，本月 {money(month[2])}")
+            if hint := self._price_hint(call.event):
+                lines.append(hint)
+        return "\n".join(lines)
+
+    def _outline(self, account: Account, provider_id: str) -> tuple[str, list[str]]:
+        """模型的名称，和这个会话用它的实际价格；不收费时价格为空。"""
+        provider = self.providers().get(provider_id)
+        pid, scope = account
+        ops = self.app.ops.get(pid)
+        model = self.model_of(provider)
+        private = scope.startswith(CHAT_PREFIX)
+        known = {
+            "provider": provider_id,
+            "model": model,
+            "platform": ops.name if ops else "",
+            "chat_type": "private" if private else "group",
+            "session": scope.removeprefix(CHAT_PREFIX),
+        }
+        name = model or AGENTS.get(provider_id.removeprefix(AGENT_PREFIX), provider_id)
+        source = self.app.ledger.price(provider_id)
+        try:
+            return name, outline(source, self.config(account)["rate"], known)
+        except PriceError:
+            return name, ["价格设置有误，请联系机器人管理员"]
+
+    @staticmethod
+    def _entry(name: str, lines: list[str]) -> list[str]:
+        """只有一档的写在一行里。"""
+        if len(lines) < 2:
+            return [f"{name}：{lines[0] if lines else '免费'}"]
+        return [f"{name}：", *(f"· {x}" for x in lines)]
+
+    def _all_prices(self, account: Account) -> list[str]:
+        """所有收费的模型；名称和价格都一样的只列一次。"""
+        ids = [*self.providers(), *self.agents()]
+        order = list(KINDS)
+        rows = []
+        for provider_id in ids:
+            kind = self.kind_of(provider_id)
+            if kind not in KINDS:
+                continue
+            name, lines = self._outline(account, provider_id)
+            if lines:
+                label = "" if kind in (CHAT, AGENT) else f"（{KINDS[kind]}）"
+                rows.append((order.index(kind), f"{name}{label}", tuple(lines)))
+        found = [self._entry(n, list(x)) for _, n, x in sorted(set(rows))]
+        return [line for entry in found for line in entry]
+
+    async def cmd_price(self, call: Call) -> str:
+        """价格都是乘好倍率的，群友不用自己换算。"""
+        word = call.args.strip()
+        if word not in ("", "全部"):
+            names = self.app.command_names().get("price") or ["bot价格"]
+            return f"用法：{names[0]} [全部]"
+        account, umo = self._account(call), call.event.unified_msg_origin
+        data, wallet = self.config(account), self.app.ledger.wallet(account)
+        where, now = "本群" if call.ctx.group_id else "当前私聊", time.time()
+        if data["mode"] == FREE:
+            return f"{where}不收费"
+        balance_text = f"余额 {money(wallet.balance)} 元"
+        if data["mode"] == BY_DAY:
+            price = units(data["day_price"])
+            cost = f"每天 {money(price)} 元" if price else "用天数卡充值"
+            lines = [f"{where}按天收费，{cost}，有效期内不限用量"]
+            if wallet.valid(now):
+                lines.append(self._validity(wallet, now))
+            else:
+                lines.append("已到期" if wallet.expires_at else "还没有有效期")
+            if price:
+                days = max(0, wallet.balance // price)
+                lines.append(f"{balance_text}，够用 {days} 天")
+            return "\n".join(lines)
+        lines = [f"{where}按用量收费，{balance_text}"]
+        if wallet.valid(now):
+            lines.append(f"{self._validity(wallet, now)}，期间不扣费")
+        everything = self._all_prices(account)
+        if word:
+            lines += ["", *(everything or ["现在所有模型都免费"])]
+            if everything:
+                lines.append("没有列出的模型免费")
+        elif main := self._main_provider(umo):
+            name, prices = self._outline(account, main)
+            lines += ["", *self._entry(f"当前模型 {name}", prices)]
+        cua = self.app.cua
+        if cua.active and (text := cua.billing.outline(umo, account, data["rate"])):
+            lines += ["", f"沙盒：{text}"]
+        name = self._typed(call.event, "price")
+        if not word and everything and name:
+            lines += ["", f"发送 {name} 全部 查看所有模型的价格"]
         return "\n".join(lines)
 
     async def cmd_bill(self, call: Call) -> str:

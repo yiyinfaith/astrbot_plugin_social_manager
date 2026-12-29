@@ -981,6 +981,17 @@ async def test_prices_only_apply_to_usage_mode(lab, tmp_path):
     assert 5 * MONEY <= await everything() < 100 * MONEY
 
 
+async def test_price_words(lab):
+    """群友看到的沙盒价格：乘好倍率，不收费的项和用不了沙盒的会话不显示。"""
+    outline = lab.cua.billing.outline
+    await lab.on()
+    assert outline(UMO, ACCOUNT, 1) == ""
+    await lab.on(cua_run_price=0.01, cua_store_price=0.3)
+    assert outline(UMO, ACCOUNT, 2) == "运行 0.02 元/分钟，文件存储 0.6 元/GiB·天"
+    await lab.app.store.save_section("qq", "", "cua", {"enabled": False})
+    assert outline(UMO, ACCOUNT, 2) == ""
+
+
 async def test_idle_time(lab):
     """默认只收使用中的时间；开启后收整个运行期间的。"""
     await lab.on(cua_run_price=1)

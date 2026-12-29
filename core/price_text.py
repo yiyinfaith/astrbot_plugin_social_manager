@@ -164,12 +164,24 @@ def _branches(node: tuple) -> list[tuple[tuple, tuple]]:
 
 
 class _Writer:
-    def __init__(self, price: Price) -> None:
+    def __init__(self, price: Price, known: dict[str, str] | None = None) -> None:
         self.price = price
+        values = {**(known or {}), **dict.fromkeys(UNREPORTED, Decimal(0))}
         self.tree = _replace(
-            price._tree,
-            lambda n: Decimal(0) if n[0] == "name" and n[1] in UNREPORTED else None,
+            price._tree, lambda n: values.get(n[1]) if n[0] == "name" else None
         )
+
+    def rows(self) -> list[tuple[str, dict[str, Decimal] | str]]:
+        """每一档的条件和单价；档位太多时抛出 _TooMany。"""
+        rows = []
+        for conditions, node in _branches(self.tree):
+            atoms = [a for c, t in conditions for a in self.conditions(c, t)]
+            words = self.merge(atoms)
+            if words is not None:
+                rows.append(("，".join(words), self.fees(node)))
+        if len(rows) > ROWS_MAX:
+            raise _TooMany
+        return rows
 
     def subject(self, name: str) -> str:
         """同一个量的不同写法归到一起；写了 cr 时 p 不含命中缓存的部分。"""
@@ -525,15 +537,8 @@ def describe(source: str) -> dict[str, Any]:
     if price.names & UNREPORTED:
         names = "、".join(sorted(price.names & UNREPORTED))
         notes.append(f"AstrBot 没有单独统计 {names}，这几项按 0 计算")
-    rows: list[tuple[str, dict[str, Decimal] | str]] = []
     try:
-        for conditions, node in _branches(writer.tree):
-            atoms = [a for c, t in conditions for a in writer.conditions(c, t)]
-            words = writer.merge(atoms)
-            if words is not None:
-                rows.append(("，".join(words), writer.fees(node)))
-        if len(rows) > ROWS_MAX:
-            raise _TooMany
+        rows = writer.rows()
     except _TooMany:
         notes.insert(0, "档位较多，未全部列出，可以用试算查看具体金额")
         return {"summary": "按表达式计价", "columns": [], "rows": [], "notes": notes}
@@ -595,3 +600,47 @@ def _summary(keys: list[str], fees: list[dict[str, Decimal]]) -> str:
     words |= {"max": "每次最低", "min": "每次最高"}
     parts += [f"{words[k]} {span(k)}" for k in keys if k not in tokens]
     return _tidy("，".join(parts))
+
+
+# 发给群友看的单价：名称，后面三项是按百万 token 计的
+_TOKEN_WORDS = {"fresh": "输入", "in": "输入", "cr": "命中缓存", "c": "输出"}
+_TOKEN_WORDS["total_tokens"] = "输入加输出"
+_UNIT_WORDS = {"characters": "每千字", "items": "每条", "": "每次"}
+_UNIT_WORDS |= {"max": "每次最低", "min": "每次最高"}
+
+
+def outline(source: str, rate: float, known: dict[str, str]) -> list[str]:
+    """发给群友看的实际价格，每档一行，已经乘好倍率；不收费时为空。
+
+    known 是这个会话固定不变的信息。先代进去，别的群的单独定价就不会显示出来。
+    """
+    by = Decimal(str(rate))
+    if not source.strip() or not by:
+        return []
+    price = compile_price(source)
+    try:
+        rows = _Writer(price, known).rows()
+    except _TooMany:
+        return ["价格的档位较多，具体金额请看账单"]
+    lines = []
+    for condition, fees in rows:
+        if isinstance(fees, str):
+            text = f"（{fees}）" + (" ÷ 100 万" if price.per_million else "")
+            text = f"按公式计算，{text}{f' × {number(by)}' if by != 1 else ''} 元"
+            if price.per_million and "固定" in fees:
+                text += "（写着「固定」的不除以 100 万）"
+        else:
+            text = _amounts({k: v * by for k, v in fees.items()})
+        lines.append(f"{condition}：{text}" if condition else text)
+    return [] if all(not fees for _, fees in rows) else lines
+
+
+def _amounts(fees: dict[str, Decimal]) -> str:
+    if not fees:
+        return "免费"
+    tokens = [f"{w} {number(fees[k])} 元" for k, w in _TOKEN_WORDS.items() if k in fees]
+    if "fresh" in fees and "cr" not in fees:
+        tokens.append("命中缓存免费")
+    parts = [f"每百万 token {'，'.join(tokens)}"] if tokens else []
+    parts += [f"{w} {number(fees[k])} 元" for k, w in _UNIT_WORDS.items() if k in fees]
+    return "；".join(parts)

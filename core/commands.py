@@ -721,6 +721,16 @@ COMMANDS: dict[str, Command] = {
             open=True,
         ),
         _C(
+            "price",
+            "bot价格",
+            "收费",
+            "[全部]",
+            "查看当前会话的模型价格和沙盒价格，加上「全部」列出所有收费的模型",
+            bot="member",
+            private=True,
+            open=True,
+        ),
+        _C(
             "bill",
             "bot账单",
             "收费",
