@@ -1,6 +1,6 @@
 // 图片的上传、预览和链接
 
-import { dialog, h, icon, toast } from "./ui.js?v=1.0.12";
+import { dialog, h, icon, toast } from "./ui.js?v=1.0.13";
 
 const imageCache = new Map();
 
