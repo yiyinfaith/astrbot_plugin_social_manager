@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import shutil
 import time
 from collections.abc import AsyncIterator
@@ -76,6 +77,14 @@ EVICT_SECONDS = 300
 FULL_NOTE_SECONDS = 600
 RESTARTING = "社交管理插件正在重启，请稍后再试"
 STARTING = "{} 沙盒正在启动，需要几分钟，请稍后再使用"
+# 写在命令工具的说明后面；不限定场合的话，用户只是看个网页，大模型也会提起
+KEEP_NOTE = (
+    "\n文件保留规则：连续 {} 天没有使用沙盒时，已保存的文件会被删除，每次使用后重新计时。"
+    "平时不要提起这条规则，浏览网页、执行命令、处理临时文件时都不用说，只在下面的情况告诉用户："
+    "1. 用户要求长期保存文件，或者问到文件能保留多久；"
+    "2. 为用户做的东西（如网站、代码项目）只留在沙盒里、没有发给用户："
+    "能发送的直接发送，不用再提；不能发送或还要继续修改的，完成时简短说明一次，之后不再重复。"
+)
 # 正在后台执行，可以一直等到启动完
 _patient: ContextVar[bool] = ContextVar("social_cua_patient", default=False)
 
@@ -1235,6 +1244,17 @@ class CuaService:
         if self.hides_tools(umo):
             for name in TOOLS:
                 tools.remove_tool(name)
+            return
+        if not self.active or self.config_problem(umo):
+            return
+        rules, shell = self.permissions.rules(umo), tools.get_tool(TOOLS[0])
+        if rules.forever or shell is None:
+            return
+        # 只改这次请求里的，不影响其他会话
+        shell = copy.copy(shell)
+        note = KEEP_NOTE.format(rules.keep_seconds // 86400)
+        shell.description = shell.description.removesuffix(note) + note
+        tools.add_tool(shell)
 
     # ---------- 页面上的操作 ----------
 

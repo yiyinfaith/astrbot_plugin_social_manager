@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from types import ModuleType, SimpleNamespace
 
 import pytest
+from astrbot.core.agent.tool import FunctionTool, ToolSet
 from astrbot.core.astr_agent_runtime.computer import computer_client as host
 from astrbot.core.astr_agent_runtime.computer.booters import cua as official
 from astrbot.core.platform.astr_message_event import current_message_event
@@ -931,12 +932,45 @@ async def test_expired_files_are_deleted(lab):
 # ---------- 权限 ----------
 
 
-class Tools:
+class Tools(ToolSet):
     def __init__(self) -> None:
-        self.names = {*options.TOOLS, "web_search"}
+        blank = {"type": "object", "properties": {}}
+        names = (*options.TOOLS, "web_search")
+        super().__init__(
+            [FunctionTool(name=x, parameters=blank, description="说明") for x in names]
+        )
 
-    def remove_tool(self, name) -> None:
-        self.names.discard(name)
+    @property
+    def names(self) -> set[str]:
+        return {x.name for x in self.tools}
+
+
+async def test_model_is_told_how_long_files_are_kept(lab):
+    shared = Tools()
+
+    def told(umo=UMO):
+        tools = Tools()
+        tools.tools = list(shared.tools)
+        lab.cua.filter_tools(umo, tools)
+        lab.cua.filter_tools(umo, tools)
+        changed = [x for x in tools.tools if x.description != "说明"]
+        assert len(tools.tools) == len(shared.tools)
+        assert all(x.name == "astrbot_execute_shell" for x in changed)
+        return changed[0].description if changed else ""
+
+    assert not told()
+    await lab.on()
+    assert told().count("连续 7 天") == 1
+    # 各个会话按自己的设置
+    await lab.app.store.save_section("qq", GROUP, "cua", {"keep_days": 30})
+    assert "连续 30 天" in told() and "连续 7 天" in told(CHAT_UMO)
+    await lab.app.store.save_section("qq", GROUP, "cua", {"forever": True})
+    assert not told()
+    # 几个会话共用的工具对象没有被改
+    assert all(x.description == "说明" for x in shared.tools)
+    # 没有使用沙盒的不写
+    lab.settings["provider_settings"]["computer_use_runtime"] = "local"
+    assert not told(CHAT_UMO)
 
 
 async def test_permission_levels(lab, machine):
